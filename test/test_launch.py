@@ -366,9 +366,11 @@ def test_the_ket_sort_key_is_the_product_and_the_break_needs_it(monkeypatch):
 # count, density_sort and refusals, over both bounds, both sort keys, two
 # taus and two batch counts on H2O/STO-3G, and the dimer. Re-taken at #301,
 # whose one `Boys` fill changed every [p|q] kernel's repr (and so the
-# kernels' sha256 in the dump) and nothing else in it.
+# kernels' sha256 in the dump) and nothing else in it. Re-taken at #756:
+# #748's `Kernel.consts` field puts `, consts=()` in every kernel's repr;
+# with it stripped the dump still hashes to #301's 13846dba...
 J_PLANS_SHA256 = (
-    "13846dbadcaeb228e03bdbe5a5d867804ccfae21c0738563f5deaa396f974c84")
+    "921699b8cc3527fb9134a857a67396b27543f72543923bada19b246b0d0afc03")
 
 
 def _j_plans_dump() -> str:
