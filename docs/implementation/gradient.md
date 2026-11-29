@@ -703,6 +703,26 @@ nvcc 13.0, `sm_86`: (ff|i) `geri3` 13,792 -> 11,600 B, `xeri3` 13,536 ->
 11,280 B. Compiled by nvcc and hipcc at (ff|i). Timed on the RX 9060 XT (FreeBreakfast#1265, CH2O cc-pVTZ / cc-pVTZ-acCD-6-6, median of 15): `geri3` 0.87-1.01x, `xeri3` 0.95-0.99x the dense form's time at (df|h), (ff|s), (ff|f), (ff|i), bit-identical on the card.
 FreeBreakfast selects it past 8 KiB (FreeBreakfast#1265).
 
+**The spherical-Gamma input** (`spherical=True`, `ssgeri3_{la}{lb}{lP}`,
+either form; `kernel_geri3`'s THE SPHERICAL-GAMMA INPUT): `M` in real
+solid harmonics on all three indices, with spherical offsets and extents,
+so a consumer whose Gamma is spherical (FreeBreakfast's DF-RHF gradient
+over the fully spherical `ssperi3_` fit) passes it as built instead of
+carrying it to the Cartesian functions with three dense gemms. Each cell
+carries its own block to the Cartesian weights, by `aux_harmonics`: the
+unrolled form loads the `(2la+1)(2lb+1)(2lP+1)` spherical weights once and
+spells each Cartesian weight as a literal sum; the low-stack form forms a
+`(2la+1)(2lb+1)` block per Cartesian aux row (CSR `ir.Const` tables named
+after the kernel) and each element's weight from it. Interpreted against
+the Cartesian kernel over `U Ms Uᵀ`, every class of `test_kernel_geri3.py`'s
+bases within 1e-14 of the class's max `|G|`, in both forms (an ad-hoc
+check, no test in this tree). Stand-alone nvcc 13.0, `sm_86`: (ff|i)
+11,920 B of stack (11,552 B Cartesian), (dd|i) 7,536 B (7,328 B). On a
+card through FreeBreakfast only (`experimental/rust/rhf_gradient`, RTX 3080):
+the DF-RHF gradient against PySCF's `df.grad.rhf` within 1.4e-10 per term
+(cc-pVDZ, cc-pVTZ with f, cc-pVDZ-acCD), and gly5's three-centre stage 5.2 s
+-> 1.38 s against `geri3` behind the gemms. HIP not run.
+
 **The generator.** `python -m felizjueves.emit --grad-df-l [LMAX]
 [--grad-df-aux-l AUXMAX]` (#613: the split cap of FreeBreakfast's
 `df_kernels.py`; LMAX the orbital `l`, 1 bare, 0..3; AUXMAX the aux `l`,

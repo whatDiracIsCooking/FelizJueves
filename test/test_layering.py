@@ -4202,10 +4202,11 @@ RULES |= {
     "geri3_builder": _rule(
         "kernel_geri3.py: the three-center DF gradient kernel -- key -> IR, "
         "`kernel_g1e`'s per-axis readers, `kernel_gmetric`'s tower and "
-        "single-center pieces",
+        "single-center pieces, and `kernel_eri3`'s `aux_harmonics` for the "
+        "spherical-Gamma input (the `ssperi3_` convention, one table)",
         ("spec", "=ir", "mmd.e_fragment", "mmd.recurrence", "plan",
          "gradient.kernel_g1e", "gradient.kernel_gmetric",
-         "eri.density_fit.kernel_metric"),
+         "eri.density_fit.kernel_metric", "eri.density_fit.kernel_eri3"),
         ao=_GRAD_WITNESS, **{"gradient.host_df": _GRAD_WITNESS},
         reference=_GROUND_TRUTH, **_NO_MACHINE),
 }
@@ -4222,7 +4223,8 @@ EDGES |= {k: frozenset(v) for k, v in {
                                 "gradient.kernel_g1e", "ir", "mmd.e_fragment",
                                 "mmd.recurrence", "plan.dag", "plan.pipeline",
                                 "plan.schedule", "plan.targets", "spec"),
-    "gradient.kernel_geri3": ("eri.density_fit.kernel_metric",
+    "gradient.kernel_geri3": ("eri.density_fit.kernel_eri3",
+                              "eri.density_fit.kernel_metric",
                               "gradient.kernel_g1e", "gradient.kernel_gmetric",
                               "ir", "mmd.e_fragment", "mmd.recurrence",
                               "plan.dag", "plan.pipeline", "plan.schedule",

@@ -357,6 +357,16 @@ and (g|i), (h|h) 15,968 / 18,200 B. Every low-stack unit is at most
 interpreted through (ff|i); nvcc- and hipcc-compiled at (ff|i); stand-alone
 `sm_86` (ff|i) `geri3` 13,792 -> 11,600 B, `xeri3` 13,536 -> 11,280 B;
 timed on the RX 9060 XT only, 0.87-1.01x the dense form.
+**SPHERICAL-GAMMA INPUT** (`spherical=True`, `ssgeri3_`, either form):
+`M` in solid harmonics on all three indices, each cell carrying its block
+to the Cartesian weights by `aux_harmonics` (docs/implementation/
+gradient.md). Interpreted against `geri3` over `U Ms Uᵀ` by an ad-hoc
+check only (no test here), within 1e-14 of each class's max `|G|`;
+compiled by nvcc only, (ff|i) 11,920 B `sm_86` stack; **on a card only
+through FreeBreakfast** (`experimental/rust/rhf_gradient`, RTX 3080, the
+whole DF-RHF gradient against PySCF within 1.4e-10 per term through
+cc-pVTZ). hipcc and HIP not run. Emitted by FreeBreakfast's own script,
+not by `python -m felizjueves.emit`.
 Interpreted (`test_kernel_df_grad_ladder.py`, `slow` above L + 1 = 4):
 every class above L = 4 against `host_df` within 16 eps of the
 tower-twin split-centre scale (`test_kernel_metric.pq_tower` on `|Gam|`;

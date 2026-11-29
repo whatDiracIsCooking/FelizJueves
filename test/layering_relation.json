@@ -1974,6 +1974,7 @@
    "spec"
   ],
   "gradient.kernel_geri3": [
+   "eri.density_fit.kernel_eri3",
    "eri.density_fit.kernel_metric",
    "gradient.kernel_g1e",
    "gradient.kernel_gk",
