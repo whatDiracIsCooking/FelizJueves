@@ -17,6 +17,7 @@ from felizjueves.spec import (
     GRADIENT_TARGETS,
     HESSIAN_OFF_NATIVE,
     HESSIAN_TARGETS,
+    HIGHER_ORDER_TARGETS,
     OPERATOR_OF,
     Engine,
     Operator,
@@ -520,6 +521,27 @@ def test_eri3_takes_order_two_on_mmd_and_hgp() -> None:
     with pytest.raises(ValueError, match="derivative order 2 on target "
                                          "eri3.rys"):
         Spec(Operator.COULOMB, 2, (0, 1, 2), Target.ERI3, engine=Engine.RYS)
+
+
+def test_eri3_alone_takes_orders_three_and_four_on_mmd() -> None:
+    # hessian.kernel_dneri3: the triple at d3 and d4, the key differing from
+    # the integral's in the `d` segment alone; every other target, every
+    # other engine and order 5 refuse.
+    assert HIGHER_ORDER_TARGETS == {Target.ERI3}
+    d0 = Spec(Operator.COULOMB, 0, (0, 1, 2), Target.ERI3)
+    for order in (3, 4):
+        dn = Spec(Operator.COULOMB, order, (0, 1, 2), Target.ERI3)
+        assert dn.key() == d0.key().replace("/d0/", f"/d{order}/")
+        for engine in (Engine.HGP, Engine.RYS):
+            with pytest.raises(ValueError, match=f"derivative order {order} "
+                                                 "on target eri3."):
+                Spec(Operator.COULOMB, order, (0, 1, 2), Target.ERI3,
+                     engine=engine)
+        with pytest.raises(ValueError, match=f"derivative order {order} on "
+                                             "target metric"):
+            Spec(Operator.COULOMB, order, (1, 1), Target.METRIC)
+    with pytest.raises(ValueError, match="derivative order 5"):
+        Spec(Operator.COULOMB, 5, (0, 1, 2), Target.ERI3)
 
 
 def test_a_one_electron_key_has_the_shape_every_key_has() -> None:

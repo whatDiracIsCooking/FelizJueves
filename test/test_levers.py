@@ -362,7 +362,7 @@ def test_an_order_table_without_its_reason_is_refused() -> None:
     with pytest.raises(ValueError, match="exactly when some are refused"):
         levers.Lever.of("p", 1, "x", {"j"}, orders_why="why")
     with pytest.raises(ValueError, match="non-empty subset"):
-        levers.Lever.of("p", 1, "x", {"j"}, orders=(3,), orders_why="why")
+        levers.Lever.of("p", 1, "x", {"j"}, orders=(5,), orders_why="why")
 
 
 def test_uncontracted_is_the_metric_s_and_eri3_s_at_d1_only() -> None:

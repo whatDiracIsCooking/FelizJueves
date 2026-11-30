@@ -182,6 +182,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "hkx": ("mmd", "k", 2),
     "kx1": ("mmd", "kx1", 1), "kxc": ("mmd", "kxc", 1),
     "d2metric": ("mmd", "metric", 2), "d2eri3": ("mmd", "eri3", 2),
+    "d3eri3": ("mmd", "eri3", 3), "d4eri3": ("mmd", "eri3", 4),
     "f": ("hgp", "f", 0), "hj": ("hgp", "j", 0), "hk": ("hgp", "k", 0),
     "gf": ("hgp", "f", 1),
     "d2f": ("hgp", "f", 2), "d2hj": ("hgp", "j", 2), "d2hk": ("hgp", "k", 2),

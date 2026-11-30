@@ -100,7 +100,7 @@ SLOTS: tuple[str, ...] = TARGET_SLOTS + ENGINE_SLOTS
 
 # Every derivative order a lever may be legal at: `spec.DERIVATIVE_ORDERS`,
 # restated (this module is a leaf; a test pins the two).
-ORDERS: frozenset[int] = frozenset((0, 1, 2))
+ORDERS: frozenset[int] = frozenset((0, 1, 2, 3, 4))
 
 # The `Spec.levers` names owned by layers other than the kernel builder.
 OTHER_LAYERS: Mapping[str, str] = MappingProxyType({

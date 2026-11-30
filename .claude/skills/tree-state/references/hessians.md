@@ -439,6 +439,32 @@ with straddling and cut windows, interpreted; nvcc- and hipcc-compiled at
 0.75-0.99x the per-item form at (sf|h,i), (ff|*) and most of
 lP >= 3, 1.09-1.65x at lP <= 2 of (pf), (dd), (df) with contracted aux;
 FreeBreakfast takes it at 15 classes; RTX 3080 not timed.
+**Its third and fourth nuclear derivatives too, `d3eri3_` / `d4eri3_`,
+low-stack only, any class: interpreted at low L, nvcc- and
+hipcc-compiled through (ff|i), on no card** (`hessian.md`, "The three-center DF
+third and fourth derivatives"): `spec.DERIVATIVE_ORDERS` is `(0, 1, 2, 3,
+4)`, orders 3 and 4 legal on `spec.HIGHER_ORDER_TARGETS` = `{ERI3}` on MMD
+only (``coulomb/d3/(0,1|2)/b1/eri3/literal``). `hessian/kernel_dneri3.py`
+writes `T[X1, k1, ..., Xn, kn] += SUM_mnP Gam_mnP d^n(mn|P)/dR...dR`, the
+full `[n_atom, 3] * n` tensor: `d2eri3_`'s per-item low-stack form with
+the order raised, compact bra tables `n` up, the tower of `(la + n, lb |
+lP, 0)`, the per-axis words `dA^p dB^q` applied by a run-time coefficient
+recurrence, the 165 / 495 components contracted in ONE loop over constant
+tables, one rolled `WarpReduce` and one rolled `AtomicAdd` over the `9^n`
+ordered slot tuples. Host `hessian/host_dneri3.py` (`eri3_derivative`, any
+order, `host_eri3`'s moved Cartesians `n` times): orders 1 and 2 equal the
+d1 and d2 hosts to 1e-14, order 3 the central difference of the
+independent `host_eri3` (8.5e-9), order 4 of its own order 3 (6.8e-9,
+`slow`), invariance and exact symmetry (`test_hessian_host_dneri3.py`).
+Interpreted against it within 16 eps of the twin, every class `la + lb +
+lP <= 3` at d3 (13) and `<= 2` at d4 (7) (`test_kernel_dneri3.py`, L =
+`la + lb + lP + n` above 4 `slow`). Ladders `--d3-eri3-l`, `--d4-eri3-l`
+(`--dn-eri3-aux-l`; 0..3 and 0..6, 9 units an order bare), never in the
+bare default nor in `KERNEL_GEN_CMD`; goldens at (ss|s), 138 digests per
+backend (`test_emit_dneri3.py`). **nvcc 13.0 (`sm_86`) and hipcc (`gfx1200`)
+compiled all 140 units** (2026-11-30, a device-less container): frames RECORDED, NOT
+GATED, d3 4,288 B at (ss|s) to 31,344 B at (ff|i), d4 9,928 B to 50,608
+B (the `L + n` tower's spill above (ss|s)). No device test, no card, no clock.
 **Both DF Hessians have HGP twins, interpreted through L = 4 and
 compiled by nvcc and hipcc for s and p, on no card** (`hessian.md`, "The
 DF Hessians on HGP"): `spec.HESSIAN_OFF_NATIVE` = `{metric.hgp, eri3.hgp}`

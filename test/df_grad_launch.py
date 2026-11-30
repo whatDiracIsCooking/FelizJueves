@@ -56,6 +56,8 @@ from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel
 from felizjueves.hessian.kernel_d2eri3 import launch_shape as d2eri3_shape
 from felizjueves.hessian.kernel_d2metric import build_d2metric_kernel
+from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel
+from felizjueves.hessian.kernel_dneri3 import launch_shape as dneri3_shape
 from felizjueves.hessian.kernel_hgd2eri3 import build_hgd2eri3_kernel
 from felizjueves.hessian.kernel_hgd2metric import build_hgd2metric_kernel
 from felizjueves.ir.interp import Interpreter, Launch
@@ -277,3 +279,29 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
             **eri3_arrays(cls, basis, aux, nuclei))["H"]
         ran.append(c)
     return H, tuple(ran)
+
+
+def run_dneri3(basis, aux, nuclei, Gam, order: int, *, boys,
+               classes: Iterable | None = None, lanes: int = 4,
+               T: np.ndarray | None = None):
+    """The order-`order` (3, 4) `(mn|P)` kernels (`hessian.kernel_dneri3`)
+    on `geri3`'s arrays, into `T[n_atom, 3] * order`, one warp of `lanes`
+    per cell; `classes` are `(la, lb, lP)` triples."""
+    want = None if classes is None else set(classes)
+    n = len(nuclei)
+    T = np.zeros((n, 3) * order) if T is None else T
+    ran = []
+    for cls in eri3_classes(basis, aux):
+        c = (cls.la, cls.lb, cls.lP)
+        if want is not None and c not in want:
+            continue
+        grid, block = dneri3_shape(cls.n_cell, lanes)
+        kernel = build_dneri3_kernel((order, *c))
+        T = Interpreter(kernel, launch=Launch(grid, block, lanes),
+                        boys=boys).run(
+            n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
+            n_aux_rec=cls.n_aux_rec, n_ao=basis.n_ao, n_aux=aux.n_ao,
+            n_atom=n, M=np.asarray(Gam, dtype=float), T=T,
+            **eri3_arrays(cls, basis, aux, nuclei))["T"]
+        ran.append(c)
+    return T, tuple(ran)

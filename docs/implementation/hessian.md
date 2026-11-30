@@ -1,13 +1,15 @@
 # Analytic nuclear Hessians by McMurchie–Davidson: `E_J`, `E_K`, `S`, `T`, `V`, the dipole and quadrupole, and the DF `(P|Q)` and `(mn|P)`; and `E_J`, `E_K` and the fused `F` by HGP
 
-The Coulomb energy's Hessian is this note's first part. Ten later
+The Coulomb energy's Hessian is this note's first part. Eleven later
 sections each have their own status line: the one-electron Hessians of
 `S`, `T` and `V` ("The one-electron Hessians", and on HGP "The
 one-electron Hessians on HGP"), the dipole's and
 quadrupole's ("The dipole and quadrupole Hessians", and on HGP "The dipole
 and quadrupole Hessians on HGP"), the DF metric's ("The DF
 metric Hessian"), the three-center DF integral's ("The three-center DF
-Hessian"), the HGP twins of those two ("The DF Hessians on HGP"), the
+Hessian") and its third and fourth nuclear derivatives ("The
+three-center DF third and fourth derivatives"), the HGP twins of the
+metric's and `(mn|P)`'s Hessians ("The DF Hessians on HGP"), the
 CPHF right-hand side's exchange and Coulomb derivative matrices ("The
 exchange derivative matrix", "The Coulomb derivative matrix"), and the
 two-electron Hessians on the HGP recurrence ("The two-electron Hessians
@@ -1257,6 +1259,146 @@ keep their unrolled digests, unchanged, under `<name>.unrolled`.
   `W = -1/2 d d^T`, plus the response of `d`. The last is not a skeleton
   term.
 - No DF-K, no screen. Cartesian only.
+
+## The three-center DF third and fourth derivatives (`d3eri3_`, `d4eri3_`)
+
+**Status: implemented host-side and as generated kernels, low-stack
+only, for any class; interpreted against the host at low L; compiled by
+nvcc and hipcc through (ff|i); both cards OWED.** The host
+(`hessian/host_dneri3.py`) is held to central differences of the
+order below; the kernel (`hessian/kernel_dneri3.py`) is interpreted
+against the host for every class with `la + lb + lP <= 3` at d3 and `<= 2`
+at d4 (16 eps of the twin; measured <= 0.29 eps), and nvcc 13.0 (`sm_86`) compiles
+every unit of both ladders through (ff|i) without a warning in the
+generated text, and so does hipcc for `gfx1200` (2026-11-30, a
+device-less container). No
+device test is written; nothing ran on a card; nothing is timed.
+
+**Nothing here is scored.** No published table covers it; the rule is
+McMurchie & Davidson's (`docs/references.md` entry 46) applied up to four
+times, and the kernel is this repo's own design. No `claims.json` record,
+cell or floor was added.
+
+### Their keys
+
+`spec.DERIVATIVE_ORDERS` is `(0, 1, 2, 3, 4)`; orders 3 and 4 are legal on
+`spec.HIGHER_ORDER_TARGETS` alone, today `ERI3` on its native MMD, every
+other target and engine refusing (`_HIGHER_ORDER_REFUSAL`).
+``coulomb/d3/(0,1|2)/b1/eri3/literal`` and
+``coulomb/d4/(0,1|2)/b1/eri3/literal`` differ from the d2 key in one
+segment. `levers.ORDERS` follows (`test_levers.py` pins the two); the
+builder takes no lever.
+
+### What they write
+
+A contraction, as every derivative kernel here does:
+
+    T[X1, k1, ..., Xn, kn] += SUM_mnP Gam_mnP d^n(mn|P) / dR_{X1,k1}...dR_{Xn,kn}
+
+`T[n_atom, 3] * n` (`[n_atom, 3, n_atom, 3, n_atom, 3]` at d3), ZEROED BY
+THE CALLER, every entry of the full tensor written (it is symmetric under
+any permutation of its `(X, k)` pairs). At d3 it is the nuclear
+derivative of `d2eri3_`'s `H`, at d4 of that again: the three-center
+pieces of a DF-J skeleton third- and fourth-derivative (anharmonic force
+constants), `Gam = D (x) d` there. `Gam` is any `[n_ao, n_ao, n_aux]`
+tensor; the weights are `d2eri3_`'s.
+
+### The rule
+
+A component is a sorted multiset of `n` slots `(centre, axis)` over the
+three centres (`C(n + 8, n)`: 165 at d3, 495 at d4); derivatives commute,
+so one value serves every ordering. Its slots on `A` and `B` spell a word
+`dA^p dB^q` per axis, applied to the per-axis `E` by the Cartesian rule
+(`dA g_i = 2 alpha g_{i+1} - i g_{i-1}`); its slots on `C` shift the
+Hermite tower (`[r + up]^(0)`, sign `(-1)^{|up|}`), with `(-1)^{lP}` from
+the aux side's live `tau`, as at d2.
+
+### The host reference (`hessian/host_dneri3.py`)
+
+`eri3_derivative(basis, aux, Gam, nuclei, order, pq=)` for ANY `order >= 1`:
+`host_eri3`'s route `n` times -- every centre, the aux one included,
+moved as a list of Cartesians (`dn_centre`, `host_1e.d_centre` once per
+slot), every term an ordinary three-center integral on `E` `n` indices
+up -- then each component scattered into every ordering of its slots at
+the cell's atoms. `absolute=True` is its round-off twin. Witnessed
+(`test_hessian_host_dneri3.py`): order 1 is `gradient.host_df.
+eri3_gradient` and order 2 `host_eri3.eri3_hessian` to 1e-14; order 3 is
+the central difference (`h = 1e-4`) of the INDEPENDENT `host_eri3`
+(8.5e-9 of `max|T|`) and order 4 of this module's order 3 (6.8e-9, `slow`),
+both held to 1e-7; translational invariance in every slot (<= 1.8e-14)
+and exact permutation symmetry.
+
+### The kernel (`hessian/kernel_dneri3.py`)
+
+`build_dneri3_kernel((n, la, lb, lP))`, names `d3eri3_{la}{lb}{lP}` and
+`d4eri3_{la}{lb}{lP}`, written for any `n >= 3`. It is `d2eri3_`'s
+LOW-STACK form with the order raised and its two unrolled parts rolled:
+one warp per cell, the lanes striding over the items (bra record, aux
+record, aux row, bra row) as #632's mapping does, and per item the bra
+tables (COMPACT, `kernel_gk.tables_fragment(la + n, lb + n)`), the tower of
+the `Target.J` quartet `(la + n, lb | lP, 0)` stored into `R`, the aux
+tables and `U[t] = SUM_tau R[t + tau] E^q_tau` (`|t| <= la + lb + n`).
+Then per element `(a, b, q)`:
+
+- THE OPERATED FACTORS, `F[w, d, t] = (dA^p dB^q E)^{a_d b_d}_t` for every
+  word `w` (`p + q <= n`: 10 at d3, 15 at d4), by a run-time coefficient
+  recurrence: `(dA)^p g_i = SUM_s c_s g_{i + p - 2s}`, `c` built `p` times
+  in place, then a double sum over the moved table entries that exist.
+  `d2eri3_`'s `kernel_h1e.operated_value` unrolls each word into `2^len`
+  reads instead, which at d4 made (ss|s) 505 KB of text.
+- THE CONTRACTIONS, `Q[c] += wr SUM_t PROD_d F[w_d, d, t_d] U[t + up]` for
+  every component, ONE loop over `c` reading each component's words and
+  shift from the constant table `dn_ops`. The first draft unrolled them
+  with literal indices, as `d2eri3_` does its 45; with 495 accumulators
+  ptxas kept them in registers and spilled (11,648 B of `sm_86` stack at
+  d4 (ss|s), 13 KB of spill).
+
+Per cell the warp sums `Q` (one rolled `WarpReduce`), and the SCATTER is
+rolled too: the lanes stride over the `9^n` ordered slot tuples, each
+reading its component from `dn_comp` and its sign from `dn_sign`, and add
+into `T` at the cell's atoms -- one `AtomicAdd` in the text. Per lane:
+`Q[n_comp]`, `F[n_words, 3, la + lb + n + 1]`, `R`, `U`, the compact bra
+tables. No weighted density, weight or unrolled sum is held.
+
+FRAMES, RECORDED, NOT GATED (nvcc 13.0, `sm_86`, `-Xptxas -v`, 2026-11-30):
+d3 (ss|s) 4,288 B (88 B spill), (dd|f) 16,128 B, (ff|i) 31,344 B; d4
+(ss|s) 9,928 B, (dd|f) 30,656 B, (ff|i) 50,608 B (27 KB spill), each in
+<= 6.1 s of nvcc. Above (ss|s) the excess is the straight-line tower at
+`L + n` spilling, as it is `d2eri3_`'s at (ff|i) (24,544 B); the opt-in
+compact / warp-shared / spanning forms of `d2eri3_` are not carried over.
+
+### The generator
+
+`--d3-eri3-l [LMAX]` and `--d4-eri3-l [LMAX]` with `--dn-eri3-aux-l
+AUXMAX` for both (`emit.__main__.dn_eri3_classes`, `generate_dn_eri3`):
+`la <= lb <= LMAX`, `lP <= AUXMAX`, 1 and 2 bare (9 units an order),
+accepted 0..3 and 0..6, a 2 above either and for the aux flag with
+neither order; never in the bare default nor in `KERNEL_GEN_CMD`. Goldens
+`test/golden/{cuda,hip}/d{3,4}eri3_000.*`; the other 138 units per backend
+pinned by digest (`test/golden/dneri3_digests.json`,
+`test_emit_dneri3.py`).
+
+### Witnesses, and what ran where
+
+- interpreted against the host (`test_kernel_dneri3.py`): every class
+  `la + lb + lP <= 3` at d3 (13 classes) and `<= 2` at d4 (7), on
+  `test_kernel_geri3.py`'s basis (swapped cells, diagonal and
+  off-diagonal `la == lb` pairs, contracted shells), within 16 eps of the
+  twin (measured <= 0.14 eps at d3, <= 0.29 eps at d4), plus invariance in every slot, symmetry, the warp width and `T`
+  added to; L = `la + lb + lP + n` above 4 is `slow`;
+- nvcc 13.0 (`sm_86`): all 140 units, #92's warning filter;
+- hipcc (`gfx1200`): all 140 units, the same filter;
+- no card; no clock.
+
+### What is not done
+
+- both cards, a device test and driver;
+- interpretation above `la + lb + lP = 3` (d3) / `2` (d4): the
+  interpreter and the pure-Python host cost minutes a class there;
+- no other target at d3 / d4 (the metric `(P|Q)` is the DF-J piece
+  still missing), no HGP or Rys twin, no assembled DF-J anharmonic term;
+- the `d2eri3_` opt-in forms (warp-shared tower, spanning windows) for
+  the tower's frame at high L; no screen; Cartesian only.
 
 ## The DF Hessians on HGP (`hgd2metric`, `hgd2eri3`)
 
