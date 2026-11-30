@@ -2382,6 +2382,7 @@
   ],
   "hessian.kernel_dneri3": [
    "eri.density_fit.kernel_metric",
+   "gradient.kernel_geri3",
    "gradient.kernel_gk",
    "gradient.kernel_gmetric",
    "hessian.kernel_d2eri3",

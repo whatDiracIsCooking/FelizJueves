@@ -360,13 +360,16 @@ timed on the RX 9060 XT only, 0.87-1.01x the dense form.
 **SPHERICAL-GAMMA INPUT** (`spherical=True`, `ssgeri3_`, either form):
 `M` in solid harmonics on all three indices, each cell carrying its block
 to the Cartesian weights by `aux_harmonics` (docs/implementation/
-gradient.md). Interpreted against `geri3` over `U Ms Uᵀ` by an ad-hoc
-check only (no test here), within 1e-14 of each class's max `|G|`;
-compiled by nvcc only, (ff|i) 11,920 B `sm_86` stack; **on a card only
+gradient.md; the low-stack machinery is `kernel_geri3.SphericalGamma`,
+shared with `ssd2eri3_` / `ssd{3,4}eri3_`, hessians.md). Interpreted
+against `geri3` over `U Ms Uᵀ` (`test_kernel_eri3_deriv_spherical.py`),
+every class at `la + lb + lP <= 4` in both forms within 0.63 eps of the
+split-centre scale over `|U| |Ms| |U|ᵀ` (gate 16); emitted beside `geri3_`
+by `--grad-df-l ... --eri3-deriv-spherical`, 70 classes by digest; compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30),
+(ff|i) 11,920 B `sm_86` stack; **on a card only
 through FreeBreakfast** (`experimental/rust/rhf_gradient`, RTX 3080, the
 whole DF-RHF gradient against PySCF within 1.4e-10 per term through
-cc-pVTZ). hipcc and HIP not run. Emitted by FreeBreakfast's own script,
-not by `python -m felizjueves.emit`.
+cc-pVTZ). HIP on no card.
 Interpreted (`test_kernel_df_grad_ladder.py`, `slow` above L + 1 = 4):
 every class above L = 4 against `host_df` within 16 eps of the
 tower-twin split-centre scale (`test_kernel_metric.pq_tower` on `|Gam|`;
@@ -435,7 +438,18 @@ built (`test_xeri3_device.py`'s compile twins); (ff|i) at 13,536 B of
 tests (H₂O/STO-3G whole and a strict block; the ladder through (ff|i) per
 aux `l`, `high_l`) are written and have not run on a card; their staging,
 run through the interpreter in place of the card, matches the host to
-1.2e-16 of max. Not measured.
+1.2e-16 of max. Not measured. **Its FULLY SPHERICAL OUTPUT, `ssxeri3_`,
+interpreted and compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30), no card** (`gradient.md`, "The spherical
+output"): `spherical=True` writes `X[k, mu, nu, m - aux0]` in real solid
+harmonics on all three indices, offsets, `aux0`, `n_ao`, `n_blk`
+spherical; each Cartesian element's value carried to its harmonic slots by
+CSR `__constant__` tables of `aux_harmonics` (`kernel_geri3.ToSpherical`),
+the cell's own slots, plain stores. Interpreted against `xeri3` carried on
+the host, every class at `la + lb + lP <= 4` within 0.78 eps of `|c| |X|
+|c|ᵀ |c|ᵀ` (gate 16), exactly its slots written, and a strict aux block
+(`test_kernel_eri3_deriv_spherical.py`); emitted beside `xeri3_` by
+`--grad-dfx-l ... --eri3-deriv-spherical`, 70 classes by digest, golden
+`ssxeri3_022`.
 **The DF-K
 weights and the whole DF two-electron gradient are staged on the host**
 (#620; `gradient.md`, "The density-fitting gradients"):

@@ -82,6 +82,16 @@ ROUND-OFF, NOT BITWISE, against `hessian.host_dneri3` (another route on
 against moved 3-D Cartesians). The interpreted test states its bound
 (test/test_kernel_dneri3.py).
 
+THE SPHERICAL-GAMMA INPUT (`spherical=True`, `ssd{n}eri3_{la}{lb}{lP}`):
+`M` in real solid harmonics on all three indices at spherical `off_a`,
+`off_b`, `off_p`, `n_ao`, `n_aux`, carried to the Cartesian weights by
+`kernel_geri3.SphericalGamma` (`kernel_d2eri3`'s THE SPHERICAL-GAMMA
+INPUT, unchanged), its CSR tables beside `dn_comp` and the rest.
+Interpreted against this kernel over `U Ms Uᵀ` on every index at
+test_kernel_dneri3.py's scope (every class with an l above 0, `la + lb +
+lP <= 3` at d3, `<= 2` at d4), within 0.01 eps of the host's absolute twin
+(gate 16; test/test_kernel_eri3_deriv_spherical.py).
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor
 `hessian.host_dneri3` (its witness) nor the interpreter nor `reference/`.
 """
@@ -92,6 +102,7 @@ import itertools
 from functools import cache
 
 from felizjueves.eri.density_fit.kernel_metric import S_AUX
+from felizjueves.gradient.kernel_geri3 import SphericalGamma
 from felizjueves.gradient.kernel_gk import (
     compact_extent,
     compact_index,
@@ -201,12 +212,14 @@ def _class(cls: Spec | tuple[int, int, int, int]
     return spec.derivative_order, la, lb, lP
 
 
-def dneri3_name(cls: Spec | tuple[int, int, int, int]) -> str:
+def dneri3_name(cls: Spec | tuple[int, int, int, int], *,
+                spherical: bool = False) -> str:
     """`d{n}eri3_` and the three `l`s, `_`-separated once any is two digits
-    (`kernel_eri3.eri3_name`'s rule)."""
+    (`kernel_eri3.eri3_name`'s rule); `ssd{n}eri3_` for THE SPHERICAL-GAMMA
+    INPUT."""
     n, *am = _class(cls)
     sep = "_" if max(am) > 9 else ""
-    return f"d{n}eri3_" + sep.join(map(str, am))
+    return f"{'ss' if spherical else ''}d{n}eri3_" + sep.join(map(str, am))
 
 
 def dneri3_plan(cls: Spec | tuple[int, int, int, int]
@@ -440,11 +453,16 @@ def _params(n: int) -> tuple[Param, ...]:
 
 
 def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
-                        name: str | None = None) -> Kernel:
+                        name: str | None = None,
+                        spherical: bool = False) -> Kernel:
     """The order-`n` three-center derivative kernel of one class (module
     docstring). `cls` is a d3-or-higher `Target.ERI3` `Spec` or `(n, la,
-    lb, lP)`."""
+    lb, lP)`. `spherical=True` reads `M` in real solid harmonics on all
+    three indices (module docstring, THE SPHERICAL-GAMMA INPUT,
+    `ssd{n}eri3_`)."""
     n, la, lb, lP = _class(cls)
+    name = name or dneri3_name((n, la, lb, lP), spherical=spherical)
+    sg = SphericalGamma(name, la, lb, lP) if spherical else None
     Lab = la + lb
     Ln = Lab + lP + n  # the tower's order
     dag, order = dneri3_plan((n, la, lb, lP))
@@ -481,9 +499,10 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
             def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
                 m, nn = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
                 off = _iadd(m_at(m, nn), m_at(nn, m))
-                if la != lb:
-                    weight: tuple[Stmt, ...] = (
-                        Decl("wt", Scalar.F64, init=off),)
+                if sg is not None:
+                    weight: tuple[Stmt, ...] = sg.weight()
+                elif la != lb:
+                    weight = (Decl("wt", Scalar.F64, init=off),)
                 else:
                     weight = (
                         Decl("wt", Scalar.F64, init=Lit(0.0)),
@@ -511,6 +530,7 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
+            *(sg.fill() if sg is not None else ()),
             Note(f"U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  f"this aux row, for every |t| <= la + lb + {n}"),
             ef.hermite_loops(Lab + n, u_of, tag="h"),
@@ -564,7 +584,9 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
         *per_q((Var("qx"), Var("qy"), Var("qz"))),
     )
     differ: tuple[Stmt, ...] = ()
-    if la == lb:
+    if sg is not None:
+        differ = sg.cell_decls()
+    elif la == lb:
         differ = (Decl("differ", Scalar.I32, init=_c(
             Fn.ADD, _c(Fn.LT, Var("oa"), Var("ob")),
             _c(Fn.LT, Var("ob"), Var("oa")))),)
@@ -603,6 +625,7 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
              "bra tables, the tower into R, U, and per element the operated "
              "factors and every contraction as loops (kernel_d2eri3's "
              "low-stack form, the order raised)"),
+        *((sg.mq_decl(),) if sg is not None else ()),
         Decl(Q_ARRAY, Scalar.F64, (Lit(n_comp),)),
         For("c0", Lit(0), Lit(n_comp), Lit(1),
             (Assign(Index(Q_ARRAY, (Var("c0"),)), Lit(0.0)),)),
@@ -635,5 +658,6 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name or dneri3_name((n, la, lb, lP)), _params(n), body,
-                  consts=_tables(n, lP))
+    return Kernel(name, _params(n), body,
+                  consts=(*_tables(n, lP),
+                          *(sg.consts() if sg is not None else ())))

@@ -183,6 +183,11 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "kx1": ("mmd", "kx1", 1), "kxc": ("mmd", "kxc", 1),
     "d2metric": ("mmd", "metric", 2), "d2eri3": ("mmd", "eri3", 2),
     "d3eri3": ("mmd", "eri3", 3), "d4eri3": ("mmd", "eri3", 4),
+    # the fully spherical twins of the (mn|P) derivatives: a variant of
+    # the case, as a lever is
+    "ssgeri3": ("mmd", "eri3", 1), "ssxeri3": ("mmd", "eri3", 1),
+    "ssd2eri3": ("mmd", "eri3", 2), "ssd3eri3": ("mmd", "eri3", 3),
+    "ssd4eri3": ("mmd", "eri3", 4),
     "f": ("hgp", "f", 0), "hj": ("hgp", "j", 0), "hk": ("hgp", "k", 0),
     "gf": ("hgp", "f", 1),
     "d2f": ("hgp", "f", 2), "d2hj": ("hgp", "j", 2), "d2hk": ("hgp", "k", 2),

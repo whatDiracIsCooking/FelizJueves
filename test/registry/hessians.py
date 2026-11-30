@@ -150,6 +150,10 @@ TESTS = {
         Classes("mmd", "eri3", 2),
     "test/test_emit_dneri3.py::test_X_compiles_the_derivative_unit":
         Classes("mmd", "eri3", 3),
+    # the fully spherical twins at d1..d4: each case's unit name (its id)
+    # names its order
+    "test/test_emit_eri3_deriv_spherical.py::test_X_compiles_the_spherical_unit":
+        Classes("mmd", "eri3", 1),
     "test/test_emit_d2eri3.py::test_X_compiles_the_compact_unit":
         Classes("mmd", "eri3", 2),
     "test/test_emit_d2eri3.py::test_X_compiles_the_warp_shared_unit":

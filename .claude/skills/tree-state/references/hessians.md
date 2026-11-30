@@ -465,6 +465,24 @@ backend (`test_emit_dneri3.py`). **nvcc 13.0 (`sm_86`) and hipcc (`gfx1200`)
 compiled all 140 units** (2026-11-30, a device-less container): frames RECORDED, NOT
 GATED, d3 4,288 B at (ss|s) to 31,344 B at (ff|i), d4 9,928 B to 50,608
 B (the `L + n` tower's spill above (ss|s)). No device test, no card, no clock.
+**The d2, d3 and d4 `(mn|P)` kernels have a FULLY SPHERICAL-GAMMA twin,
+`ssd2eri3_` / `ssd3eri3_` / `ssd4eri3_`, interpreted against the Cartesian
+kernels and compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30), on no card** (`hessian.md`, "The spherical-Gamma
+input"): `spherical=True` on `build_d2eri3_kernel` (low-stack only, every
+class, with any of `compact` / `shared` / `span`) and `build_dneri3_kernel`
+reads `Gam` in real solid harmonics on all three indices at spherical
+offsets and extents, carried in-kernel to the Cartesian weights by
+`kernel_geri3.SphericalGamma` (`ssgeri3_`'s low-stack machinery, CSR
+`__constant__` tables named after the kernel); the rest is the Cartesian
+text. Interpreted (`test_kernel_eri3_deriv_spherical.py`) against the
+Cartesian kernel over `U Ms Uᵀ` within 16 eps of the host's absolute twin
+over `|U| |Ms| |U|ᵀ`: d2 every class at `la + lb + lP <= 3` (worst 0.03
+eps) plus the three variants at (sd|p) (`slow`), d3 / d4 at
+`test_kernel_dneri3.py`'s scope (worst 0.01 eps). Emitted beside the
+Cartesian units by `--eri3-deriv-spherical` with `--hess-eri3-l` /
+`--d3-eri3-l` / `--d4-eri3-l`; 70 classes each through (ff|i) by digest,
+golden `ssd2eri3_022` (`test_emit_eri3_deriv_spherical.py`).
+No device test, no clock.
 **Both DF Hessians have HGP twins, interpreted through L = 4 and
 compiled by nvcc and hipcc for s and p, on no card** (`hessian.md`, "The
 DF Hessians on HGP"): `spec.HESSIAN_OFF_NATIVE` = `{metric.hgp, eri3.hgp}`

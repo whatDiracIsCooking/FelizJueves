@@ -423,6 +423,17 @@ for CUDA, `.hip` for HIP):
   `--dn-eri3-aux-l` with neither order is a 2. It ADDS units beside the J
   ladders and is NEVER in the no-flag default nor in KERNEL_GEN_CMD.
 
+- the FULLY SPHERICAL (mn|P) derivative twins, `--eri3-deriv-spherical`
+  (a switch, no value): beside every three-center unit the four ladders
+  above write -- `geri3_` of `--grad-df-l` (not `gmetric_`), `xeri3_` of
+  `--grad-dfx-l`, `d2eri3_` of `--hess-eri3-l`, `d3eri3_` / `d4eri3_` of
+  `--d3-eri3-l` / `--d4-eri3-l` -- its twin `ssgeri3_`, `ssxeri3_`,
+  `ssd2eri3_`, `ssd3eri3_`, `ssd4eri3_` of the same class: `Gam` (or, for
+  `ssxeri3_`, `X`) in real solid harmonics on all three indices, the
+  arithmetic in Cartesians (each builder's THE SPHERICAL-GAMMA INPUT / THE
+  SPHERICAL OUTPUT). Without any of those ladders it is a 2. Every twin's
+  name starts `ss` and then a prefix no other ladder's unit has.
+
 - the HGP one-electron ladder, `--hgp-one-e-l [LMAX]`: for every pair class
   `(la, lb)`, `la <= lb <= LMAX` (1 when the flag is given bare),
   `kernel_hgp.build_hgp_kernel` for `Target.S`, `T`, `V` and `DIPOLE` on
@@ -1424,13 +1435,17 @@ def grad_df_classes(lmax: int, aux_lmax: int = DEFAULT_GRAD_DF_AUX_L
 
 
 def generate_grad_df(backend: str, arch: Arch, out: Path, lmax: int,
-                     aux_lmax: int = DEFAULT_GRAD_DF_AUX_L) -> list[Path]:
+                     aux_lmax: int = DEFAULT_GRAD_DF_AUX_L, *,
+                     spherical: bool = False) -> list[Path]:
     """Emit the DF d1 units through `lmax` / `aux_lmax` into `out`:
-    `gmetric_` per metric class, then `geri3_` per three-center class;
+    `gmetric_` per metric class, then `geri3_` per three-center class, and
+    with `spherical` its `ssgeri3_` twin too (`--eri3-deriv-spherical`);
     return the paths."""
     metric, eri3 = grad_df_classes(lmax, aux_lmax)
     kernels = [*(build_gmetric_kernel(c) for c in metric),
-               *(build_geri3_kernel(c) for c in eri3)]
+               *(build_geri3_kernel(c) for c in eri3),
+               *(build_geri3_kernel(c, spherical=True)
+                 for c in (eri3 if spherical else ()))]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -1447,11 +1462,15 @@ def grad_dfx_classes(lmax: int, aux_lmax: int = DEFAULT_GRAD_DF_AUX_L
 
 
 def generate_grad_dfx(backend: str, arch: Arch, out: Path, lmax: int,
-                      aux_lmax: int = DEFAULT_GRAD_DF_AUX_L) -> list[Path]:
+                      aux_lmax: int = DEFAULT_GRAD_DF_AUX_L, *,
+                      spherical: bool = False) -> list[Path]:
     """Emit `xeri3_` per three-center class through `lmax` / `aux_lmax`
-    into `out`; return the paths."""
-    kernels = [build_xeri3_kernel(c) for c in grad_dfx_classes(lmax,
-                                                                aux_lmax)]
+    into `out`, and with `spherical` its `ssxeri3_` twin too; return the
+    paths."""
+    classes = grad_dfx_classes(lmax, aux_lmax)
+    kernels = [*(build_xeri3_kernel(c) for c in classes),
+               *(build_xeri3_kernel(c, spherical=True)
+                 for c in (classes if spherical else ()))]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -1604,11 +1623,15 @@ def hess_eri3_classes(lmax: int, aux_lmax: int = DEFAULT_HESS_ERI3_AUX_L
 
 
 def generate_hess_eri3(backend: str, arch: Arch, out: Path, lmax: int,
-                       aux_lmax: int = DEFAULT_HESS_ERI3_AUX_L) -> list[Path]:
+                       aux_lmax: int = DEFAULT_HESS_ERI3_AUX_L, *,
+                       spherical: bool = False) -> list[Path]:
     """Emit `d2eri3_{la}{lb}{lP}` for every three-center class through
-    `lmax` / `aux_lmax` into `out`; return the paths."""
-    kernels = [build_d2eri3_kernel(c)
-               for c in hess_eri3_classes(lmax, aux_lmax)]
+    `lmax` / `aux_lmax` into `out`, and with `spherical` its `ssd2eri3_`
+    twin too; return the paths."""
+    classes = hess_eri3_classes(lmax, aux_lmax)
+    kernels = [*(build_d2eri3_kernel(c) for c in classes),
+               *(build_d2eri3_kernel(c, spherical=True)
+                 for c in (classes if spherical else ()))]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -1636,12 +1659,15 @@ def dn_eri3_classes(lmax: int, aux_lmax: int = DEFAULT_DN_ERI3_AUX_L,
 
 
 def generate_dn_eri3(backend: str, arch: Arch, out: Path, order: int,
-                     lmax: int, aux_lmax: int = DEFAULT_DN_ERI3_AUX_L
-                     ) -> list[Path]:
+                     lmax: int, aux_lmax: int = DEFAULT_DN_ERI3_AUX_L, *,
+                     spherical: bool = False) -> list[Path]:
     """Emit `d{order}eri3_{la}{lb}{lP}` for every three-center class
-    through `lmax` / `aux_lmax` into `out`; return the paths."""
-    kernels = [build_dneri3_kernel((order, *c))
-               for c in dn_eri3_classes(lmax, aux_lmax, order)]
+    through `lmax` / `aux_lmax` into `out`, and with `spherical` its
+    `ssd{order}eri3_` twin too; return the paths."""
+    classes = dn_eri3_classes(lmax, aux_lmax, order)
+    kernels = [*(build_dneri3_kernel((order, *c)) for c in classes),
+               *(build_dneri3_kernel((order, *c), spherical=True)
+                 for c in (classes if spherical else ()))]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -2411,6 +2437,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--dn-eri3-aux-l", dest="dn_eri3_aux_l", type=int,
                     nargs="?", const=DEFAULT_DN_ERI3_AUX_L, default=None,
                     metavar="AUXMAX")
+    ap.add_argument("--eri3-deriv-spherical", dest="eri3_deriv_spherical",
+                    action="store_true",
+                    help="beside each (mn|P) derivative unit of "
+                    "--grad-df-l, --grad-dfx-l, --hess-eri3-l, --d3-eri3-l "
+                    "and --d4-eri3-l, also emit its fully spherical twin "
+                    "(ssgeri3_, ssxeri3_, ssd2eri3_, ssd3eri3_, ssd4eri3_)")
     ap.add_argument("--hess-metric-l", dest="hess_metric_l", type=int,
                     nargs="?", const=DEFAULT_HESS_METRIC_L, default=None,
                     metavar="AUXMAX")
@@ -2812,6 +2844,14 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"0..{DN_ERI3_AUX_L_MAX}: the three-center DF derivative "
               "kernels are compiled through aux i only", file=sys.stderr)
         return 2
+    if args.eri3_deriv_spherical and all(
+            v is None for v in (args.grad_df_l, args.grad_dfx_l,
+                                args.hess_eri3_l, args.d3_eri3_l,
+                                args.d4_eri3_l)):
+        print("emit: --eri3-deriv-spherical needs --grad-df-l, --grad-dfx-l, "
+              "--hess-eri3-l, --d3-eri3-l or --d4-eri3-l (the ladders whose "
+              "(mn|P) units it twins)", file=sys.stderr)
+        return 2
     if (args.hess_metric_l is not None
             and not 0 <= args.hess_metric_l <= HESS_METRIC_L_MAX):
         print(f"emit: --hess-metric-l {args.hess_metric_l} is outside "
@@ -2946,12 +2986,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         written += generate_grad_df(
             args.backend, arch, args.out, args.grad_df_l,
             DEFAULT_GRAD_DF_AUX_L if args.grad_df_aux_l is None
-            else args.grad_df_aux_l)
+            else args.grad_df_aux_l, spherical=args.eri3_deriv_spherical)
     if args.grad_dfx_l is not None:  # beside the J chain, never by default
         written += generate_grad_dfx(
             args.backend, arch, args.out, args.grad_dfx_l,
             DEFAULT_GRAD_DF_AUX_L if args.grad_dfx_aux_l is None
-            else args.grad_dfx_aux_l)
+            else args.grad_dfx_aux_l, spherical=args.eri3_deriv_spherical)
     if args.hess_l is not None:  # beside the J chain, never by default
         written += generate_hess(args.backend, arch, args.out, args.hess_l)
     if args.jx_l is not None:  # beside the J chain, never by default
@@ -2983,14 +3023,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         written += generate_hess_eri3(
             args.backend, arch, args.out, args.hess_eri3_l,
             DEFAULT_HESS_ERI3_AUX_L if args.hess_eri3_aux_l is None
-            else args.hess_eri3_aux_l)
+            else args.hess_eri3_aux_l, spherical=args.eri3_deriv_spherical)
     for order in (3, 4):  # beside the J chain, never by default
         v = getattr(args, f"d{order}_eri3_l")
         if v is not None:
             written += generate_dn_eri3(
                 args.backend, arch, args.out, order, v,
                 DEFAULT_DN_ERI3_AUX_L if args.dn_eri3_aux_l is None
-                else args.dn_eri3_aux_l)
+                else args.dn_eri3_aux_l,
+                spherical=args.eri3_deriv_spherical)
     if args.hgp_one_e_l is not None:  # beside the J chain, never by default
         written += generate_hgp_one_e(args.backend, arch, args.out,
                                       args.hgp_one_e_l)

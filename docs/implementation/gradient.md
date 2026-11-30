@@ -22,6 +22,11 @@ compiled only, no card. The uncontracted `(nabla m n|P)` of `xeri3_`
 has not run on a card. The uncontracted metric derivative `ipmetric_`
 (#693, "The uncontracted metric derivative") is interpreted through (i|i),
 held to libcint, and run on both cards through (i|i).
+Both `(mn|P)` d1 kernels have a FULLY SPHERICAL mode: `ssgeri3_` reads
+`Gam` and `ssxeri3_` writes `X` in real solid harmonics on all three
+indices, computing in Cartesians; each is interpreted against its
+Cartesian twin at `la + lb + lP <= 4` and compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30), on no card
+("The spherical-Gamma input", "The spherical output").
 The dipole and quadrupole gradients `gmu_` / `gquad_` ("The dipole and
 quadrupole gradients") are generated and interpreted through (ff), bitwise
 the host, the host held to libcint's `int1e_irp` / `int1e_irrp`; compiled by
@@ -714,14 +719,19 @@ unrolled form loads the `(2la+1)(2lb+1)(2lP+1)` spherical weights once and
 spells each Cartesian weight as a literal sum; the low-stack form forms a
 `(2la+1)(2lb+1)` block per Cartesian aux row (CSR `ir.Const` tables named
 after the kernel) and each element's weight from it. Interpreted against
-the Cartesian kernel over `U Ms Uᵀ`, every class of `test_kernel_geri3.py`'s
-bases within 1e-14 of the class's max `|G|`, in both forms (an ad-hoc
-check, no test in this tree). Stand-alone nvcc 13.0, `sm_86`: (ff|i)
+the Cartesian kernel over `U Ms Uᵀ` (`test_kernel_eri3_deriv_spherical.py`),
+every class at `la + lb + lP <= 4` of `test_kernel_geri3.py`'s bases in both
+forms within 0.63 eps of the split-centre scale over `|U| |Ms| |U|ᵀ` (gate
+16). The low-stack machinery is `kernel_geri3.SphericalGamma`, which the
+d2, d3 and d4 kernels take unchanged (hessian.md). Emitted beside each
+`geri3_` by `--grad-df-l ... --eri3-deriv-spherical`, 70 classes through
+(ff|i) pinned by digest (`test_emit_eri3_deriv_spherical.py`); compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30).
+Stand-alone nvcc 13.0, `sm_86`: (ff|i)
 11,920 B of stack (11,552 B Cartesian), (dd|i) 7,536 B (7,328 B). On a
 card through FreeBreakfast only (`experimental/rust/rhf_gradient`, RTX 3080):
 the DF-RHF gradient against PySCF's `df.grad.rhf` within 1.4e-10 per term
 (cc-pVDZ, cc-pVTZ with f, cc-pVDZ-acCD), and gly5's three-centre stage 5.2 s
--> 1.38 s against `geri3` behind the gemms. HIP not run.
+-> 1.38 s against `geri3` behind the gemms. HIP on no card.
 
 **The generator.** `python -m felizjueves.emit --grad-df-l [LMAX]
 [--grad-df-aux-l AUXMAX]` (#613: the split cap of FreeBreakfast's
@@ -1103,6 +1113,22 @@ block and in a strict block over every other cell; the ladder through
 (ff|i), one program per aux `l`) have not run on a card. The card test's
 own staging, run through the interpreter in place of the card, matches the
 host to 1.2e-16 of max. Not measured.
+
+**The spherical output** (`spherical=True`, `ssxeri3_{la}{lb}{lP}`;
+`kernel_xeri3`'s THE SPHERICAL OUTPUT): `X[k, mu, nu, m - aux0]` in real
+solid harmonics on all three indices, `off_a`, `off_b`, `off_p`, `aux0`,
+`n_ao` and `n_blk` spherical (`eri3.spherical_offsets`), the arithmetic
+Cartesian: each element's value, per side and axis, carried to every
+harmonic slot it reaches by `c^la[mu][a] c^lb[nu][b] c^lP[m][q]`
+(`aux_harmonics`, the `ssperi3_` convention), rolled over CSR `ir.Const`
+tables named after the kernel (`kernel_geri3.ToSpherical`) and read
+straight at s and p. Still the cell's own slots, zeroed first, plain
+stores. Interpreted (`test_kernel_eri3_deriv_spherical.py`) against the
+Cartesian kernel's `X` carried on the host: every class at `la + lb + lP
+<= 4` within 0.78 eps of `|c| |X| |c|ᵀ |c|ᵀ` (gate 16), exactly the cells'
+slots written (the rest NaN), and over a strict aux block equal to the
+full run's columns. Emitted beside each `xeri3_` by `--grad-dfx-l ...
+--eri3-deriv-spherical` (70 classes by digest); compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30). No card.
 
 ## The dipole and quadrupole gradients (`gradient/kernel_gmu.py`)
 

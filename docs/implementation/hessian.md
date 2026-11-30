@@ -9,7 +9,10 @@ and quadrupole Hessians on HGP"), the DF metric's ("The DF
 metric Hessian"), the three-center DF integral's ("The three-center DF
 Hessian") and its third and fourth nuclear derivatives ("The
 three-center DF third and fourth derivatives"), the HGP twins of the
-metric's and `(mn|P)`'s Hessians ("The DF Hessians on HGP"), the
+metric's and `(mn|P)`'s Hessians ("The DF Hessians on HGP"), the fully
+spherical twins of the MMD `(mn|P)` d2, d3 and d4 kernels (`ssd2eri3_`,
+`ssd3eri3_`, `ssd4eri3_`: `Gam` in solid harmonics, "The spherical-Gamma
+input", interpreted against their Cartesian twins, no card), the
 CPHF right-hand side's exchange and Coulomb derivative matrices ("The
 exchange derivative matrix", "The Coulomb derivative matrix"), and the
 two-electron Hessians on the HGP recurrence ("The two-electron Hessians
@@ -1258,7 +1261,36 @@ keep their unrolled digests, unchanged, under `<name>.unrolled`.
   `Gam = D (x) d`, plus the metric term (`d2metric_`) with
   `W = -1/2 d d^T`, plus the response of `d`. The last is not a skeleton
   term.
-- No DF-K, no screen. Cartesian only.
+- No DF-K, no screen. Cartesian arithmetic; the spherical-Gamma input
+  is below.
+
+### The spherical-Gamma input (`ssd2eri3_`, `ssd3eri3_`, `ssd4eri3_`)
+
+`build_d2eri3_kernel(cls, spherical=True)` and `build_dneri3_kernel(cls,
+spherical=True)` read `Gam` in real solid harmonics on all three indices,
+at spherical `off_a`, `off_b`, `off_p`, `n_ao` and `n_aux`
+(`eri3.spherical_offsets` of each basis; `aux_harmonics`' convention, the
+`ssperi3_` fit's), and compute in Cartesians: the derivative is linear in
+`Gam`, so each kernel carries its own cell's block to the Cartesian
+weights the rest of it reads, by `kernel_geri3.SphericalGamma` (gradient.md,
+`ssgeri3_`'s low-stack machinery, unchanged): per Cartesian aux row a local
+`(2la+1)(2lb+1)` block `Mq`, per element its weight from it, both rolled
+over CSR `ir.Const` tables named after the kernel, read straight at s and
+p. The operated factors, contractions, reduction and scatter are the
+Cartesian kernel's text. `ssd2eri3_` is the low-stack form only, at every
+class (`lowstack=False` is refused), with any of `compact`, `shared`,
+`span`; `ssd{3,4}eri3_` is low-stack like its Cartesian twin.
+
+Interpreted (`test_kernel_eri3_deriv_spherical.py`) against the Cartesian
+kernel over `U Ms Uᵀ` on every index, within `16 eps` of the host's
+absolute twin over `|U| |Ms| |U|ᵀ`: `ssd2eri3_` every class at `la + lb +
+lP <= 3` (worst 0.03 eps) and its `compact` / `shared` / `span` variants at
+(sd|p) (`slow`); `ssd3eri3_` / `ssd4eri3_` at test_kernel_dneri3.py's scope,
+every class with an `l` above 0 (worst 0.01 eps). Emitted beside each
+`d2eri3_` / `d{3,4}eri3_` by `--hess-eri3-l` / `--d3-eri3-l` /
+`--d4-eri3-l` with `--eri3-deriv-spherical`, 70 classes each through
+(ff|i) by digest (`test_emit_eri3_deriv_spherical.py`, goldens
+`ssd2eri3_022`); compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30). No card, not measured.
 
 ## The three-center DF third and fourth derivatives (`d3eri3_`, `d4eri3_`)
 
@@ -1398,7 +1430,9 @@ pinned by digest (`test/golden/dneri3_digests.json`,
 - no other target at d3 / d4 (the metric `(P|Q)` is the DF-J piece
   still missing), no HGP or Rys twin, no assembled DF-J anharmonic term;
 - the `d2eri3_` opt-in forms (warp-shared tower, spanning windows) for
-  the tower's frame at high L; no screen; Cartesian only.
+  the tower's frame at high L; no screen; Cartesian arithmetic (the
+  spherical-Gamma input `ssd{3,4}eri3_` is in "The three-center DF
+  Hessian" above).
 
 ## The DF Hessians on HGP (`hgd2metric`, `hgd2eri3`)
 

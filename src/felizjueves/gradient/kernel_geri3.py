@@ -121,9 +121,16 @@ shell block transposed), and `Ms` the weight rule above on spherical slots:
   pair scales the mirror term by `fd = 0`, where the Cartesian form takes
   `M[a, a']` alone. s and p are the identity, read straight.
 
+The low-stack machinery is `SphericalGamma` (below), which
+`kernel_d2eri3` and `kernel_dneri3` take unchanged for their own
+spherical-Gamma inputs (`ssd2eri3_`, `ssd3eri3_`, `ssd4eri3_`): the weights
+of all three are this kernel's.
+
 ROUND-OFF against the Cartesian kernel over the Cartesian `M = U Ms Uᵀ`:
-interpreted, every class of `test_kernel_geri3.py`'s bases in both forms
-within 1e-14 of the class's max `|G|`. Held on a card by FreeBreakfast's
+interpreted (test/test_kernel_eri3_deriv_spherical.py), every class at
+`la + lb + lP <= 4` of `test_kernel_geri3.py`'s bases in both forms within
+0.63 eps of the split-centre scale over `|U| |Ms| |U|ᵀ` (gate 16). Held
+on a card by FreeBreakfast's
 `experimental/rust/rhf_gradient` against PySCF's `df.grad.rhf` (cc-pVDZ,
 cc-pVTZ with f, cc-pVDZ-acCD), which emits the ladder through (ff|i).
 
@@ -204,6 +211,9 @@ from felizjueves.spec import Operator, Spec, Target
 
 __all__ = [
     "LOWSTACK_MIN_L",
+    "MQ_ARRAY",
+    "SphericalGamma",
+    "ToSpherical",
     "spherical_cell_weights",
     "bra_tables",
     "build_geri3_kernel",
@@ -665,7 +675,7 @@ def bra_tables(la_t: int, lb_t: int, compact: bool):
             compact_extent(la_t, lb_t), e_sum)
 
 
-class _ToSpherical:
+class ToSpherical:
     """`aux_harmonics(l)` transposed, as `ir.Const` CSR tables keyed by the
     Cartesian row (THE SPHERICAL-GAMMA INPUT, the low-stack form):
     `{kernel}_sc{l}_off` (I32, `ncart + 1`: Cartesian `i`'s terms are
@@ -712,6 +722,95 @@ class _ToSpherical:
 MQ_ARRAY = "Mq"  # one Cartesian aux row's spherical (mu, nu) weights
 
 
+class SphericalGamma:
+    """THE SPHERICAL-GAMMA INPUT of a low-stack, per-element three-center
+    kernel (`geri3`'s low-stack form, and `kernel_d2eri3`'s and
+    `kernel_dneri3`'s, which take the same weights): `M` in real solid
+    harmonics on all three indices at spherical `oa`, `ob`, `op`, carried
+    per Cartesian aux row `rq` to a local `(2la+1)(2lb+1)` block `Mq`
+    (`fill`) and per Cartesian element `(ra, rb)` to its weight `wt`
+    (`weight`), by the CSR tables of `ToSpherical`, named after the
+    kernel. The kernel declares `cell_decls()` once per cell (after `oa`,
+    `ob`), `mq_decl()` among its locals, `fill()` after `rq` and `weight()`
+    in place of its Cartesian weight, and passes `consts()`."""
+
+    def __init__(self, kernel: str, la: int, lb: int,  # noqa: E741
+                 lP: int) -> None:
+        self.tabs = ToSpherical(kernel)
+        self.la, self.lb, self.lP = la, lb, lP
+        self.nsa, self.nsb = 2 * la + 1, 2 * lb + 1
+
+    def ms_at(self, mu: Expr, nu: Expr, k: Expr) -> Expr:
+        """The weight rule on spherical slots: `M[a, b] + M[b, a]`, its
+        second term scaled by `fd` (0 on a diagonal pair) when `la == lb`."""
+        def at(i: Expr, j: Expr) -> Index:
+            return Index("M", (i, j, _iadd(Var("op"), k)))
+        a, b = _iadd(Var("oa"), mu), _iadd(Var("ob"), nu)
+        mirror: Expr = at(b, a)
+        if self.la == self.lb:
+            mirror = _mul(Var("fd"), mirror)
+        return _iadd(at(a, b), mirror)
+
+    def mq_at(self, mu: Expr, nu: Expr) -> Index:
+        return Index(MQ_ARRAY, (_iadd(_mul(mu, Lit(self.nsb)), nu),))
+
+    def fill(self) -> tuple[Stmt, ...]:
+        """`Mq[mu nsb + nu] = SUM_m c^lP[m][q] Ms[mu, nu, m]`, once per
+        Cartesian aux row `rq` of a (bra, aux) record pair."""
+        mu, nu = Var("smu"), Var("snu")
+        if self.lP <= 1:
+            inner: tuple[Stmt, ...] = (Assign(self.mq_at(mu, nu),
+                                              self.ms_at(mu, nu, Var("rq"))),)
+        else:
+            inner = (*self.tabs.row_sum(self.lP, Var("rq"),
+                                        lambda m: self.ms_at(mu, nu, m),
+                                        "mqs", "kq"),
+                     Assign(self.mq_at(mu, nu), Var("mqs")))
+        return (Note("SPHERICAL GAMMA: Mq[mu, nu] = SUM_m c^lP[m][q] "
+                     "Ms[mu, nu, m], this aux row's spherical bra weights"),
+                For(mu.name, Lit(0), Lit(self.nsa), Lit(1), (
+                    For(nu.name, Lit(0), Lit(self.nsb), Lit(1), inner),)))
+
+    def weight(self) -> tuple[Stmt, ...]:
+        """`wt = SUM c^la[mu][a] c^lb[nu][b] Mq[mu, nu]`, the Cartesian
+        element's weight from this aux row's spherical block."""
+        ra, rb = Var("ra"), Var("rb")
+        tabs, la, lb = self.tabs, self.la, self.lb
+
+        def over_b(mu: Expr, acc: str) -> tuple[Stmt, ...]:
+            if lb <= 1:
+                return (Decl(acc, Scalar.F64, init=self.mq_at(mu, rb)),)
+            return tabs.row_sum(lb, rb, lambda nu: self.mq_at(mu, nu), acc,
+                                "kb")
+
+        if la <= 1:
+            return over_b(ra, "wt")
+        ka = Var("ka_k")
+        return (Decl("wt", Scalar.F64, init=Lit(0.0)),
+                For(ka.name, tabs.at(la, "off", ra),
+                    tabs.at(la, "off", _iadd(ra, Lit(1))), Lit(1), (
+                        *over_b(tabs.at(la, "idx", ka), "wb"),
+                        Assign(Var("wt"), _iadd(Var("wt"), _mul(
+                            tabs.at(la, "val", ka), Var("wb")))),)))
+
+    def cell_decls(self) -> tuple[Stmt, ...]:
+        """The note, and `fd` (1 off the diagonal, 0 on a diagonal pair)
+        when `la == lb`."""
+        out: tuple[Stmt, ...] = (Note(_SPHERICAL_WEIGHTS),)
+        if self.la == self.lb:
+            differ_at = _c(Fn.ADD, _c(Fn.LT, Var("oa"), Var("ob")),
+                           _c(Fn.LT, Var("ob"), Var("oa")))
+            out += (Decl("fd", Scalar.F64, init=Lit(0.0)),
+                    If(differ_at, (Assign(Var("fd"), Lit(1.0)),)))
+        return out
+
+    def mq_decl(self) -> Decl:
+        return Decl(MQ_ARRAY, Scalar.F64, (Lit(self.nsa * self.nsb),))
+
+    def consts(self) -> tuple[Const, ...]:
+        return self.tabs.consts()
+
+
 def _build_lowstack(am: tuple[int, int, int], name: str | None,
                     compact: bool = False, spherical: bool = False) -> Kernel:
     """`build_geri3_kernel`'s kernel with no density and no weight held
@@ -738,59 +837,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     def m_at(i: Expr, j: Expr) -> Index:
         return Index("M", (i, j, _iadd(Var("op"), Var("rq"))))
 
-    nsa, nsb = 2 * la + 1, 2 * lb + 1
     name = name or geri3_name(am, spherical=spherical)
-    tabs = _ToSpherical(name)
-
-    def ms_at(mu: Expr, nu: Expr, k: Expr) -> Expr:
-        """The weight rule on spherical slots: `M[a, b] + M[b, a]`, its
-        second term scaled by `fd` (0 on a diagonal pair) when `la == lb`."""
-        def at(i: Expr, j: Expr) -> Index:
-            return Index("M", (i, j, _iadd(Var("op"), k)))
-        a, b = _iadd(Var("oa"), mu), _iadd(Var("ob"), nu)
-        mirror: Expr = at(b, a)
-        if la == lb:
-            mirror = _mul(Var("fd"), mirror)
-        return _iadd(at(a, b), mirror)
-
-    def mq_at(mu: Expr, nu: Expr) -> Index:
-        return Index(MQ_ARRAY, (_iadd(_mul(mu, Lit(nsb)), nu),))
-
-    def fill_mq() -> tuple[Stmt, ...]:
-        """`Mq[mu nsb + nu] = SUM_m c^lP[m][q] Ms[mu, nu, m]`, once per
-        Cartesian aux row `rq` of a (bra, aux) record pair."""
-        mu, nu = Var("smu"), Var("snu")
-        if lP <= 1:
-            inner: tuple[Stmt, ...] = (Assign(mq_at(mu, nu),
-                                              ms_at(mu, nu, Var("rq"))),)
-        else:
-            inner = (*tabs.row_sum(lP, Var("rq"),
-                                   lambda m: ms_at(mu, nu, m), "mqs", "kq"),
-                     Assign(mq_at(mu, nu), Var("mqs")))
-        return (Note("SPHERICAL GAMMA: Mq[mu, nu] = SUM_m c^lP[m][q] "
-                     "Ms[mu, nu, m], this aux row's spherical bra weights"),
-                For(mu.name, Lit(0), Lit(nsa), Lit(1), (
-                    For(nu.name, Lit(0), Lit(nsb), Lit(1), inner),)))
-
-    def spherical_weight() -> tuple[Stmt, ...]:
-        """`wt = SUM c^la[mu][a] c^lb[nu][b] Mq[mu, nu]`, the Cartesian
-        element's weight from this aux row's spherical block."""
-        ra, rb = Var("ra"), Var("rb")
-
-        def over_b(mu: Expr, acc: str) -> tuple[Stmt, ...]:
-            if lb <= 1:
-                return (Decl(acc, Scalar.F64, init=mq_at(mu, rb)),)
-            return tabs.row_sum(lb, rb, lambda nu: mq_at(mu, nu), acc, "kb")
-
-        if la <= 1:
-            return over_b(ra, "wt")
-        ka = Var("ka_k")
-        return (Decl("wt", Scalar.F64, init=Lit(0.0)),
-                For(ka.name, tabs.at(la, "off", ra),
-                    tabs.at(la, "off", _iadd(ra, Lit(1))), Lit(1), (
-                        *over_b(tabs.at(la, "idx", ka), "wb"),
-                        Assign(Var("wt"), _iadd(Var("wt"), _mul(
-                            tabs.at(la, "val", ka), Var("wb")))),)))
+    sg = SphericalGamma(name, la, lb, lP)
 
     def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
         def u_of(t: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
@@ -806,7 +854,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                 m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
                 off = _iadd(m_at(m, n), m_at(n, m))
                 if spherical:
-                    weight = spherical_weight()
+                    weight = sg.weight()
                 elif la != lb:
                     weight: tuple[Stmt, ...] = (
                         Decl("wt", Scalar.F64, init=off),)
@@ -863,7 +911,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
-            *(fill_mq() if spherical else ()),
+            *(sg.fill() if spherical else ()),
             Note("U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  "this aux row, for every |t| <= la + lb + 1: once per (t, q)"),
             ef.hermite_loops(Lab + 1, u_of, tag="h"),
@@ -931,10 +979,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     differ_at = _c(Fn.ADD, _c(Fn.LT, Var("oa"), Var("ob")),
                    _c(Fn.LT, Var("ob"), Var("oa")))
     if spherical:
-        differ = (Note(_SPHERICAL_WEIGHTS),)
-        if la == lb:
-            differ += (Decl("fd", Scalar.F64, init=Lit(0.0)),
-                       If(differ_at, (Assign(Var("fd"), Lit(1.0)),)))
+        differ = sg.cell_decls()
     elif la == lb:
         differ = (Note(_WEIGHTS), Decl("differ", Scalar.I32, init=differ_at))
     else:
@@ -956,8 +1001,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
           for s in "ABC" for k in range(3)),
         *(Decl(n, Scalar.F64, (Lit(len(hermite_targets(x))),))
           for n, x in ((R_ARRAY, L1), (U_ARRAY, Lab + 1))),
-        *((Decl(MQ_ARRAY, Scalar.F64, (Lit(nsa * nsb),)),) if spherical
-          else ()),
+        *((sg.mq_decl(),) if spherical else ()),
         Note("the bra records of the cell's shell pair, serially"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
         *scatter,
@@ -972,4 +1016,4 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name, _params(), body, tabs.consts())
+    return Kernel(name, _params(), body, sg.consts())

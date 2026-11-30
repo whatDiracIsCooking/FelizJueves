@@ -76,6 +76,26 @@ weights. Per cell:
 `nabla`. The slots accumulate in global memory over the records (each is one
 thread's own), so the kernel ZEROES THEM ITSELF first; the caller need not.
 
+THE SPHERICAL OUTPUT (`spherical=True`, `ssxeri3_{la}{lb}{lP}`): `X` in
+real solid harmonics on all three indices, `X[k, mu, nu, m - aux0]`, with
+`off_a`, `off_b`, `off_p`, `aux0`, `n_ao` and `n_blk` all spherical
+(`eri.density_fit.eri3.spherical_offsets` of each basis), so a DF-RHF
+Hessian over a spherical basis and the fully spherical `ssperi3_` fit
+takes it as built. The arithmetic stays Cartesian: each element's value
+`x` (per side and axis, as above) is carried to every harmonic slot it
+reaches, `X[k, oa + mu, ob + nu, pc + m] -+= c^la[mu][a] c^lb[nu][b]
+c^lP[m][q] x`, `c^l` `kernel_eri3.aux_harmonics(l)` (the `ssperi3_`
+convention), each sum rolled over `kernel_geri3.ToSpherical`'s CSR tables
+(`{kernel}_sc{l}_*`, named after the kernel) and read straight at s and p,
+where the table is the identity. The slots are still the cell's own (the
+harmonics of its shells), zeroed first, plain stores; a diagonal pair's dA
+slots alone are every Cartesian slot of the block, so carried they are
+every harmonic slot. Interpreted against this kernel's Cartesian `X`
+carried on the host, `c X cᵀ cᵀ`, every class at `la + lb + lP <= 4`
+within 0.78 eps of `|c| |X| |c|ᵀ |c|ᵀ` (gate 16), only the cells' slots
+written, and over a strict aux block
+(test/test_kernel_eri3_deriv_spherical.py).
+
 ROUND-OFF, NOT BITWISE, against `host_df.eri3_ip1` (the same rule on the AO
 side, the plan's MILD DAG against `reference.pq`).
 
@@ -100,6 +120,7 @@ from felizjueves.gradient.kernel_geri3 import (
     AUX_TABLES,
     R_ARRAY,
     U_ARRAY,
+    ToSpherical,
     bra_tables,
     geri3_plan,
 )
@@ -149,6 +170,11 @@ KET = "ik"  # the aux record, serial inside the bra
 OWNED = ("a cell owns its (m, n) and (n, m) slots over its aux shell's "
          "columns and no other cell writes them: plain stores, no atomic; "
          "they accumulate over the records in X itself, zeroed here first")
+SPHERICAL = (
+    "SPHERICAL OUTPUT: X is in real solid harmonics on all three indices, "
+    "at spherical off_a, off_b, off_p, aux0, n_ao and n_blk; each Cartesian "
+    "element's value is carried to every harmonic slot it reaches, "
+    "c^la[mu][a] c^lb[nu][b] c^lP[m][q] (aux_harmonics), by the CSR tables")
 DIAGONAL = ("a diagonal shell pair (oa == ob) writes the dA slot alone: over "
             "every (a, b) of the shell that is every slot")
 
@@ -172,11 +198,14 @@ def _class(cls: Spec | tuple[int, int, int]) -> tuple[int, int, int]:
     return la, lb, lP
 
 
-def xeri3_name(cls: Spec | tuple[int, int, int]) -> str:
+def xeri3_name(cls: Spec | tuple[int, int, int], *,
+               spherical: bool = False) -> str:
     """`xeri3_` and the three `l`s, `_`-separated once any is two digits
-    (`kernel_eri3.eri3_name`'s rule)."""
+    (`kernel_eri3.eri3_name`'s rule); `ssxeri3_` for THE SPHERICAL
+    OUTPUT."""
     am = _class(cls)
-    return "xeri3_" + ("_" if max(am) > 9 else "").join(map(str, am))
+    return (("ssxeri3_" if spherical else "xeri3_")
+            + ("_" if max(am) > 9 else "").join(map(str, am)))
 
 
 def _c(fn: Fn, *args: Expr) -> Call:
@@ -195,14 +224,32 @@ def _plus(*vs: tuple[int, ...]) -> tuple[int, int, int]:
     return tuple(sum(v[d] for v in vs) for d in range(3))  # type: ignore[return-value]
 
 
+def _csr(tabs: ToSpherical, l: int, row: Expr, tag: str,  # noqa: E741
+         body) -> tuple[Stmt, ...]:
+    """`body(harmonic, coefficient)` for each nonzero `c^l[m][row]`
+    (THE SPHERICAL OUTPUT): a loop over `tabs`' CSR row, or at s and p,
+    where the table is the identity, `body(row, None)` once."""
+    if l <= 1:
+        return tuple(body(row, None))
+    k = Var(f"{tag}_k")
+    return (For(k.name, tabs.at(l, "off", row),
+                tabs.at(l, "off", _iadd(row, Lit(1))), Lit(1),
+                tuple(body(tabs.at(l, "idx", k), tabs.at(l, "val", k)))),)
+
+
 def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
                        name: str | None = None,
-                       compact: bool = False) -> Kernel:
+                       compact: bool = False,
+                       spherical: bool = False) -> Kernel:
     """The uncontracted three-center d1 kernel of one class (module
     docstring). `cls` is an uncontracted d1 `Target.ERI3` `Spec` or `(la,
     lb, lP)`. `compact=True` stores the bra tables COMPACT, `t <= i + j`
-    only (`kernel_geri3.bra_tables`, #1265): bitwise the same values."""
+    only (`kernel_geri3.bra_tables`, #1265): bitwise the same values.
+    `spherical=True` writes `X` in real solid harmonics on all three
+    indices (module docstring, THE SPHERICAL OUTPUT, `ssxeri3_`)."""
     la, lb, lP = _class(cls)
+    name = name or xeri3_name((la, lb, lP), spherical=spherical)
+    tabs = ToSpherical(name)
     Lab = la + lb
     L1 = Lab + lP + 1  # the tower's order
     dag, order = geri3_plan((la, lb, lP))
@@ -225,6 +272,41 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
     def x_at(k: int, m: Expr, n: Expr, col: Expr) -> Index:
         return Index("X", (Lit(k), m, n, col))
 
+    def store(k: int, side: str, v: Expr) -> tuple[Stmt, ...]:
+        """`X[k, m, n, q] acc= v` at the element's slot, or, spherical,
+        `x = v` and `X[k, mu, nu, m] acc= c^la[mu][a] c^lb[nu][b]
+        c^lP[m][q] x` at every harmonic slot it reaches (the dB side at
+        `(nu, mu)`)."""
+        if not spherical:
+            m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
+            col = _iadd(Var("pc"), Var("rq"))
+            dst = x_at(k, m, n, col) if side == "A" else x_at(k, n, m, col)
+            return (Assign(dst, _c(acc, dst, v)),)
+        value = f"x{side}{k}"
+
+        def times(c: Expr | None, v: Expr) -> Expr:
+            return v if c is None else _mul(c, v)
+
+        def over_a(mu: Expr, ca: Expr | None):
+            yield Decl(f"xa{side}{k}", Scalar.F64, init=times(ca, Var(value)))
+            yield from _csr(tabs, lb, Var("rb"), f"sb{side}{k}",
+                            lambda nu, cb: over_b(mu, nu, cb))
+
+        def over_b(mu: Expr, nu: Expr, cb: Expr | None):
+            yield Decl(f"xb{side}{k}", Scalar.F64,
+                       init=times(cb, Var(f"xa{side}{k}")))
+            yield from _csr(tabs, lP, Var("rq"), f"sq{side}{k}",
+                            lambda mp, cq: over_q(mu, nu, mp, cq))
+
+        def over_q(mu: Expr, nu: Expr, mp: Expr, cq: Expr | None):
+            m, n = _iadd(Var("oa"), mu), _iadd(Var("ob"), nu)
+            col = _iadd(Var("pc"), mp)
+            dst = x_at(k, m, n, col) if side == "A" else x_at(k, n, m, col)
+            yield Assign(dst, _c(acc, dst, times(cq, Var(f"xb{side}{k}"))))
+
+        return (Decl(value, Scalar.F64, init=v),
+                *_csr(tabs, la, Var("ra"), f"sa{side}{k}", over_a))
+
     def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
         def u_of(t: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
             def r_at(tau: tuple[Expr, Expr, Expr]) -> Expr:
@@ -236,8 +318,6 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
 
         def row(a: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
             def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
-                m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
-                col = _iadd(Var("pc"), Var("rq"))
                 out: list[Stmt] = [
                     Decl("rb", Scalar.I32, init=ef.cartesian_index("b"))]
                 for side, ab, two in (("A", a, "ea2"), ("B", b, "eb2")):
@@ -252,8 +332,6 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
                         ra_, rb_ = (up, b) if side == "A" else (a, up)
                         la_, lb_ = (lo, b) if side == "A" else (a, lo)
                         hi, dn = f"h{side}{k}", f"l{side}{k}"
-                        dst = (x_at(k, m, n, col) if side == "A"
-                               else x_at(k, n, m, col))
                         side_out += [
                             *e_sum(la + 1, lb + 1, ra_, rb_,
                                              u_read, hi, tag=f"p{side}{k}"),
@@ -265,9 +343,9 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
                                 Assign(Var(dn), _mul(ab[k],
                                                      Var(f"m{side}{k}"))),
                             )),
-                            Assign(dst, _c(acc, dst, _mul(Var("w"), _c(
+                            *store(k, side, _mul(Var("w"), _c(
                                 Fn.SUB, _mul(Var(two), Var(hi)),
-                                Var(dn))))),
+                                Var(dn)))),
                         ]
                     if side == "B" and la == lb:
                         out.append(If(Var("differ"), tuple(side_out)))
@@ -338,6 +416,8 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
     zi, zj, zq = Var("za"), Var("zb"), Var("zq")
     zm, zn = _iadd(Var("oa"), zi), _iadd(Var("ob"), zj)
     zcol = _iadd(Var("pc"), zq)
+    if spherical:  # the cell's harmonic slots
+        nA, nB, nP = 2 * la + 1, 2 * lb + 1, 2 * lP + 1
     zero = For("za", Lit(0), Lit(nA), Lit(1), (
         For("zb", Lit(0), Lit(nB), Lit(1), (
             For("zq", Lit(0), Lit(nP), Lit(1), tuple(
@@ -372,6 +452,7 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
              "|P), libcint's int3c2e_ip1, over the cells of one aux block "
              "(felizjueves.gradient.kernel_xeri3)"),
         Note(lever_provenance(UNCONTRACTED)),
+        *((Note(SPHERICAL),) if spherical else ()),
         Note("the aux centre is the caller's: (mn|nabla_k P) = -X[k, m, n, "
              "P] - X[k, n, m, P] (translational invariance)"),
         Note("launch: one thread per (AO shell pair, aux shell) cell"),
@@ -379,7 +460,7 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name or xeri3_name((la, lb, lP)), _params(), body)
+    return Kernel(name, _params(), body, tabs.consts())
 
 
 def _params() -> tuple[Param, ...]:

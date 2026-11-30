@@ -40,7 +40,11 @@ from collections.abc import Iterable
 
 import numpy as np
 
-from felizjueves.eri.density_fit.eri3 import Eri3Class, eri3_classes
+from felizjueves.eri.density_fit.eri3 import (
+    Eri3Class,
+    eri3_classes,
+    spherical_offsets,
+)
 from felizjueves.eri.density_fit.kernel_metric import PARAM_OF
 from felizjueves.eri.density_fit.metric import MetricClass, metric_classes
 from felizjueves.gradient import host_df
@@ -92,6 +96,28 @@ def eri3_arrays(cls: Eri3Class, basis, aux, nuclei
     return out
 
 
+def to_spherical(arrs: dict[str, np.ndarray], basis, aux
+                 ) -> dict[str, np.ndarray]:
+    """`arrs` (a three-center class's kernel arrays) with `off_a`, `off_b`
+    and `off_p` moved from Cartesian to spherical function offsets
+    (`eri3.spherical_offsets` of each basis, `2 l + 1` per shell): the
+    staging of THE SPHERICAL-GAMMA INPUT and THE SPHERICAL OUTPUT."""
+    out = dict(arrs)
+    for names, b in ((("off_a", "off_b"), basis), (("off_p",), aux)):
+        sph, _ = spherical_offsets(b)
+        move = dict(zip(b.offsets, sph, strict=True))
+        for k in names:
+            if k in out:
+                out[k] = np.array([move[int(v)] for v in out[k]],
+                                  dtype=np.int32)
+    return out
+
+
+def n_spherical(b) -> int:
+    """`b`'s count of real solid harmonics, `2 l + 1` per shell."""
+    return spherical_offsets(b)[1]
+
+
 def run_metric(aux, nuclei, W, *, boys, classes: Iterable | None = None,
                threads: int = 7, G: np.ndarray | None = None,
                lowstack: bool | None = None, engine: Engine = Engine.MMD):
@@ -137,7 +163,11 @@ def run_ipmetric(aux, *, boys, classes: Iterable | None = None,
 def run_eri3(basis, aux, nuclei, Gam, *, boys,
              classes: Iterable | None = None, threads: int = 7,
              G: np.ndarray | None = None, lowstack: bool | None = None,
-             compact: bool = False, engine: Engine = Engine.MMD):
+             compact: bool = False, engine: Engine = Engine.MMD,
+             spherical: bool = False):
+    """The d1 `(mn|P)` kernels into `G[n_atom, 3]`; `spherical=True` runs
+    `ssgeri3_` with `Gam` spherical on all three indices (THE SPHERICAL-
+    GAMMA INPUT)."""
     if engine is Engine.HGP and lowstack is not None:
         raise ValueError("the HGP geri3 sibling has one form")
     want = None if classes is None else set(classes)
@@ -150,13 +180,19 @@ def run_eri3(basis, aux, nuclei, Gam, *, boys,
         grid, block = launch_shape(cls.n_cell, threads)
         kernel = (build_hgeri3_kernel(c) if engine is Engine.HGP
                   else build_geri3_kernel(c, lowstack=lowstack,
-                                          compact=compact))
+                                          compact=compact,
+                                          spherical=spherical))
+        arrs = eri3_arrays(cls, basis, aux, nuclei)
+        n_ao, n_aux = basis.n_ao, aux.n_ao
+        if spherical:
+            arrs = to_spherical(arrs, basis, aux)
+            n_ao, n_aux = n_spherical(basis), n_spherical(aux)
         G = Interpreter(kernel,
                         launch=Launch(grid, block, 1), boys=boys).run(
             n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
-            n_aux_rec=cls.n_aux_rec, n_ao=basis.n_ao, n_aux=aux.n_ao,
+            n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_aux=n_aux,
             n_atom=len(G), M=np.asarray(Gam, dtype=float), G=G,
-            **eri3_arrays(cls, basis, aux, nuclei))["G"]
+            **arrs)["G"]
         ran.append(c)
     return G, tuple(ran)
 
@@ -179,19 +215,28 @@ def xeri3_arrays(cls: Eri3Class, basis, aux, nuclei,
 def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
               aux_shells: range | None = None, cells: Iterable | None = None,
               threads: int = 7, X: np.ndarray | None = None,
-              compact: bool = False):
+              compact: bool = False, spherical: bool = False):
     """The uncontracted `xeri3` kernels over ONE AUX BLOCK: the aux shells
     `aux_shells` (a contiguous range, default all), so `X` is `[3, n_ao,
     n_ao, n_blk]` from `aux0 = aux.offsets[aux_shells.start]`. `cells`, if
     given, further restricts the launch to those `(i, j, n)` cells (basis
     order, `i <= j`). `X` (default zeros) is passed in and returned;
-    `compact` is `build_xeri3_kernel`'s."""
+    `compact` is `build_xeri3_kernel`'s. `spherical=True` runs `ssxeri3_`:
+    `X` in real solid harmonics on all three indices, `aux0` and `n_blk`
+    spherical too (THE SPHERICAL OUTPUT)."""
     sh = range(len(aux.shells)) if aux_shells is None else aux_shells
-    aux0 = aux.offsets[sh.start] if len(sh) else 0
-    n_blk = sum(aux.shells[n].n_cart for n in sh)
+    if spherical:
+        sph = spherical_offsets(aux)[0]
+        aux0 = sph[sh.start] if len(sh) else 0
+        n_blk = sum(2 * aux.shells[n].l + 1 for n in sh)
+        n_ao = n_spherical(basis)
+    else:
+        aux0 = aux.offsets[sh.start] if len(sh) else 0
+        n_blk = sum(aux.shells[n].n_cart for n in sh)
+        n_ao = basis.n_ao
     want = None if classes is None else set(classes)
     only = None if cells is None else set(cells)
-    X = np.zeros((3, basis.n_ao, basis.n_ao, n_blk)) if X is None else X
+    X = np.zeros((3, n_ao, n_ao, n_blk)) if X is None else X
     ran = []
     for cls in eri3_classes(basis, aux):
         c = (cls.la, cls.lb, cls.lP)
@@ -202,12 +247,15 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
         if not keep:
             continue
         grid, block = launch_shape(len(keep), threads)
-        X = Interpreter(build_xeri3_kernel(c, compact=compact),
+        arrs = xeri3_arrays(cls, basis, aux, nuclei, keep)
+        if spherical:
+            arrs = to_spherical(arrs, basis, aux)
+        X = Interpreter(build_xeri3_kernel(c, compact=compact,
+                                           spherical=spherical),
                         launch=Launch(grid, block, 1), boys=boys).run(
             n_cell=len(keep), n_bra_rec=cls.n_bra_rec,
-            n_aux_rec=cls.n_aux_rec, n_ao=basis.n_ao, n_blk=n_blk,
-            aux0=aux0, X=X,
-            **xeri3_arrays(cls, basis, aux, nuclei, keep))["X"]
+            n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_blk=n_blk,
+            aux0=aux0, X=X, **arrs)["X"]
         ran.append(c)
     return X, tuple(ran)
 
@@ -243,14 +291,16 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
                compact: bool = False, shared: bool = False,
                span: bool = False, window: int | None = None,
                bra_slots: int | None = None,
-               engine: Engine = Engine.MMD, threads: int = 7):
+               engine: Engine = Engine.MMD, threads: int = 7,
+               spherical: bool = False):
     """The d2 `(mn|P)` kernels on `geri3`'s arrays, into `H[n_atom, 3,
     n_atom, 3]`, one warp of `lanes` per cell (`kernel_d2eri3.launch_shape`);
     `lowstack`, `compact`, `shared`, `span`, `window` and `bra_slots` are
     `build_d2eri3_kernel`'s. `engine=
     Engine.HGP` launches the HGP twin (`hessian.kernel_hgd2eri3`, one
     form) on the same arrays, one thread per cell (`kernel_hgeri3`'s
-    mapping, `threads` a block)."""
+    mapping, `threads` a block). `spherical=True` runs `ssd2eri3_`, `Gam`
+    spherical on all three indices (THE SPHERICAL-GAMMA INPUT)."""
     if engine is Engine.HGP and lowstack is not None:
         raise ValueError("the HGP d2eri3 twin has one form")
     want = None if classes is None else set(classes)
@@ -271,22 +321,28 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
             kernel = build_d2eri3_kernel(c, lowstack=lowstack,
                                          compact=compact, shared=shared,
                                          span=span, window=window,
-                                         bra_slots=bra_slots)
+                                         bra_slots=bra_slots,
+                                         spherical=spherical)
+        arrs = eri3_arrays(cls, basis, aux, nuclei)
+        n_ao, n_aux = basis.n_ao, aux.n_ao
+        if spherical:
+            arrs = to_spherical(arrs, basis, aux)
+            n_ao, n_aux = n_spherical(basis), n_spherical(aux)
         H = Interpreter(kernel, launch=launch, boys=boys).run(
             n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
-            n_aux_rec=cls.n_aux_rec, n_ao=basis.n_ao, n_aux=aux.n_ao,
-            n_atom=n, M=np.asarray(Gam, dtype=float), H=H,
-            **eri3_arrays(cls, basis, aux, nuclei))["H"]
+            n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_aux=n_aux,
+            n_atom=n, M=np.asarray(Gam, dtype=float), H=H, **arrs)["H"]
         ran.append(c)
     return H, tuple(ran)
 
 
 def run_dneri3(basis, aux, nuclei, Gam, order: int, *, boys,
                classes: Iterable | None = None, lanes: int = 4,
-               T: np.ndarray | None = None):
+               T: np.ndarray | None = None, spherical: bool = False):
     """The order-`order` (3, 4) `(mn|P)` kernels (`hessian.kernel_dneri3`)
     on `geri3`'s arrays, into `T[n_atom, 3] * order`, one warp of `lanes`
-    per cell; `classes` are `(la, lb, lP)` triples."""
+    per cell; `classes` are `(la, lb, lP)` triples. `spherical=True` runs
+    `ssd{order}eri3_`, `Gam` spherical on all three indices."""
     want = None if classes is None else set(classes)
     n = len(nuclei)
     T = np.zeros((n, 3) * order) if T is None else T
@@ -296,12 +352,16 @@ def run_dneri3(basis, aux, nuclei, Gam, order: int, *, boys,
         if want is not None and c not in want:
             continue
         grid, block = dneri3_shape(cls.n_cell, lanes)
-        kernel = build_dneri3_kernel((order, *c))
+        kernel = build_dneri3_kernel((order, *c), spherical=spherical)
+        arrs = eri3_arrays(cls, basis, aux, nuclei)
+        n_ao, n_aux = basis.n_ao, aux.n_ao
+        if spherical:
+            arrs = to_spherical(arrs, basis, aux)
+            n_ao, n_aux = n_spherical(basis), n_spherical(aux)
         T = Interpreter(kernel, launch=Launch(grid, block, lanes),
                         boys=boys).run(
             n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
-            n_aux_rec=cls.n_aux_rec, n_ao=basis.n_ao, n_aux=aux.n_ao,
-            n_atom=n, M=np.asarray(Gam, dtype=float), T=T,
-            **eri3_arrays(cls, basis, aux, nuclei))["T"]
+            n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_aux=n_aux,
+            n_atom=n, M=np.asarray(Gam, dtype=float), T=T, **arrs)["T"]
         ran.append(c)
     return T, tuple(ran)
