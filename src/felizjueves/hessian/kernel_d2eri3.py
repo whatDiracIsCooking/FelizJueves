@@ -186,6 +186,20 @@ warp-shared tower it is faster at (sf|h,i), (pd|i), (pf|i), (dd|i),
 (dd|f,g,h), (df|h). The caller picks the classes (FreeBreakfast's
 tools/emit/lowstack.py).
 
+THE SPHERICAL-GAMMA INPUT (`spherical=True`, `ssd2eri3_{la}{lb}{lP}`, the
+low-stack form only, at every class, with any of `compact`, `shared`,
+`span`): `M` in real solid harmonics on all three indices at spherical
+`off_a`, `off_b`, `off_p`, `n_ao`, `n_aux` (FreeBreakfast's DF Hessian over
+the fully spherical `ssperi3_` fit), carried per Cartesian aux row to a
+local `(2la+1)(2lb+1)` block and per element to its Cartesian weight by
+`kernel_geri3.SphericalGamma` -- `ssgeri3_`'s low-stack machinery, the
+weights being `geri3`'s -- so the operated factors, contractions,
+reduction and scatter are the Cartesian kernel's text. Interpreted against
+this kernel over `U Ms Uᵀ` on every index, every class at `la + lb + lP
+<= 3` and the three variants at (sd|p), within 0.03 eps of the host's
+absolute twin over `|U| |Ms| |U|ᵀ` (gate 16;
+test/test_kernel_eri3_deriv_spherical.py).
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor
 `hessian.host_eri3` (its witness) nor the interpreter nor `reference/`.
 """
@@ -196,7 +210,7 @@ from dataclasses import fields, is_dataclass, replace
 
 from felizjueves.eri.density_fit.kernel_metric import S_AUX
 from felizjueves.gradient.kernel_g1e import Locals, axis_reader
-from felizjueves.gradient.kernel_geri3 import cell_weights
+from felizjueves.gradient.kernel_geri3 import SphericalGamma, cell_weights
 from felizjueves.gradient.kernel_gk import (
     compact_extent,
     compact_index,
@@ -304,12 +318,14 @@ def _class(cls: Spec | tuple[int, int, int]) -> tuple[int, int, int]:
     return la, lb, lP
 
 
-def d2eri3_name(cls: Spec | tuple[int, int, int]) -> str:
+def d2eri3_name(cls: Spec | tuple[int, int, int], *,
+                spherical: bool = False) -> str:
     """The kernel name: `d2eri3_` and the three `l`s, `_`-separated once
-    any is two digits (`kernel_eri3.eri3_name`'s rule)."""
+    any is two digits (`kernel_eri3.eri3_name`'s rule); `ssd2eri3_` for
+    THE SPHERICAL-GAMMA INPUT."""
     am = _class(cls)
     sep = "_" if max(am) > 9 else ""
-    return "d2eri3_" + sep.join(map(str, am))
+    return ("ssd2eri3_" if spherical else "d2eri3_") + sep.join(map(str, am))
 
 
 def d2eri3_plan(cls: Spec | tuple[int, int, int]) -> tuple[BatchDag, Order]:
@@ -363,7 +379,8 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
                         shared: bool = False,
                         span: bool = False,
                         window: int | None = None,
-                        bra_slots: int | None = None) -> Kernel:
+                        bra_slots: int | None = None,
+                        spherical: bool = False) -> Kernel:
     """The three-center Hessian kernel of one class (module docstring).
 
     `cls` is a d2 `Target.ERI3` `Spec` or `(la, lb, lP)`. `lowstack` picks
@@ -378,8 +395,17 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
     record pairs AND bra records, the bra tables formed per axis by
     several lanes into `bra_slots` shared slots (#1346, module docstring,
     THE SPANNING WINDOWS); it needs `compact=True` and excludes
-    `shared`."""
+    `shared`. `spherical=True` reads `M` in real solid harmonics on all
+    three indices (module docstring, THE SPHERICAL-GAMMA INPUT,
+    `ssd2eri3_`), in the low-stack form only, at every class: `lowstack`
+    `None` means it, `False` is refused."""
     la, lb, lP = _class(cls)
+    if spherical:
+        if lowstack is False:
+            raise ValueError(f"{d2eri3_name((la, lb, lP), spherical=True)}"
+                             ": the spherical-Gamma input is the low-stack "
+                             "form's alone")
+        lowstack = True
     if lowstack is None:
         lowstack = d2eri3_lowstack((la, lb, lP))
     for flag, what in ((compact, "compact tables"),
@@ -396,7 +422,7 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
                          "`bra_slots` are the spanning windows' alone")
     if lowstack:
         return _build_lowstack((la, lb, lP), name, compact, shared,
-                               span, window, bra_slots)
+                               span, window, bra_slots, spherical)
     Lab = la + lb
     dag, order = d2eri3_plan((la, lb, lP))
     fP = ef.center_fragment(lP)
@@ -655,7 +681,8 @@ def _q_name(x: str, k: int, y: str, l: int) -> str:  # noqa: E741
 def _build_lowstack(am: tuple[int, int, int], name: str | None,
                     compact: bool = False, shared: bool = False,
                     span: bool = False, window: int | None = None,
-                    bra_slots: int | None = None) -> Kernel:
+                    bra_slots: int | None = None,
+                    spherical: bool = False) -> Kernel:
     """`build_d2eri3_kernel`'s kernel with no density and no weight held
     (module docstring, THE LOW-STACK FORM): the same parameters, launch and
     `H` contract. `compact` stores the bra tables compact (#1263); `shared`
@@ -698,6 +725,9 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                 raise ValueError(f"{what} = {v!r} is not a positive int")
         n_slot = span_slots(n_qa, window)
 
+    name = name or d2eri3_name(am, spherical=spherical)
+    sg = SphericalGamma(name, la, lb, lP) if spherical else None
+
     def m_at(i: Expr, j: Expr) -> Index:
         return Index("M", (i, j, _iadd(Var("op"), Var("rq"))))
 
@@ -716,9 +746,10 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
                 m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
                 off = _iadd(m_at(m, n), m_at(n, m))
-                if la != lb:
-                    weight: tuple[Stmt, ...] = (
-                        Decl("wt", Scalar.F64, init=off),)
+                if sg is not None:
+                    weight: tuple[Stmt, ...] = sg.weight()
+                elif la != lb:
+                    weight = (Decl("wt", Scalar.F64, init=off),)
                 else:
                     weight = (
                         Decl("wt", Scalar.F64, init=Lit(0.0)),
@@ -753,6 +784,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
+            *(sg.fill() if sg is not None else ()),
             Note("U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  "this aux row, for every |t| <= la + lb + 2"),
             ef.hermite_loops(Lab + 2, u_of, tag="h"),
@@ -840,7 +872,9 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         if (x, k) != (y, l):
             scatter.append(AtomicAdd(at(y, l, x, k), h))
     differ: tuple[Stmt, ...] = ()
-    if la == lb:
+    if sg is not None:
+        differ = sg.cell_decls()
+    elif la == lb:
         differ = (Decl("differ", Scalar.I32, init=_c(
             Fn.ADD, _c(Fn.LT, Var("oa"), Var("ob")),
             _c(Fn.LT, Var("ob"), Var("oa")))),)
@@ -857,6 +891,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         Decl("ap", Scalar.I32, init=Index("atom_p", (cell,))),
         *differ,
         Note(LOWSTACK_NOTE),
+        *((sg.mq_decl(),) if sg is not None else ()),
         *(Decl(q, Scalar.F64, init=Lit(0.0))
           for _, ups in contracted for _, q in ups),
         *(Decl(n, Scalar.F64, (Lit(k * len(hermite_targets(x))),),
@@ -902,7 +937,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name or d2eri3_name(am), _params(), body)
+    return Kernel(name, _params(), body,
+                  sg.consts() if sg is not None else ())
 
 
 # ---------------------------------------------------------------------------

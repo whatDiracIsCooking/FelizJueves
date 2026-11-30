@@ -4410,9 +4410,11 @@ RULES |= {
         "kernel_dneri3.py: the three-center DF third- and fourth-derivative "
         "kernels -- key -> IR, kernel_d2eri3's mapping (#632) and low-stack "
         "form with the order raised, kernel_gk's compact tables, "
-        "kernel_gmetric's tower n orders up",
+        "kernel_gmetric's tower n orders up, kernel_geri3's "
+        "SphericalGamma for the spherical-Gamma input",
         ("spec", "=ir", "mmd.e_fragment", "mmd.recurrence", "plan",
          "gradient.kernel_gk", "gradient.kernel_gmetric",
+         "gradient.kernel_geri3",
          "hessian.kernel_d2eri3", "hessian.kernel_h1e",
          "eri.density_fit.kernel_metric"),
         ao=_DN_ERI3_WITNESS, **{"hessian.host_dneri3": _DN_ERI3_WITNESS,
@@ -4429,6 +4431,7 @@ EDGES |= {k: frozenset(v) for k, v in {
                             "hessian.host_1e", "hessian.host_eri3",
                             "mmd.hermite", "one_electron.potential"),
     "hessian.kernel_dneri3": ("eri.density_fit.kernel_metric",
+                              "gradient.kernel_geri3",
                               "gradient.kernel_gk", "gradient.kernel_gmetric",
                               "hessian.kernel_d2eri3", "hessian.kernel_h1e",
                               "ir", "mmd.e_fragment", "mmd.recurrence",

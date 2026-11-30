@@ -26,8 +26,10 @@ CASES = [
     *ladder("mmd", "metric", 1, compile=range(13), gpu=range(13),
             cards=dict.fromkeys(BOTH, range(13))),
     # The (mn|P) gradient's uncontracted variant (xeri3_, #692) adds compile
-    # cases at L = 8, 9 and 12 and device tests that have run on no card.
-    *ladder("mmd", "eri3", 1, compile=(0, 1, 2, 3, 4, 8, 9, 12),
+    # cases at L = 8, 9 and 12 and device tests that have run on no card;
+    # the fully spherical twins (ssgeri3_, ssxeri3_) compile cases at every
+    # L through (ff|i).
+    *ladder("mmd", "eri3", 1, compile=range(13),
             gpu=range(13), cards=dict.fromkeys(BOTH, range(13))),
     # The HGP kinetic gradient, hgt_ (ss) through (ff): interpreted and
     # compiled by nvcc and hipcc, never run on a card.
