@@ -418,7 +418,7 @@ for CUDA, `.hip` for HIP):
   low-stack form, its only one) for every `la <= lb <= LMAX`, `lP <=
   AUXMAX` (1 and 2 when bare or AUXMAX omitted: 9 units each). Accepted
   0..`DN_ERI3_L_MAX` = 3 and 0..`DN_ERI3_AUX_L_MAX` = 6 (every class
-  through (ff|i) nvcc-compiled; interpreted against the host only at low
+  through (ff|i) compiled by nvcc and hipcc; interpreted against the host only at low
   L, test/test_kernel_dneri3.py); above either it is a 2, and
   `--dn-eri3-aux-l` with neither order is a 2. It ADDS units beside the J
   ladders and is NEVER in the no-flag default nor in KERNEL_GEN_CMD.
@@ -886,8 +886,8 @@ HESS_ERI3_L_MAX = 3  # orbital l: kernel_d2eri3 is validated through f (#694)
 HESS_ERI3_AUX_L_MAX = 6  # aux l: validated through i (#694)
 DEFAULT_DN_ERI3_L = 1  # `--d3-eri3-l` / `--d4-eri3-l` bare: orbital l <= 1
 DEFAULT_DN_ERI3_AUX_L = 2  # `--dn-eri3-aux-l` bare or omitted: aux l <= 2
-DN_ERI3_L_MAX = 3  # orbital l: kernel_dneri3 is nvcc-compiled through f
-DN_ERI3_AUX_L_MAX = 6  # aux l: nvcc-compiled through i
+DN_ERI3_L_MAX = 3  # orbital l: kernel_dneri3 is compiled through f
+DN_ERI3_AUX_L_MAX = 6  # aux l: compiled through i
 DEFAULT_HGP_ONE_E_L = 1  # `--hgp-one-e-l` given bare: (ss) (sp) (pp), 12 units
 HGP_ONE_E_L_MAX = 1  # kernel_hgp.L_MAX: built and checked for s and p only
 # `--hgp-one-e-l`'s targets: the quadrupole is `--hgp-mu-l`'s alone

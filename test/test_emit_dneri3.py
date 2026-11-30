@@ -21,8 +21,8 @@ diff) with
 THE COMPILE is test_emit_grad.py's: each unit alone (`-c`), the kernel
 tier's flags, FAILING on a warning located in the generated unit (#92).
 Needs a compiler, never a card. nvcc 13.0 (sm_86) compiled every ladder
-unit of both orders on 2026-11-30 in a device-less container; hipcc was not
-present there, so the HIP compile is OWED.
+unit of both orders on 2026-11-30 in a device-less container, and hipcc
+(gfx1200) all 140 the same day.
 """
 
 from __future__ import annotations

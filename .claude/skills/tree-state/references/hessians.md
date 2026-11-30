@@ -440,8 +440,8 @@ with straddling and cut windows, interpreted; nvcc- and hipcc-compiled at
 lP >= 3, 1.09-1.65x at lP <= 2 of (pf), (dd), (df) with contracted aux;
 FreeBreakfast takes it at 15 classes; RTX 3080 not timed.
 **Its third and fourth nuclear derivatives too, `d3eri3_` / `d4eri3_`,
-low-stack only, any class: interpreted at low L, nvcc-compiled through
-(ff|i), hipcc and both cards owed** (`hessian.md`, "The three-center DF
+low-stack only, any class: interpreted at low L, nvcc- and
+hipcc-compiled through (ff|i), on no card** (`hessian.md`, "The three-center DF
 third and fourth derivatives"): `spec.DERIVATIVE_ORDERS` is `(0, 1, 2, 3,
 4)`, orders 3 and 4 legal on `spec.HIGHER_ORDER_TARGETS` = `{ERI3}` on MMD
 only (``coulomb/d3/(0,1|2)/b1/eri3/literal``). `hessian/kernel_dneri3.py`
@@ -461,11 +461,10 @@ lP <= 3` at d3 (13) and `<= 2` at d4 (7) (`test_kernel_dneri3.py`, L =
 `la + lb + lP + n` above 4 `slow`). Ladders `--d3-eri3-l`, `--d4-eri3-l`
 (`--dn-eri3-aux-l`; 0..3 and 0..6, 9 units an order bare), never in the
 bare default nor in `KERNEL_GEN_CMD`; goldens at (ss|s), 138 digests per
-backend (`test_emit_dneri3.py`). **nvcc 13.0 (`sm_86`) compiled all 140
-units** (2026-11-30, a device-less container): frames RECORDED, NOT
+backend (`test_emit_dneri3.py`). **nvcc 13.0 (`sm_86`) and hipcc (`gfx1200`)
+compiled all 140 units** (2026-11-30, a device-less container): frames RECORDED, NOT
 GATED, d3 4,288 B at (ss|s) to 31,344 B at (ff|i), d4 9,928 B to 50,608
-B (the `L + n` tower's spill above (ss|s)). **hipcc not run** (none in
-that container); no device test, no card, no clock.
+B (the `L + n` tower's spill above (ss|s)). No device test, no card, no clock.
 **Both DF Hessians have HGP twins, interpreted through L = 4 and
 compiled by nvcc and hipcc for s and p, on no card** (`hessian.md`, "The
 DF Hessians on HGP"): `spec.HESSIAN_OFF_NATIVE` = `{metric.hgp, eri3.hgp}`

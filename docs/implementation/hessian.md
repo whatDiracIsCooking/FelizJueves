@@ -1264,13 +1264,14 @@ keep their unrolled digests, unchanged, under `<name>.unrolled`.
 
 **Status: implemented host-side and as generated kernels, low-stack
 only, for any class; interpreted against the host at low L; compiled by
-nvcc through (ff|i); hipcc and both cards OWED.** The host
+nvcc and hipcc through (ff|i); both cards OWED.** The host
 (`hessian/host_dneri3.py`) is held to central differences of the
 order below; the kernel (`hessian/kernel_dneri3.py`) is interpreted
 against the host for every class with `la + lb + lP <= 3` at d3 and `<= 2`
 at d4 (16 eps of the twin; measured <= 0.29 eps), and nvcc 13.0 (`sm_86`) compiles
 every unit of both ladders through (ff|i) without a warning in the
-generated text (2026-11-30, a device-less container with no hipcc). No
+generated text, and so does hipcc for `gfx1200` (2026-11-30, a
+device-less container). No
 device test is written; nothing ran on a card; nothing is timed.
 
 **Nothing here is scored.** No published table covers it; the rule is
@@ -1386,11 +1387,12 @@ pinned by digest (`test/golden/dneri3_digests.json`,
   twin (measured <= 0.14 eps at d3, <= 0.29 eps at d4), plus invariance in every slot, symmetry, the warp width and `T`
   added to; L = `la + lb + lP + n` above 4 is `slow`;
 - nvcc 13.0 (`sm_86`): all 140 units, #92's warning filter;
-- hipcc: not run (none in the container); no card; no clock.
+- hipcc (`gfx1200`): all 140 units, the same filter;
+- no card; no clock.
 
 ### What is not done
 
-- hipcc, both cards, a device test and driver;
+- both cards, a device test and driver;
 - interpretation above `la + lb + lP = 3` (d3) / `2` (d4): the
   interpreter and the pure-Python host cost minutes a class there;
 - no other target at d3 / d4 (the metric `(P|Q)` is the DF-J piece
