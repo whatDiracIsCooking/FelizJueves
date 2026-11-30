@@ -29,7 +29,7 @@ import pytest
 import registry
 from registry import BACKEND_CARD, REGISTRY, RULES, Allow, ById, CollectedCase, cost
 
-from felizjueves.spec import Target
+from felizjueves.spec import DERIVATIVE_ORDERS, Target
 
 QUANTITIES = {t.value for t in Target}
 
@@ -53,7 +53,7 @@ def test_the_registry_is_well_formed() -> None:
     for key, case in REGISTRY.items():
         assert case.key == key
         assert case.quantity in QUANTITIES, case
-        assert case.deriv in (0, 1, 2), case
+        assert case.deriv in DERIVATIVE_ORDERS, case
         assert case.L >= 0, case
         assert case.tiers, f"{key}: no tier"
 

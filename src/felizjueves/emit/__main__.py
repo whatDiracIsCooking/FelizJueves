@@ -26,6 +26,8 @@ THE GENERATOR'S ENTRY POINT, and the command `devtools/config.sh` names as
             --rys-metric-l 4
     PYTHONPATH=src uv run python -m felizjueves.emit --backend cuda --rys-eri3-l 4
     PYTHONPATH=src uv run python -m felizjueves.emit --backend cuda --hgp-j-l 1
+    PYTHONPATH=src uv run python -m felizjueves.emit --backend cuda \\
+            --d3-eri3-l 1 --d4-eri3-l 1 --dn-eri3-aux-l 2
     PYTHONPATH=src uv run python -m felizjueves.emit --backend hip \\
             --hgp-k-l 1 --hgp-class 2 0 1 1 --ordered
 
@@ -408,6 +410,19 @@ for CUDA, `.hip` for HIP):
   (not `heri3_`: the HGP `(mn|P)`'s), so none collides with another
   ladder's.
 
+- the three-center DF third- and fourth-derivative ladders,
+  `--d3-eri3-l [LMAX]` and `--d4-eri3-l [LMAX]`, with `--dn-eri3-aux-l
+  AUXMAX` for both (`hessian.kernel_dneri3`), split as `--hess-eri3-l` is:
+  `d3eri3_{la}{lb}{lP}` / `d4eri3_{la}{lb}{lP}` (`SUM_mnP Gam_mnP
+  d^n(mn|P)/dR...dR` over the three centres, `Target.ERI3` at d3 / d4, the
+  low-stack form, its only one) for every `la <= lb <= LMAX`, `lP <=
+  AUXMAX` (1 and 2 when bare or AUXMAX omitted: 9 units each). Accepted
+  0..`DN_ERI3_L_MAX` = 3 and 0..`DN_ERI3_AUX_L_MAX` = 6 (every class
+  through (ff|i) nvcc-compiled; interpreted against the host only at low
+  L, test/test_kernel_dneri3.py); above either it is a 2, and
+  `--dn-eri3-aux-l` with neither order is a 2. It ADDS units beside the J
+  ladders and is NEVER in the no-flag default nor in KERNEL_GEN_CMD.
+
 - the HGP one-electron ladder, `--hgp-one-e-l [LMAX]`: for every pair class
   `(la, lb)`, `la <= lb <= LMAX` (1 when the flag is given bare),
   `kernel_hgp.build_hgp_kernel` for `Target.S`, `T`, `V` and `DIPOLE` on
@@ -768,6 +783,7 @@ from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel
 from felizjueves.hessian.kernel_d2metric import build_d2metric_kernel
 from felizjueves.hessian.kernel_d2mu import HESSIAN_MOMENTS, build_d2mu_kernel
+from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel
 from felizjueves.hessian.kernel_h1e import HESSIAN_1E, build_h1e_kernel
 from felizjueves.hessian.kernel_hd2mu import build_hd2mu_kernel
 from felizjueves.hessian.kernel_hdq import build_hdq_kernel
@@ -868,6 +884,10 @@ DEFAULT_HESS_ERI3_L = 1  # `--hess-eri3-l` given bare: orbital l <= 1
 DEFAULT_HESS_ERI3_AUX_L = 2  # `--hess-eri3-aux-l` bare or omitted: aux l <= 2
 HESS_ERI3_L_MAX = 3  # orbital l: kernel_d2eri3 is validated through f (#694)
 HESS_ERI3_AUX_L_MAX = 6  # aux l: validated through i (#694)
+DEFAULT_DN_ERI3_L = 1  # `--d3-eri3-l` / `--d4-eri3-l` bare: orbital l <= 1
+DEFAULT_DN_ERI3_AUX_L = 2  # `--dn-eri3-aux-l` bare or omitted: aux l <= 2
+DN_ERI3_L_MAX = 3  # orbital l: kernel_dneri3 is nvcc-compiled through f
+DN_ERI3_AUX_L_MAX = 6  # aux l: nvcc-compiled through i
 DEFAULT_HGP_ONE_E_L = 1  # `--hgp-one-e-l` given bare: (ss) (sp) (pp), 12 units
 HGP_ONE_E_L_MAX = 1  # kernel_hgp.L_MAX: built and checked for s and p only
 # `--hgp-one-e-l`'s targets: the quadrupole is `--hgp-mu-l`'s alone
@@ -1594,6 +1614,39 @@ def generate_hess_eri3(backend: str, arch: Arch, out: Path, lmax: int,
 
 
 # ---------------------------------------------------------------------------
+# The three-center DF third- and fourth-derivative ladders
+# (hessian.kernel_dneri3)
+# ---------------------------------------------------------------------------
+
+
+def dn_eri3_classes(lmax: int, aux_lmax: int = DEFAULT_DN_ERI3_AUX_L,
+                    order: int = 3) -> list[tuple[int, int, int]]:
+    """Every three-center class `(la, lb, lP)`, `la <= lb <= lmax`, `lP <=
+    aux_lmax`, over `0..DN_ERI3_L_MAX` and `0..DN_ERI3_AUX_L_MAX`, for the
+    order-`order` ladder (`--d3-eri3-l` / `--d4-eri3-l`)."""
+    flag = f"--d{order}-eri3-l"
+    if type(lmax) is not int or not 0 <= lmax <= DN_ERI3_L_MAX:
+        raise ValueError(f"{flag} {lmax!r} is outside 0..{DN_ERI3_L_MAX}")
+    if (type(aux_lmax) is not int
+            or not 0 <= aux_lmax <= DN_ERI3_AUX_L_MAX):
+        raise ValueError(f"--dn-eri3-aux-l {aux_lmax!r} is outside "
+                         f"0..{DN_ERI3_AUX_L_MAX}")
+    r, x = range(lmax + 1), range(aux_lmax + 1)
+    return [(a, b, p) for a in r for b in r for p in x if a <= b]
+
+
+def generate_dn_eri3(backend: str, arch: Arch, out: Path, order: int,
+                     lmax: int, aux_lmax: int = DEFAULT_DN_ERI3_AUX_L
+                     ) -> list[Path]:
+    """Emit `d{order}eri3_{la}{lb}{lP}` for every three-center class
+    through `lmax` / `aux_lmax` into `out`; return the paths."""
+    kernels = [build_dneri3_kernel((order, *c))
+               for c in dn_eri3_classes(lmax, aux_lmax, order)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+# ---------------------------------------------------------------------------
 # The one-electron Hessian ladder (hessian.kernel_h1e)
 # ---------------------------------------------------------------------------
 
@@ -2185,6 +2238,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.hess_metric_l is not None
             or args.ip_metric_l is not None
             or args.hess_eri3_l is not None
+            or args.d3_eri3_l is not None or args.d4_eri3_l is not None
             or args.hgp_one_e_l is not None
             or args.hgp_mu_l is not None
             or args.rys_one_e_l is not None
@@ -2207,7 +2261,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--hess-k-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
-              "--hess-eri3-l / "
+              "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l / "
               "--class / "
@@ -2350,6 +2404,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--hess-eri3-aux-l", dest="hess_eri3_aux_l", type=int,
                     nargs="?", const=DEFAULT_HESS_ERI3_AUX_L, default=None,
                     metavar="AUXMAX")
+    for order in (3, 4):
+        ap.add_argument(f"--d{order}-eri3-l", dest=f"d{order}_eri3_l",
+                        type=int, nargs="?", const=DEFAULT_DN_ERI3_L,
+                        default=None, metavar="LMAX")
+    ap.add_argument("--dn-eri3-aux-l", dest="dn_eri3_aux_l", type=int,
+                    nargs="?", const=DEFAULT_DN_ERI3_AUX_L, default=None,
+                    metavar="AUXMAX")
     ap.add_argument("--hess-metric-l", dest="hess_metric_l", type=int,
                     nargs="?", const=DEFAULT_HESS_METRIC_L, default=None,
                     metavar="AUXMAX")
@@ -2447,6 +2508,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.hess_metric_l is not None
             or args.ip_metric_l is not None
             or args.hess_eri3_l is not None
+            or args.d3_eri3_l is not None or args.d4_eri3_l is not None
                  or args.hgp_one_e_l is not None
                  or args.hgp_mu_l is not None
                  or args.rys_one_e_l is not None
@@ -2469,7 +2531,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hess-k-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
-              "--hess-eri3-l / "
+              "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l / "
               "--class / "
@@ -2513,6 +2575,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.hess_metric_l is not None
             or args.ip_metric_l is not None
             or args.hess_eri3_l is not None
+            or args.d3_eri3_l is not None or args.d4_eri3_l is not None
                      or args.hgp_one_e_l is not None
                      or args.hgp_mu_l is not None
                  or args.rys_one_e_l is not None
@@ -2532,7 +2595,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hess-k-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
-              "--hess-eri3-l / "
+              "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l (and a lever "
               "flag) and "
@@ -2730,6 +2793,25 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"0..{HESS_ERI3_AUX_L_MAX}: the three-center DF Hessian "
               "kernels are validated through aux i only", file=sys.stderr)
         return 2
+    for order in (3, 4):
+        v = getattr(args, f"d{order}_eri3_l")
+        if v is not None and not 0 <= v <= DN_ERI3_L_MAX:
+            print(f"emit: --d{order}-eri3-l {v} is outside "
+                  f"0..{DN_ERI3_L_MAX}: the three-center DF derivative "
+                  "kernels are compiled through orbital f only",
+                  file=sys.stderr)
+            return 2
+    if (args.dn_eri3_aux_l is not None and args.d3_eri3_l is None
+            and args.d4_eri3_l is None):
+        print("emit: --dn-eri3-aux-l needs --d3-eri3-l or --d4-eri3-l (the "
+              "orbital limit)", file=sys.stderr)
+        return 2
+    if (args.dn_eri3_aux_l is not None
+            and not 0 <= args.dn_eri3_aux_l <= DN_ERI3_AUX_L_MAX):
+        print(f"emit: --dn-eri3-aux-l {args.dn_eri3_aux_l} is outside "
+              f"0..{DN_ERI3_AUX_L_MAX}: the three-center DF derivative "
+              "kernels are compiled through aux i only", file=sys.stderr)
+        return 2
     if (args.hess_metric_l is not None
             and not 0 <= args.hess_metric_l <= HESS_METRIC_L_MAX):
         print(f"emit: --hess-metric-l {args.hess_metric_l} is outside "
@@ -2902,6 +2984,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.backend, arch, args.out, args.hess_eri3_l,
             DEFAULT_HESS_ERI3_AUX_L if args.hess_eri3_aux_l is None
             else args.hess_eri3_aux_l)
+    for order in (3, 4):  # beside the J chain, never by default
+        v = getattr(args, f"d{order}_eri3_l")
+        if v is not None:
+            written += generate_dn_eri3(
+                args.backend, arch, args.out, order, v,
+                DEFAULT_DN_ERI3_AUX_L if args.dn_eri3_aux_l is None
+                else args.dn_eri3_aux_l)
     if args.hgp_one_e_l is not None:  # beside the J chain, never by default
         written += generate_hgp_one_e(args.backend, arch, args.out,
                                       args.hgp_one_e_l)

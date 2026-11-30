@@ -30,6 +30,12 @@ CASES = [
             cards=dict.fromkeys(BOTH, range(13))),
     *ladder("mmd", "eri3", 2, compile=range(13), gpu=range(13),
             cards=dict.fromkeys(BOTH, range(13))),
+    # d3eri3 / d4eri3, the (mn|P) third and fourth derivatives
+    # (kernel_dneri3, low-stack only): interpreted against the host through
+    # la + lb + lP = 3 (d3) and 2 (d4), compiled through (ff|i) (nvcc ran
+    # them; hipcc owed); no device test.
+    *ladder("mmd", "eri3", 3, compile=range(13), interpreted=range(4)),
+    *ladder("mmd", "eri3", 4, compile=range(13), interpreted=range(3)),
     # kx1 / kxc (#689), the exchange derivative matrix at d1: interpreted
     # through (dd|dd) and at three f classes, compiled at the goldens and
     # (ff|ff), every class through (ff|ff) and the H2O molecules on the RX
@@ -142,6 +148,8 @@ TESTS = {
         Classes("mmd", "metric", 2),
     "test/test_emit_d2eri3.py::test_X_compiles_the_df_hessian_unit":
         Classes("mmd", "eri3", 2),
+    "test/test_emit_dneri3.py::test_X_compiles_the_derivative_unit":
+        Classes("mmd", "eri3", 3),
     "test/test_emit_d2eri3.py::test_X_compiles_the_compact_unit":
         Classes("mmd", "eri3", 2),
     "test/test_emit_d2eri3.py::test_X_compiles_the_warp_shared_unit":

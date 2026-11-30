@@ -4385,6 +4385,64 @@ for _rule_name, _module in (("geri3_builder", "gradient.kernel_geri3"),
     EDGES[_module] = EDGES[_module] | {"gradient.kernel_gk"}
 
 
+# The three-center DF third- and fourth-derivative kernels
+# (`hessian.kernel_dneri3`: ERI3 at d3 and d4, low-stack only) and their
+# host reference (`hessian.host_dneri3`, any order): the builder on
+# `kernel_d2eri3`'s mapping and helpers, `kernel_gk`'s compact tables and
+# `kernel_gmetric`'s tower n orders up, checked against
+# `hessian.host_dneri3` in the interpreter (`--d3-eri3-l`, `--d4-eri3-l`).
+_DN_ERI3_WITNESS = ("`hessian.host_dneri3` is the witness the kernel is "
+                    "interpreted against and `ao` the layer it reads: "
+                    "importing either shares ancestry with it (#20)")
+RULES |= {
+    "hessian_host_dneri3": _rule(
+        "hessian/host_dneri3.py: the contracted order-n nuclear derivative "
+        "of (mn|P) -- kernel_dneri3's witness -- on host_eri3's weights, "
+        "sweep and moved Cartesians, n times; `[t|tau]` injected",
+        ("ao", "mmd.hermite", "eri.density_fit.metric", "hessian.host_1e",
+         "hessian.host_eri3", "one_electron.potential"),
+        reference=_GROUND_TRUTH,
+        **{"=ir": "a host reference is arithmetic, not instructions",
+           "plan": "the reference recurses directly; the plan is what the "
+                   "kernel it checks is built on",
+           "hessian.kernel_dneri3": "the kernel is what this module checks"}),
+    "dneri3_builder": _rule(
+        "kernel_dneri3.py: the three-center DF third- and fourth-derivative "
+        "kernels -- key -> IR, kernel_d2eri3's mapping (#632) and low-stack "
+        "form with the order raised, kernel_gk's compact tables, "
+        "kernel_gmetric's tower n orders up",
+        ("spec", "=ir", "mmd.e_fragment", "mmd.recurrence", "plan",
+         "gradient.kernel_gk", "gradient.kernel_gmetric",
+         "hessian.kernel_d2eri3", "hessian.kernel_h1e",
+         "eri.density_fit.kernel_metric"),
+        ao=_DN_ERI3_WITNESS, **{"hessian.host_dneri3": _DN_ERI3_WITNESS,
+                                "hessian.host_eri3": _DN_ERI3_WITNESS,
+                                "gradient.host_df": _DN_ERI3_WITNESS},
+        reference=_GROUND_TRUTH, **_NO_MACHINE),
+}
+RULE_OF |= {
+    "hessian.host_dneri3": "hessian_host_dneri3",
+    "hessian.kernel_dneri3": "dneri3_builder",
+}
+EDGES |= {k: frozenset(v) for k, v in {
+    "hessian.host_dneri3": ("ao.pairs", "ao.shell", "eri.density_fit.metric",
+                            "hessian.host_1e", "hessian.host_eri3",
+                            "mmd.hermite", "one_electron.potential"),
+    "hessian.kernel_dneri3": ("eri.density_fit.kernel_metric",
+                              "gradient.kernel_gk", "gradient.kernel_gmetric",
+                              "hessian.kernel_d2eri3", "hessian.kernel_h1e",
+                              "ir", "mmd.e_fragment", "mmd.recurrence",
+                              "plan.dag", "plan.pipeline", "plan.schedule",
+                              "plan.targets", "spec"),
+}.items()}
+_HESS_BUILDERS = (*_HESS_BUILDERS, "hessian.kernel_dneri3")
+RULES["driver"] = Rule(RULES["driver"].why + ", and the DF derivative "
+                       "ladders through `kernel_dneri3`",
+                       RULES["driver"].may | {"hessian.kernel_dneri3"},
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"hessian.kernel_dneri3"}
+
+
 def test_the_df_gradient_builders_reach_neither_their_witness_nor_a_machine(
         ) -> None:
     graph = _graph()

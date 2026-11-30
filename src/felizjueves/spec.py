@@ -393,6 +393,16 @@ bra HRR's derivative classes over all three centres
 (`hessian.kernel_hgd2eri3`), keyed ``coulomb/d2/(1,1)/b1/metric.hgp/literal``
 and ``coulomb/d2/(0,1|1)/b1/eri3.hgp/literal``.
 
+A THIRD OR FOURTH DERIVATIVE CLASS is its integral's class at
+`derivative_order = 3` or `4`, legal on `HIGHER_ORDER_TARGETS` alone --
+`ERI3` on MMD -- every other target and engine refusing it
+(`_HIGHER_ORDER_REFUSAL`). Like a d2 kernel it writes a contraction, not
+the derivative integrals: `T[X, k, Y, l, Z, m] += SUM_mnP Gam_mnP
+d3(mn|P) / dR_{X,k} dR_{Y,l} dR_{Z,m}` at d3, one more index at d4,
+over the three centres (`hessian.kernel_dneri3`, `d3eri3_` / `d4eri3_`),
+`am` the triple, so ``coulomb/d3/(0,1|2)/b1/eri3/literal`` differs from
+the d2 key in one segment.
+
 A JX CLASS IS A PAIR THAT EXISTS ONLY AS A DERIVATIVE (#688). `Target.JX`
 is the ip1 bra half of the Coulomb derivative matrix the RHF Hessian's
 CPHF right-hand side needs, `J1[k, m, n] = SUM_ls (d/dA_k m n|ls) D_ls`
@@ -743,8 +753,21 @@ _F_BATCH_REFUSAL = (
 # and "A HESSIAN CLASS"): 0, the integral itself, everywhere; 1, the
 # nuclear gradient contracted with a matrix, on the targets in
 # `GRADIENT_TARGETS` only; 2, the nuclear Hessian contracted with a
-# density, on `HESSIAN_TARGETS` only.
-DERIVATIVE_ORDERS = (0, 1, 2)
+# density, on `HESSIAN_TARGETS` only; 3 and 4, the third and fourth
+# nuclear derivatives contracted with a tensor, on `HIGHER_ORDER_TARGETS`
+# only ("A THIRD OR FOURTH DERIVATIVE CLASS").
+DERIVATIVE_ORDERS = (0, 1, 2, 3, 4)
+
+# The targets whose third and fourth derivatives are built
+# (`hessian.kernel_dneri3`): `ERI3`, `SUM_mnP Gam_mnP d^n(mn|P)/dR...dR`
+# over its three centres, on MMD only, low-stack only.
+HIGHER_ORDER_TARGETS = frozenset((Target.ERI3,))
+
+_HIGHER_ORDER_REFUSAL = (
+    "a third or fourth derivative is built for ERI3 (the three-center DF "
+    "integral's, hessian.kernel_dneri3) on the MMD engine only; this "
+    "target's is a follow-up"
+)
 
 # The targets whose first derivative is built (`felizjueves.gradient`):
 # `S`, `T`, `V` (its Hellmann-Feynman term included), `JAB`, the J
@@ -941,6 +964,13 @@ class Spec:
             raise ValueError(
                 f"derivative order {self.derivative_order} on target "
                 f"{self.target_slot}: {_HESSIAN_REFUSAL}")
+        if self.derivative_order >= 3 and (
+            self.target not in HIGHER_ORDER_TARGETS
+            or self.engine is not NATIVE_ENGINE[self.target]
+        ):
+            raise ValueError(
+                f"derivative order {self.derivative_order} on target "
+                f"{self.target_slot}: {_HIGHER_ORDER_REFUSAL}")
         if len(self.am) not in (2, 3, 4) or not all(
             type(x) is int and x >= 0 for x in self.am
         ):
