@@ -1290,7 +1290,13 @@ every class with an `l` above 0 (worst 0.01 eps). Emitted beside each
 `d2eri3_` / `d{3,4}eri3_` by `--hess-eri3-l` / `--d3-eri3-l` /
 `--d4-eri3-l` with `--eri3-deriv-spherical`, 70 classes each through
 (ff|i) by digest (`test_emit_eri3_deriv_spherical.py`, goldens
-`ssd2eri3_022`); compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30). No card, not measured.
+`ssd2eri3_022`); compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30).
+Up the ladder (#761, `test_kernel_ssd2eri3.py`): `ssd2eri3_` against
+`d2eri3_` over the host-carried `Gam` at (ff|i), (sf|f) and (dd|f) (the
+last two a seeded draw) on one-primitive bases, and on the RTX 3080 at
+(pd|f) against the interpreter, each within `1e-12` of the absolute twin;
+HIP has the same device test, not run. The unrolled form has no spherical
+twin, by decision (FreeBreakfast emits the low-stack forms). Not measured.
 
 ## The three-center DF third and fourth derivatives (`d3eri3_`, `d4eri3_`)
 

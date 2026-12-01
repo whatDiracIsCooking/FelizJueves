@@ -174,6 +174,9 @@ TESTS = {
         Allow(PROGRAM),
     "test/test_hess_df_device.py::test_X_df_hessian_ladder_through_i":
         ById(_DF_LADDER),
+    # ssd2eri3_ at a spherical Gam (#761), one class against the interpreter
+    "test/test_kernel_ssd2eri3.py::test_X_ssd2eri3_is_the_interpreter":
+        Classes("mmd", "eri3", 2),
     "test/test_hess_device.py::test_X_hessian_matches_the_host": ById(_HESS),
     "test/test_hess_device.py::test_X_hessian_runners_compile": ById(_HESS),
     "test/test_hess_j_device.py::test_X_hdq_matches_the_host": Classes("mmd", "dq", 2),

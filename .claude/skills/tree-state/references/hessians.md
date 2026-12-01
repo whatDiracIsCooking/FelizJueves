@@ -482,7 +482,11 @@ eps) plus the three variants at (sd|p) (`slow`), d3 / d4 at
 Cartesian units by `--eri3-deriv-spherical` with `--hess-eri3-l` /
 `--d3-eri3-l` / `--d4-eri3-l`; 70 classes each through (ff|i) by digest,
 golden `ssd2eri3_022` (`test_emit_eri3_deriv_spherical.py`).
-No device test, no clock.
+`ssd2eri3_` up the ladder (#761, `test_kernel_ssd2eri3.py`): (ff|i),
+(sf|f), (dd|f) interpreted against `d2eri3_` over the host-carried `Gam`,
+and (pd|f) on the RTX 3080 against the interpreter, within 1e-12 of the
+absolute twin; the HIP device test is written, not run. d3 / d4: no
+device test. No clock.
 **Both DF Hessians have HGP twins, interpreted through L = 4 and
 compiled by nvcc and hipcc for s and p, on no card** (`hessian.md`, "The
 DF Hessians on HGP"): `spec.HESSIAN_OFF_NATIVE` = `{metric.hgp, eri3.hgp}`

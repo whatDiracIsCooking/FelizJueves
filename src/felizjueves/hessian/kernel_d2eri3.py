@@ -198,7 +198,11 @@ reduction and scatter are the Cartesian kernel's text. Interpreted against
 this kernel over `U Ms Uᵀ` on every index, every class at `la + lb + lP
 <= 3` and the three variants at (sd|p), within 0.03 eps of the host's
 absolute twin over `|U| |Ms| |U|ᵀ` (gate 16;
-test/test_kernel_eri3_deriv_spherical.py).
+test/test_kernel_eri3_deriv_spherical.py); up the ladder (#761) at (ff|i)
+and two seeded-drawn classes, (sf|f) and (dd|f), on one-primitive bases,
+and on the RTX 3080 at (pd|f) against the interpreter, each within 1e-12
+of that twin (test/test_kernel_ssd2eri3.py). No unrolled spherical form, by
+decision: FreeBreakfast emits the low-stack forms (#761).
 
 A builder: vendor-neutral IR. It imports neither `ao/` nor
 `hessian.host_eri3` (its witness) nor the interpreter nor `reference/`.
