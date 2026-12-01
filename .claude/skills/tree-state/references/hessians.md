@@ -473,7 +473,8 @@ class, with any of `compact` / `shared` / `span`) and `build_dneri3_kernel`
 reads `Gam` in real solid harmonics on all three indices at spherical
 offsets and extents, carried in-kernel to the Cartesian weights by
 `kernel_geri3.SphericalGamma` (`ssgeri3_`'s low-stack machinery, CSR
-`__constant__` tables named after the kernel); the rest is the Cartesian
+tables named after the kernel, in global memory since #766, as are the
+spherical `ssd3eri3_` / `ssd4eri3_`'s `dn_*` tables); the rest is the Cartesian
 text. Interpreted (`test_kernel_eri3_deriv_spherical.py`) against the
 Cartesian kernel over `U Ms Uᵀ` within 16 eps of the host's absolute twin
 over `|U| |Ms| |U|ᵀ`: d2 every class at `la + lb + lP <= 3` (worst 0.03

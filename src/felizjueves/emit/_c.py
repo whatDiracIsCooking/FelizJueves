@@ -296,13 +296,15 @@ class CWriter:
         )
 
     def const(self, c: Const) -> str:
-        """A read-only table (#748) at file scope: `__constant__`, eight
-        values a line, each spelled as `lit` spells a literal."""
+        """A read-only table (#748) at file scope: `__constant__`, or
+        `__device__ const` for one in global memory (#766), eight values a
+        line, each spelled as `lit` spells a literal."""
         vals = [self.lit(Lit(v)) for v in c.values]
         rows = [", ".join(vals[i:i + 8]) for i in range(0, len(vals), 8)]
         body = "".join(f"{INDENT}{r},\n" for r in rows)
+        space = "__device__ const" if c.global_memory else "__constant__"
         return (f"// {c.name}: a read-only table (#748)\n"
-                f"__constant__ {self.ctype(c.type)} {c.name}"
+                f"{space} {self.ctype(c.type)} {c.name}"
                 f"[{len(c.values)}] = {{\n{body}}};\n")
 
     def signature(self, k: Kernel, sig: str) -> str:

@@ -147,14 +147,25 @@ def test_the_golden_set_is_exactly_the_ladders() -> None:
                                         if c not in FILES}
 
 
-def test_the_tables_are_constant_and_kernel_named() -> None:
+def test_the_tables_are_global_and_kernel_named() -> None:
     """A d or higher shell of a low-stack unit reads its harmonics from
-    `__constant__` CSR tables named after the unit (the unrolled
+    global-memory CSR tables named after the unit (the unrolled
     `ssgeri3_022` spells them as literals)."""
     for backend in BACKEND:
         for case in FILES[1:]:
             text = _text(case, backend)
-            assert f"__constant__ int {_id(case)}_sc2_off[7]" in text
+            assert f"__device__ const int {_id(case)}_sc2_off[7]" in text
+
+
+def test_no_unit_spends_the_constant_bank() -> None:
+    """No spherical unit holds a `__constant__` table (#766): a separately
+    compiled library's units share one 64 KiB constant bank, which three
+    families' tables overflowed (FreeBreakfast#2151). Every family, every
+    class through (dd|d), both vendors."""
+    for backend in BACKEND:
+        for case in CASES:
+            if sum(case[1]) <= 6 and max(case[1]) <= 2:
+                assert "__constant__" not in _text(case, backend), _id(case)
 
 
 # --- the CLI path -------------------------------------------------------------

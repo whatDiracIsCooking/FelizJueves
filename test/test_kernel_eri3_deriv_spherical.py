@@ -269,14 +269,15 @@ def test_the_spherical_d2_is_the_low_stack_form_alone() -> None:
 
 
 def test_the_tables_are_named_after_the_kernel() -> None:
-    """A `__constant__` table has external linkage: two spherical units of
-    one library must not share a table name."""
+    """Two spherical units of one library must not share a table name,
+    whichever memory the tables live in (#766)."""
     for k in (build_geri3_kernel((2, 3, 4), lowstack=True, spherical=True),
               build_xeri3_kernel((2, 3, 4), spherical=True),
               build_d2eri3_kernel((2, 3, 4), spherical=True),
               build_dneri3_kernel((3, 2, 3, 4), spherical=True)):
         sc = [c.name for c in k.consts if "_sc" in c.name]
         assert sc and all(c.startswith(k.name + "_sc") for c in sc), k.name
+        assert all(c.global_memory for c in k.consts), k.name
 
 
 def test_s_and_p_need_no_tables() -> None:
