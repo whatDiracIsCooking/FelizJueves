@@ -116,8 +116,8 @@ shell block transposed), and `Ms` the weight rule above on spherical slots:
   local block `Mq[mu, nu] = SUM_m c^lP[m][q] Ms[mu, nu, m]` (at most 49
   doubles at (ff|.)), and per element `wt = SUM c^la[mu][a] c^lb[nu][b]
   Mq[mu, nu]`, each sum rolled over CSR tables of `aux_harmonics`
-  transposed (`{kernel}_sc{l}_off/idx/val`, `ir.Const`, named after the
-  kernel because a `__constant__` table has external linkage). A diagonal
+  transposed (`{kernel}_sc{l}_off/idx/val`, `ir.Const` in global memory,
+  #766, named after the kernel). A diagonal
   pair scales the mirror term by `fd = 0`, where the Cartesian form takes
   `M[a, a']` alone. s and p are the identity, read straight.
 
@@ -681,8 +681,11 @@ class ToSpherical:
     `{kernel}_sc{l}_off` (I32, `ncart + 1`: Cartesian `i`'s terms are
     `off[i] .. off[i+1]`), `..._idx` (I32, the harmonic `m + l`) and
     `..._val` (F64, `c[m][i]`), each row's nonzero terms in harmonic order.
-    Named after the kernel: a `__constant__` table has external linkage, so
-    two units of one separately compiled library must not share a name."""
+    In global memory (`Const(global_memory=True)`, #766): a separately
+    compiled library's units share one 64 KiB constant bank, which three
+    families of 70 classes' tables overflowed (FreeBreakfast#2151). Named
+    after the kernel, as when they were `__constant__` with external
+    linkage, so no two units' tables share a name either way."""
 
     def __init__(self, kernel: str) -> None:
         self.kernel = kernel
@@ -702,7 +705,7 @@ class ToSpherical:
             vals = {"off": tuple(off), "idx": tuple(m for m, _ in flat),
                     "val": tuple(float(v) for _, v in flat)}[part]
             self.tables[n] = Const(n, Scalar.F64 if part == "val"
-                                   else Scalar.I32, vals)
+                                   else Scalar.I32, vals, global_memory=True)
         return Index(n, (k,))
 
     def row_sum(self, l: int, row: Expr, term, acc: str,  # noqa: E741

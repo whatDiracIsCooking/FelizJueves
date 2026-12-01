@@ -1359,18 +1359,26 @@ class Const:
     its element `type` (I32 or F64) and its `values`, fixed when the kernel
     is built. A backend spells it once per unit, at file scope, as a
     `__constant__` array (every thread of a warp reading one entry at once
-    is constant memory's broadcast case); the interpreter binds it as an
-    array no statement may store to. A kernel without one is unchanged."""
+    is constant memory's broadcast case), or, with `global_memory=True`, as
+    a `__device__ const` array in global memory (#766): every unit of a
+    separately compiled library with one device link shares one 64 KiB
+    constant bank, which a family emitted 70 classes at a time must keep
+    out of. The interpreter binds either as an array no statement may
+    store to. A kernel without one is unchanged."""
 
     name: str
     type: Scalar
     values: tuple[int | float, ...]
+    global_memory: bool = False
 
     def __post_init__(self) -> None:
         _ident(self.name, "Const name")
         if self.type not in (Scalar.I32, Scalar.F64):
             raise ValueError(f"Const {self.name!r}: I32 or F64, not "
                              f"{self.type!r}")
+        if type(self.global_memory) is not bool:
+            raise ValueError(f"Const {self.name!r}: global_memory is a "
+                             f"bool, not {self.global_memory!r}")
         values = _tuple(self, "values", self.values)
         if not values:
             raise ValueError(f"Const {self.name!r} is empty")

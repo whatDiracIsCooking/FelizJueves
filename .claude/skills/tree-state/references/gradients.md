@@ -443,7 +443,8 @@ interpreted and compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) thro
 output"): `spherical=True` writes `X[k, mu, nu, m - aux0]` in real solid
 harmonics on all three indices, offsets, `aux0`, `n_ao`, `n_blk`
 spherical; each Cartesian element's value carried to its harmonic slots by
-CSR `__constant__` tables of `aux_harmonics` (`kernel_geri3.ToSpherical`),
+CSR tables of `aux_harmonics` (`kernel_geri3.ToSpherical`, in global
+memory since #766),
 the cell's own slots, plain stores. Interpreted against `xeri3` carried on
 the host, every class at `la + lb + lP <= 4` within 0.78 eps of `|c| |X|
 |c|ᵀ |c|ᵀ` (gate 16), exactly its slots written, and a strict aux block

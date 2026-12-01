@@ -110,6 +110,7 @@ PATHS = (
     "test/ghv_driver.py",
     "test/test_xeri3_device.py",
     "test/test_ssxeri3_device.py",
+    "test/test_ssgeri3_device.py",
 )
 
 TESTS = {
@@ -163,6 +164,10 @@ TESTS = {
     "test/test_xeri3_device.py::test_X_xeri3_ladder_through_i": ById(_XLADDER),
     # ssxeri3_033 on the ladder bases against the interpreter (#762).
     "test/test_ssxeri3_device.py::test_X_ssxeri3_matches_the_interpreter":
+        Classes("mmd", "eri3", 1),
+    # ssgeri3_123 low-stack, its tables in global memory (#766), against
+    # the interpreter.
+    "test/test_ssgeri3_device.py::test_X_ssgeri3_matches_the_interpreter":
         Classes("mmd", "eri3", 1),
     "test/test_xeri3_device.py::test_X_xeri3_program_compiles":
         span("mmd", "eri3", 1, range(5)),

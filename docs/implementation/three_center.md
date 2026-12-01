@@ -822,7 +822,13 @@ a read-only table, `ir.Const` (`Kernel.consts`, `()` for every other
 kernel): a name, I32 or F64, and its values, spelled once per unit at file
 scope as a `__constant__` array by both backends, and bound by the
 interpreter as an array no statement may store to. Every thread of a warp
-reads the same entry at once, constant memory's broadcast case.
+reads the same entry at once, constant memory's broadcast case. A table
+built with `global_memory=True` is spelled `__device__ const` instead
+(#766): the spherical derivative families' (`ssgeri3_`, `ssxeri3_`,
+`ssd2eri3_`, `ssd3eri3_`, `ssd4eri3_`) are, since a library built with
+separable compilation and one device link shares one 64 KiB constant bank
+among all its units, and three of those families' tables overflowed it
+(FreeBreakfast#2151).
 
 `build_eri3_kernel(..., spherical_aux=True, rolled=True)` (`rsperi3_`) and
 with `spherical_bra=True` (`rssperi3_`) loop over the aux columns `m`, and

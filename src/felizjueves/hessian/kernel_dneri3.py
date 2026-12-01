@@ -267,8 +267,10 @@ def _word_of(n: int, ops: str) -> int:
     return _words(n).index((ops.count("A"), ops.count("B")))
 
 
-def _tables(n: int, lP: int) -> tuple[Const, ...]:
-    """The constant tables (module docstring): `dn_comp[e]`, the component
+def _tables(n: int, lP: int, spherical: bool) -> tuple[Const, ...]:
+    """The constant tables (module docstring), in global memory for the
+    spherical-Gamma input as its CSR tables are (`kernel_geri3.ToSpherical`,
+    #766), `__constant__` otherwise: `dn_comp[e]`, the component
     of the `e`th ordered slot tuple (base 9, the first slot most
     significant); `dn_sign[c] = (-1)^{lP + m}`; `dn_ops[6 c + 0..5]`, the
     component's word on each axis and its aux shift on each axis; and
@@ -284,11 +286,14 @@ def _tables(n: int, lP: int) -> tuple[Const, ...]:
         o, up, _ = _split(c)
         ops += [*(_word_of(n, w) for w in o), *up]
     words = _words(n)
-    return (Const(COMP_TABLE, Scalar.I32, comp_of),
-            Const(SIGN_TABLE, Scalar.F64, sign),
-            Const(OPS_TABLE, Scalar.I32, tuple(ops)),
-            Const(WP_TABLE, Scalar.I32, tuple(p for p, _ in words)),
-            Const(WQ_TABLE, Scalar.I32, tuple(q for _, q in words)))
+    g = spherical
+    return (Const(COMP_TABLE, Scalar.I32, comp_of, global_memory=g),
+            Const(SIGN_TABLE, Scalar.F64, sign, global_memory=g),
+            Const(OPS_TABLE, Scalar.I32, tuple(ops), global_memory=g),
+            Const(WP_TABLE, Scalar.I32, tuple(p for p, _ in words),
+                  global_memory=g),
+            Const(WQ_TABLE, Scalar.I32, tuple(q for _, q in words),
+                  global_memory=g))
 
 
 def _c(fn: Fn, *args: Expr) -> Call:
@@ -659,5 +664,5 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
     return Kernel(name, _params(n), body,
-                  consts=(*_tables(n, lP),
+                  consts=(*_tables(n, lP, sg is not None),
                           *(sg.consts() if sg is not None else ())))
