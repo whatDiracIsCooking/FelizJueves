@@ -85,6 +85,9 @@ TESTS = {
     # Its spherical output (`seri_`), against the Cartesian transformed.
     "test/test_eri_full_device.py::test_X_spherical_eri_is_the_cartesian_transformed":
         Allow(PROGRAM),
+    # Its scatter passes (`sxeri_`): X and G by their passes over row ranges.
+    "test/test_eri_full_device.py::test_X_scatter_passes_build_x_and_g":
+        Allow(PROGRAM),
     # The dense J- and K-layout ERI.
     "test/test_eri_dense_device.py::test_X_every_dense_class_through_l4_matches_the_host":
         _DENSE,

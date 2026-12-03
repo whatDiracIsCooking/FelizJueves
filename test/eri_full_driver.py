@@ -9,6 +9,16 @@
     build_on_card(classes, n_ao, backend, tc, workdir, span=None) -> the slab
     coulomb_on_card(eri, D, backend, tc, workdir)     -> J
     exchange_on_card(eri, D, backend, tc, workdir)    -> (X_pp, K)
+    scatter_steps(basis, passes, rows=None, spherical=True) -> [Step]
+    interpret_scatter(basis, passes, *, init, rows=None, spherical=True)
+                                                      -> the slab, interpreted
+
+THE SCATTER PASSES (FreeBreakfast#2322): a slab's passes (`packed.Pass`,
+`G_PASSES`, `X_PASSES`) are one launch per class of each pass's
+`packed.scatter_classes`, in order, the slab carried from launch to launch
+and from pass to pass; the kernels are `kernel_eri.build_scatter_kernel`'s,
+one per class whatever the pass (term, scale and store or add are its
+arguments).
 
 The records and tasks are `eri.full_eri.packed.eri_classes`', the kernels
 `kernel_eri.build_eri_kernel`'s, `kernel_kperm.build_kperm_kernel`'s and
@@ -47,10 +57,14 @@ from plan_driver import RUNS
 from felizjueves.eri.full_eri import kernel_eri, kernel_gemv, kernel_kperm
 from felizjueves.eri.full_eri.packed import (
     EriClass,
+    Pass,
+    n_functions,
     n_packed,
     pack_density,
     pair_index,
     pair_of,
+    row_range,
+    scatter_classes,
     unpack,
 )
 from felizjueves.ir import Intent, Kernel
@@ -62,7 +76,7 @@ JOBS = min(8, os.cpu_count() or 1)  # unit compiles at once, per build
 GEMV_THREADS = 128
 
 _INT = ("brec0", "brec1", "off_a", "off_b", "krec0", "krec1", "off_c",
-        "off_d", "task_bra", "task_ket")
+        "off_d", "task_bra", "task_ket", "task_role")
 
 
 def _check_signature(kern: Kernel) -> None:
@@ -224,3 +238,46 @@ def exchange_on_card(eri: np.ndarray, D, backend: str, tc: Toolchain,
     X = outs[0]
     K = coulomb_on_card(X, D, backend, tc, workdir / "k")
     return X, K
+
+
+def _scatter_signature(kern: Kernel) -> None:
+    names = [p.name for p in kern.params]
+    want = [*kernel_eri.SCATTER_SCALARS, "scale", *kernel_eri.RECORD_ARRAYS,
+            *kernel_eri.INDEX_ARRAYS[:-1], kernel_eri.ROLE, "pidx",
+            kernel_eri.OUT]
+    if names != want or kern.params[-1].intent is not Intent.OUT:
+        raise ValueError(f"{kern.name}: signature {names}, the staging "
+                         f"wants {want}")
+
+
+def scatter_steps(basis, passes: Sequence[Pass], rows=None, *,
+                  spherical: bool = True,
+                  threads: int = THREADS) -> list[Step]:
+    """Every pass's launches over `rows`, in order: one per class of its
+    `scatter_classes`, every argument but `eri`."""
+    n = n_functions(basis, spherical)[1]
+    span = row_range(basis, rows, spherical)
+    steps = []
+    for p in passes:
+        for c in scatter_classes(basis, p.term, rows, spherical):
+            kern = kernel_eri.build_scatter_kernel(c.am, spherical=spherical)
+            _scatter_signature(kern)
+            grid, block = kernel_eri.launch_shape(
+                c.n_task, threads,
+                rows=kernel_eri.task_threads(c.am, True, spherical))
+            steps.append(Step(kern, grid, block, {
+                **_args(c, n, span), "add": int(p.add),
+                "scale": float(p.scale)}))
+    return steps
+
+
+def interpret_scatter(basis, passes: Sequence[Pass], *, init: np.ndarray,
+                      rows=None, spherical: bool = True,
+                      threads: int = 3) -> np.ndarray:
+    """The slab of `rows` after `passes`, interpreted, onto `init`."""
+    eri = init
+    for s in scatter_steps(basis, passes, rows, spherical=spherical,
+                           threads=threads):
+        eri = Interpreter(s.kernel, launch=Launch(s.grid, s.block, 1),
+                          boys=boys).run(**s.args, eri=eri)[kernel_eri.OUT]
+    return eri

@@ -58,6 +58,17 @@ element no class owns -- above the diagonal included -- still NaN. Then
 the s-to-f basis's spherical triangle in three row ranges, each slab
 against the whole triangle's rows.
 
+PART 7, THE SCATTER PASSES (`sxeri_`, FreeBreakfast#2322): the s-to-f
+basis in spherical pairs (every class through (ff|ff); diagonal shell
+pairs, row blocks equal to their column blocks, and `l == s` targets where
+the two exchange terms coincide), its whole triangle and three row ranges
+cutting shell pairs, each slab from NaN: `X` by `X_PASSES` against
+`exchange_packed` of the spherical host's whole triangle, `G` by
+`G_PASSES` against `A - X / 2`, element by element within the pass count
+times the largest Part 6 bound of the A elements its terms read
+(`test_kernel_eri_full.check_scatter`); every element above the diagonal
+still NaN.
+
 THE RUN-TO-RUN WITNESS: plain stores, one owner per element, and a GEMV of one
 thread per row -- the runner fails unless every run is bit-identical.
 """
@@ -77,6 +88,7 @@ from eri_full_driver import (
     exchange_on_card,
     gemv_step,
     kperm_step,
+    scatter_steps,
 )
 from harness_driver import build_steps, run_chain
 from oracle import basis as ob
@@ -91,12 +103,14 @@ from test_kernel_eri_full import (
     L_MAX,
     SYNTHETIC,
     check_bound,
+    check_scatter,
     spherical_host,
     transform_packed,
 )
 from tiers import split_by_l
 
 from felizjueves.eri.full_eri.packed import (
+    G_PASSES,
     eri_classes,
     exchange_packed,
     mirror,
@@ -612,3 +626,59 @@ def test_cuda_spherical_eri_programs_compile(nvcc, tmp_path):
 @pytest.mark.hip
 def test_hip_spherical_eri_programs_compile(hipcc, tmp_path):
     build_steps(hipcc, "hip", _spherical_programs(), tmp_path)
+
+
+
+# ---------------------------------------------------------------------------
+# Part 7: the scatter passes, X and G over row ranges
+# ---------------------------------------------------------------------------
+
+
+def _scatter(backend: str, request, tmp_path: Path) -> None:
+    from felizjueves.eri.full_eri.packed import X_PASSES
+
+    tc = _toolchain(backend, request)
+    every = scatter_steps(F_BASIS, G_PASSES)
+    binaries = build_steps(tc, backend, every, tmp_path, jobs=8)
+    for rows in (None, *F_SPH_SPLIT):
+        span = row_range(F_BASIS, rows, True)
+        for slab, passes in (("X", X_PASSES), ("G", G_PASSES)):
+            steps = scatter_steps(F_BASIS, passes, rows)
+            outs = run_chain(binaries, steps, "eri",
+                             np.full(span[1:], np.nan),
+                             tmp_path / f"{slab}{span[0]}", runs=RUNS)
+            assert all(np.array_equal(outs[0], x, equal_nan=True)
+                       for x in outs[1:]), "runs differ"
+            worst = check_scatter(outs[0], "f", rows, slab)
+            print(f"\n{backend} {BACKEND[backend][1].name} {slab} rows "
+                  f"{rows}: {len(steps)} launches, worst / bound "
+                  f"{worst:.2e}; the rest still NaN")
+
+
+@pytest.mark.cuda
+@pytest.mark.gpu
+def test_cuda_scatter_passes_build_x_and_g(request, tmp_path):
+    _scatter("cuda", request, tmp_path)
+
+
+@pytest.mark.hip
+@pytest.mark.gpu
+def test_hip_scatter_passes_build_x_and_g(request, tmp_path):
+    _scatter("hip", request, tmp_path)
+
+
+@pytest.mark.cuda
+def test_cuda_scatter_programs_compile(nvcc, tmp_path):
+    build_steps(nvcc, "cuda", [s for s in scatter_steps(F_BASIS, G_PASSES[:1])
+                               if s.kernel.name in SCATTER_COMPILED],
+                tmp_path)
+
+
+@pytest.mark.hip
+def test_hip_scatter_programs_compile(hipcc, tmp_path):
+    build_steps(hipcc, "hip", [s for s in scatter_steps(F_BASIS, G_PASSES[:1])
+                               if s.kernel.name in SCATTER_COMPILED],
+                tmp_path)
+
+
+SCATTER_COMPILED = ("sxeri_0002", "sxeri_0312", "sxeri_3333")

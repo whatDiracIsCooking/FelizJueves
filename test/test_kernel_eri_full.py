@@ -36,7 +36,12 @@ from functools import cache
 
 import numpy as np
 import pytest
-from eri_full_driver import interpret, interpret_gemv, interpret_kperm
+from eri_full_driver import (
+    interpret,
+    interpret_gemv,
+    interpret_kperm,
+    interpret_scatter,
+)
 from oracle import basis as ob
 from oracle import manifest
 from tiers import split_by_l
@@ -49,6 +54,12 @@ from felizjueves.eri.full_eri import (
     kernel_kperm,
 )
 from felizjueves.eri.full_eri.packed import (
+    COULOMB,
+    EXCHANGE_L,
+    EXCHANGE_S,
+    G_PASSES,
+    TERMS,
+    X_PASSES,
     coulomb_from_packed,
     eri_classes,
     exchange_from_packed,
@@ -61,7 +72,10 @@ from felizjueves.eri.full_eri.packed import (
     packed_eri_and_scale,
     pair_index,
     pair_of,
+    place_scatter,
     row_range,
+    scatter_classes,
+    scatter_target,
     unpack,
 )
 from felizjueves.ir import AtomicAdd, Decl, Inline, walk
@@ -455,7 +469,7 @@ def packed_bound(basis: Basis, keep=None, rows=None) -> np.ndarray:
     return tol[r0:r0 + n_row, :n_col]
 
 
-BASES = {"f": F_BASIS, "ff": FF_BASIS, "synthetic": SYNTHETIC}
+BASES = {"f": F_BASIS, "ff": FF_BASIS, "synthetic": SYNTHETIC, "sp": SP}
 
 
 @cache
@@ -866,3 +880,288 @@ def test_spherical_ff_ff_over_two_f_shells_agrees_with_the_host():
                     spherical=True)
     worst = check_spherical(eri, "ff", frozenset({c.am}))
     print(f"\n(ff|ff) spherical, two f shells: worst / bound {worst:.2e}")
+
+
+
+# ---------------------------------------------------------------------------
+# The scatter passes (FreeBreakfast#2322)
+# ---------------------------------------------------------------------------
+#
+# THE STAGING AND THE OWNERSHIP RULE, exactly: every element of a pass's
+# slab is given the LABEL of the integral it receives -- its four
+# functions up to the eight-fold symmetry -- by `packed.place_scatter`
+# (the host's twin of the kernel's scatter, the same `scatter_target`
+# rule), and every element of the lower triangle in the range must be
+# written exactly once with the label of its pass's term, nothing above
+# the diagonal at all.
+#
+# THE NUMBERS: X built by its passes against `exchange_packed` of the
+# spherical host's whole triangle A, and G against `A - X / 2`, element by
+# element within THE PASS COUNT TIMES the largest device bound
+# (`spherical_bound`, its scale) of the A elements the element's terms
+# read: X = 0.5 t1 + 0.5 t2 errs by at most 0.5 e1 + 0.5 e2 plus the
+# roundings of the scale, the add and the halving, each a relative u, and
+# G = A - 0.25 t1 - 0.25 t2 by e0 + 0.25 (e1 + e2) and as many; 2 and 3
+# times the largest bound hold both with room.
+
+
+def _label(f) -> tuple:
+    a, b, c, d = f
+    return tuple(sorted((tuple(sorted((a, b))), tuple(sorted((c, d))))))
+
+
+def _want_label(term: str, r: int, c: int, pm, pn) -> tuple:
+    m, n, l_, s = pm[r], pn[r], pm[c], pn[c]
+    return {COULOMB: _label((m, n, l_, s)), EXCHANGE_L: _label((m, l_, n, s)),
+            EXCHANGE_S: _label((m, s, n, l_))}[term]
+
+
+SCATTER_BASES = {"synthetic": SYNTHETIC, "f": F_BASIS, "ff": FF_BASIS}
+
+
+@pytest.mark.parametrize("spherical", (False, True),
+                         ids=("cartesian", "spherical"))
+@pytest.mark.parametrize("name", tuple(SCATTER_BASES))
+def test_each_pass_writes_every_element_once_with_its_term(name, spherical):
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    basis = SCATTER_BASES[name]
+    n = n_functions(basis, spherical)[1]
+    n_pp = n_packed(n)
+    pm, pn = pair_of(n)
+    for rows in (None, (3, 20), (n_pp - 7, n_pp)):
+        r0, n_row, n_col = row_range(basis, rows, spherical)
+        for term in TERMS:
+            got, count = place_scatter(basis, term, _label, rows, spherical)
+            for r in range(r0, r0 + n_row):
+                for c in range(n_col):
+                    k = count[r - r0][c]
+                    assert k == (c <= r), (term, rows, r, c, k)
+                    if c <= r:
+                        assert got[r - r0][c] == _want_label(
+                            term, r, c, pm, pn), (term, r, c)
+
+
+def _rejected(basis: Basis, term: str, rule: str
+              ) -> tuple[int, int, int]:
+    """Over every task of a pass: how many elements `rule` alone turns
+    away, how many of their targets another element of the same task
+    keeps, and how many of those with the same label (the same
+    integral)."""
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    off, n = n_functions(basis, True)
+    pidx = pair_index(n)
+    sh = basis.shells
+    seen = twins = same = 0
+    for c in scatter_classes(basis, term, None, True):
+        for tb, tk, role in zip(c.task_bra, c.task_ket, c.task_role,
+                                strict=True):
+            q = (*c.bra.pairs[tb], *c.ket.pairs[tk])
+            elems = list(itertools.product(*(
+                range(off[x], off[x] + 2 * sh[x].l + 1) for x in q)))
+            kept = {scatter_target(f, role, pidx): _label(f) for f in elems
+                    if scatter_target(f, role, pidx) is not None}
+            for f in elems:
+                m, n_, l_, s = (f[role[k]] for k in range(4))
+                pr, pc = pidx[m][n_], pidx[l_][s]
+                if rule == "pair" and n_ > m and s <= l_ and not (
+                        role[4] and pc > pr):
+                    pass
+                elif rule == "block" and role[4] and pc > pr and \
+                        n_ <= m and s <= l_:
+                    pass
+                else:
+                    continue
+                seen += 1
+                at = (max(pr, pc), min(pr, pc))
+                twins += at in kept
+                same += kept.get(at) == _label(f)
+    return seen, twins, same
+
+
+@pytest.mark.parametrize("term", TERMS)
+def test_the_skip_rule_of_a_shell_pair_with_itself(term):
+    """A target shell pair `(M, M)`: an element with `n > m` is turned
+    away, and another element of the same task writes its place. For the
+    Coulomb term the two are one integral (a second store); for an
+    exchange term the turned-away one is the OTHER term there (`(ml|ns)`
+    at the oriented `((n m), (l s))` is its `(ms|nl)`), so writing it
+    would be wrong, not only twice. F_BASIS (one shell of each l) and
+    FF_BASIS."""
+    for basis in (F_BASIS, FF_BASIS):
+        seen, twins, same = _rejected(basis, term, "pair")
+        assert seen > 0 and twins == seen, (term, seen, twins)
+        if term == COULOMB:
+            assert same == seen, (term, seen, same)
+        else:
+            assert same < seen, (term, seen, same)
+
+
+@pytest.mark.parametrize("term", TERMS)
+def test_the_skip_rule_of_a_row_block_equal_to_its_column_block(term):
+    """A task whose target row block is its column block (`diag`): an
+    element above the diagonal is turned away, and its transpose (the
+    same task, the same integral) writes it."""
+    for basis in (F_BASIS, FF_BASIS):
+        seen, twins, same = _rejected(basis, term, "block")
+        assert seen > 0 and twins == same == seen, (term, seen, twins, same)
+
+
+def test_the_two_exchange_terms_coinciding():
+    """`l == s` or `m == n`: `(ml|ns)` and `(ms|nl)` are one integral. In
+    the two-pass form NO skip: each exchange pass writes it once, so X
+    gets `0.5 + 0.5` of it, which is `X`'s definition there (the
+    single-integral `X_pp[(ll), (mn)] = (ml|nl)`); and where the two
+    passes stage the same shell quartet (`L == S` or `M == N`) each still
+    owns its own elements."""
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    for basis in (F_BASIS, FF_BASIS, SYNTHETIC):
+        n = n_functions(basis, True)[1]
+        pm, pn = pair_of(n)
+        lab, cnt = {}, {}
+        for term in (EXCHANGE_L, EXCHANGE_S):
+            lab[term], cnt[term] = place_scatter(basis, term, _label, None,
+                                                 True)
+        same = 0
+        for r in range(n_packed(n)):
+            for c in range(r + 1):
+                if pm[c] == pn[c] or pm[r] == pn[r]:
+                    same += 1
+                    assert lab[EXCHANGE_L][r][c] == lab[EXCHANGE_S][r][c]
+                    assert cnt[EXCHANGE_L][r][c] == cnt[EXCHANGE_S][r][c] \
+                        == 1
+        assert same > 0
+    # and the shell quartets coincide: one task of each pass per target
+    # block, the same quartet when L == S
+    one = {(c.am, tb, tk) for t in (EXCHANGE_L,)
+           for c in scatter_classes(FF_BASIS, t, None, True)
+           for tb, tk in zip(c.task_bra, c.task_ket, strict=True)}
+    two = {(c.am, tb, tk) for t in (EXCHANGE_S,)
+           for c in scatter_classes(FF_BASIS, t, None, True)
+           for tb, tk in zip(c.task_bra, c.task_ket, strict=True)}
+    assert one & two
+
+
+def test_the_scatter_staging_refuses_an_unknown_term():
+    with pytest.raises(ValueError, match="term"):
+        scatter_classes(F_BASIS, "mn|sl")
+
+
+def test_exchange_packed_reads_the_triangle_and_gives_a_row_batch():
+    """`exchange_packed` of the whole triangle is that of its mirror; its
+    row batch is the batch's slab of the whole `X`, 0.0 above the
+    diagonal."""
+    tri = np.array(packed_eri_and_scale(SP, pq=pq)[0])
+    full = np.array(exchange_packed(mirror(tri.tolist())))
+    assert np.array_equal(np.array(exchange_packed(tri.tolist())), full)
+    n_pp = tri.shape[0]
+    for r0, r1 in ((0, 5), (5, 17), (17, n_pp)):
+        slab = np.array(exchange_packed(tri.tolist(), (r0, r1)))
+        want = np.tril(full[r0:r1, :r1], r0)
+        assert np.array_equal(slab, want), (r0, r1)
+    with pytest.raises(ValueError):
+        exchange_packed(tri.tolist(), (3, 3))
+
+
+def test_the_scatter_text():
+    """`sxeri_`: the low-stack form at every class, one thread per
+    spherical bra row (no diagonal skip: the whole block), `scale` and
+    `add` among its scalars, `task_role` per task, no atomics; through p
+    the spherical text is the Cartesian one renamed."""
+    k = kernel_eri.build_scatter_kernel((3, 3, 3, 3))
+    assert k.name == kernel_eri.scatter_name((3, 3, 3, 3)) == "sxeri_3333"
+    names = [p.name for p in k.params]
+    assert names[:len(kernel_eri.SCATTER_SCALARS) + 1] == [
+        *kernel_eri.SCATTER_SCALARS, "scale"]
+    assert names[-3:] == [kernel_eri.ROLE, "pidx", kernel_eri.OUT]
+    assert not [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert all(t.name.startswith("sxeri_3333_hc3_") for t in k.consts)
+    c = (0, 1, 0, 1)
+    assert kernel_eri.build_scatter_kernel(c) == \
+        kernel_eri.build_scatter_kernel(c, spherical=False,
+                                        name="sxeri_0101")
+    # the existing kernels do not move
+    assert "scale" not in [p.name for p in kernel_eri.build_eri_kernel(
+        (3, 3, 3, 3), spherical=True).params]
+
+
+def scatter_bound(tol_a: np.ndarray, rows, n: int, n_pass: int,
+                  terms: tuple[str, ...]) -> np.ndarray:
+    """THE PASS COUNT TIMES the largest bound of the A elements the
+    element's `terms` read (block comment above), the slab of `rows`;
+    `tol_a` the whole triangle's per-element bound."""
+    pm, pn = (np.array(x) for x in pair_of(n))
+    P = np.array(pair_index(n))
+    n_pp = n_packed(n)
+    r0, r1 = (0, n_pp) if rows is None else rows
+    r = np.arange(r0, r1)[:, None]
+    c = np.arange(r1)[None, :]
+    m, n_, l_, s = pm[r], pn[r], pm[c], pn[c]
+
+    def at(p, q):
+        return tol_a[np.maximum(p, q), np.minimum(p, q)]
+    pick = {COULOMB: (P[m, n_], P[l_, s]), EXCHANGE_L: (P[m, l_], P[n_, s]),
+            EXCHANGE_S: (P[m, s], P[n_, l_])}
+    worst = np.max([at(*pick[t]) for t in terms], axis=0)
+    return n_pass * np.tril(worst, r0)
+
+
+def scatter_want(a: np.ndarray, rows, slab: str) -> np.ndarray:
+    """The reference slab of `rows`: `X = exchange_packed(A)`'s batch, or
+    `G = A - X / 2`'s, `a` the whole triangle."""
+    n_pp = a.shape[0]
+    r0, r1 = (0, n_pp) if rows is None else rows
+    x = np.array(exchange_packed(a.tolist(), (r0, r1)))
+    return x if slab == "X" else np.tril(a[r0:r1, :r1], r0) - 0.5 * x
+
+
+def check_scatter(got: np.ndarray, name: str, rows, slab: str) -> float:
+    """`got`, slab `slab` ("G" or "X") of `rows` built by its passes,
+    against `scatter_want` within `scatter_bound`, every element of the
+    lower triangle written and every other one NaN; the worst ratio."""
+    a, _, _, tol_a = spherical_host(name)
+    n = int(math.isqrt(8 * a.shape[0] + 1) - 1) // 2
+    passes, terms = ((X_PASSES, (EXCHANGE_L, EXCHANGE_S)) if slab == "X"
+                     else (G_PASSES, TERMS))
+    want = scatter_want(a, rows, slab)
+    tol = scatter_bound(tol_a, rows, n, len(passes), terms)
+    r0 = 0 if rows is None else rows[0]
+    low = np.tril(np.ones(want.shape, dtype=bool), r0)
+    assert got.shape == want.shape, (name, rows)
+    assert np.all(np.isnan(got[~low])), (name, rows, slab)
+    assert np.all(np.isfinite(got[low])), (name, rows, slab)
+    err = np.abs(got[low] - want[low])
+    worst = float(np.max(err / np.maximum(tol[low], 1e-300)))
+    assert np.all(err <= tol[low]), (name, rows, slab, worst)
+    return worst
+
+
+def _scatter_case(name: str, rows, slab: str) -> float:
+    basis = BASES[name]
+    r0, n_row, n_col = row_range(basis, rows, True)
+    got = interpret_scatter(basis, X_PASSES if slab == "X" else G_PASSES,
+                            init=np.full((n_row, n_col), np.nan), rows=rows)
+    return check_scatter(got, name, rows, slab)
+
+
+@pytest.mark.parametrize(("slab", "rows"), (("X", (0, 13)), ("X", (13, 45)),
+                                            ("G", (13, 45))))
+def test_the_passes_build_x_and_g_over_row_ranges(slab, rows):
+    """s and p shells (SP, n_pp = 45), ranges cutting shell pairs: X and G
+    by their passes against the host's exchange_packed of A, interpreted
+    (block comment above); the slow test below and the card's Part 7 take
+    every range of a basis with d and f."""
+    worst = _scatter_case("sp", rows, slab)
+    print(f"\n{slab} rows {rows}, sp: worst / bound {worst:.2e}")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slab", ("X", "G"))
+def test_the_passes_through_d_over_row_ranges(slab):
+    """SYNTHETIC (a d shell, swapped and diagonal pairs; n_pp = 105) in
+    three ranges cutting shell pairs."""
+    for rows in ((0, 21), (21, 64), (64, 105)):
+        worst = _scatter_case("synthetic", rows, slab)
+        print(f"\n{slab} rows {rows}, synthetic: worst / bound {worst:.2e}")
