@@ -97,6 +97,28 @@ low-stack forms agree BITWISE (test/test_kernel_geri3.py). `kernel_xeri3`
 takes the same tables. Standalone nvcc 13.0, `sm_86`: (ff|i) 13,792 ->
 11,600 B (`xeri3`: 13,536 -> 11,280 B).
 
+THE BLOCK-SHARED TOWER (#779), opt-in (`shared=True`, the low-stack form
+over compact tables; the unrolled form and dense tables refuse it):
+`kernel_d2eri3`'s warp-shared lever (#1265, #1346) under the per-thread
+launch. The launch, grid, block and `G` contract are the per-thread
+form's (one thread per cell, any `blockDim.x` that is a multiple of the
+warp width), but the BLOCK takes the cells the launch hands it one at a
+time (`block_cells`), every thread on each. Per record pair one thread
+forms the tower `R` and the aux tables, and on a bra record's first pair
+another the compact bra tables, into SHARED memory; a `Barrier`; the
+pair's items (aux row `q`, bra row `a`), strided over the threads, each
+forming its own `U` and adding its row's terms into the thread's nine
+sums; a closing `Barrier` (`block_pairs`). Per cell the sums are reduced
+over each warp and the warp's first lane adds them into `G` (nine
+`AtomicAdd`s a warp). A thread keeps `U`, `Mq` and its scalars: standalone
+nvcc 13.0 `sm_86`, device-linked, `ssgeri3_448` 24,496 -> 8,816 B of stack
+(16,248 B shared), `ssgeri3_447` 22,256 -> 6,640 B, `ssgeri3_348` 18,744
+-> 5,632 B; hipcc 7.2.4 `gfx1200` scratch 21,264 -> 5,280 B at (gg|8).
+ROUND-OFF, NOT BITWISE, against the per-thread form: the items' terms are
+summed per thread and then over the warp, another order
+(test/test_kernel_eri3_block_shared.py: within 16 eps of the split-centre
+scale, measured at most 10.1 eps at (ff|i)).
+
 THE SPHERICAL-GAMMA INPUT (`spherical=True`, `ssgeri3_`, either form).
 `M` in real solid harmonics on all three indices, `M[n_sph, n_sph,
 n_aux_sph]`, with spherical `off_a`, `off_b`, `off_p` and `n_ao`, `n_aux`:
@@ -177,6 +199,7 @@ from felizjueves.gradient.kernel_gmetric import (
 from felizjueves.ir import (
     Assign,
     AtomicAdd,
+    Barrier,
     Call,
     Const,
     Decl,
@@ -189,12 +212,15 @@ from felizjueves.ir import (
     Inline,
     Intent,
     Kernel,
+    LaneBroadcast,
     Lit,
     Note,
     Param,
     Scalar,
+    Space,
     Stmt,
     Var,
+    WarpReduce,
 )
 from felizjueves.mmd import e_fragment as ef
 from felizjueves.mmd.recurrence import (
@@ -214,9 +240,12 @@ __all__ = [
     "MQ_ARRAY",
     "SphericalGamma",
     "ToSpherical",
+    "slot_classes",
     "spherical_cell_weights",
     "bra_tables",
+    "block_pairs",
     "build_geri3_kernel",
+    "cartesian_of",
     "cell_weights",
     "geri3_lowstack",
     "geri3_name",
@@ -396,6 +425,7 @@ def build_geri3_kernel(cls: Spec | tuple[int, int, int], *,
                        name: str | None = None,
                        lowstack: bool | None = None,
                        compact: bool = False,
+                       shared: bool = False,
                        spherical: bool = False) -> Kernel:
     """The three-center gradient kernel of one class (module docstring).
 
@@ -404,19 +434,27 @@ def build_geri3_kernel(cls: Spec | tuple[int, int, int], *,
     FORM), `True` / `False` force it. The name, parameters, launch and `G`
     contract are the same in both. `compact=True` stores the low-stack
     form's bra tables COMPACT (#1265, module docstring); the unrolled form
-    refuses it. `spherical=True` reads `M` in real solid harmonics on all
-    three indices (THE SPHERICAL-GAMMA INPUT, `ssgeri3_`), in either
-    form."""
+    refuses it. `shared=True` is THE BLOCK-SHARED TOWER (#779, module
+    docstring): the block's threads take its cells one at a time, the
+    compact bra tables, the tower `R` and the aux tables in SHARED memory;
+    it needs `compact=True`. `spherical=True` reads `M` in real solid
+    harmonics on all three indices (THE SPHERICAL-GAMMA INPUT, `ssgeri3_`),
+    in either form."""
     la, lb, lP = _class(cls)
     if lowstack is None:
         lowstack = geri3_lowstack((la, lb, lP))
     if compact and not lowstack:
         raise ValueError(f"{geri3_name((la, lb, lP))}: compact tables are "
                          "the low-stack form's alone")
+    if shared and not (lowstack and compact):
+        raise ValueError(f"{geri3_name((la, lb, lP))}: the block-shared "
+                         "tower is the low-stack form's alone, over compact "
+                         "tables")
     if name is None:
         name = geri3_name((la, lb, lP), spherical=spherical)
     if lowstack:
-        return _build_lowstack((la, lb, lP), name, compact, spherical)
+        return _build_lowstack((la, lb, lP), name, compact, spherical,
+                               shared)
     Lab = la + lb
     dag, order = geri3_plan((la, lb, lP))
     fP = ef.center_fragment(lP)
@@ -814,11 +852,137 @@ class SphericalGamma:
         return self.tabs.consts()
 
 
+def cartesian_of(tag: str, l: int, i: Expr,  # noqa: E741
+                 names: tuple[str, str, str]) -> tuple[Stmt, ...]:
+    """The row at `i` in `cartesians(l)` (`e_fragment.cartesian_loops`'
+    order, without the loops): `{tag}_u` the number of `k` in `1..l` with
+    `k (k + 1) / 2 <= i`, `{tag}_w = i - u (u + 1) / 2`, and the three
+    components `l - u`, `u - w`, `w` as the I32 locals `names`, so
+    `e_fragment.cartesian_index(tag)` reads `i` back."""
+    u, w = Var(f"{tag}_u"), Var(f"{tag}_w")
+    count: Expr = Lit(0)
+    for k in range(1, l + 1):
+        count = _iadd(count, _c(Fn.LT, Lit(k * (k + 1) // 2 - 1), i))
+    cx, cy, cz = names
+    return (
+        Decl(u.name, Scalar.I32, init=count),
+        Decl(w.name, Scalar.I32, init=_c(Fn.SUB, i, _c(
+            Fn.DIV, _mul(u, _iadd(u, Lit(1))), Lit(2)))),
+        Decl(cx, Scalar.I32, init=_c(Fn.SUB, Lit(l), u)),
+        Decl(cy, Scalar.I32, init=_c(Fn.SUB, u, w)),
+        Decl(cz, Scalar.I32, init=w),
+    )
+
+
+# ---------------------------------------------------------------------------
+# The block-shared tower (#779)
+# ---------------------------------------------------------------------------
+
+ITEM = "it"  # the item a thread is on, strided by the block's width
+BLOCK_CELL = "c_i"  # the block's cell a step of its cell loop is on
+UNIT = "su"  # a pair's shared-memory units: the tower, the bra tables
+
+BLOCK_NOTE = (
+    "BLOCK-SHARED TOWER (#779): the block's threads take its cells (one "
+    "thread a cell at launch) one at a time; per record pair one thread "
+    "forms the tower R and the aux tables, and on a bra record's first pair "
+    "another its compact tables, into SHARED memory; between two barriers "
+    "the threads take the pair's items, strided by the block's width")
+
+
+def slot_classes(l: int, spherical: bool  # noqa: E741
+                 ) -> tuple[tuple[int, ...], ...]:
+    """THE BLOCK-SHARED TOWER's split of `cartesians(l)` (#779,
+    `kernel_xeri3`'s items): the Cartesian rows, ascending, in classes
+    no harmonic slot spans, so one thread owning a class's rows owns
+    every slot they reach. Cartesian: each row its own class. Spherical:
+    the connected components of `aux_harmonics(l)`'s nonzero pattern
+    (the rows sharing a harmonic, transitively), at most four for any `l`
+    (the rows' parity patterns)."""
+    n = len(ef.cartesians(l))
+    if not spherical or l <= 1:
+        return tuple((i,) for i in range(n))
+    root = list(range(n))
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            i = root[i]
+        return i
+
+    for row in aux_harmonics(l):
+        hit = [i for i, c in enumerate(row) if c != 0.0]
+        for i in hit[1:]:
+            root[find(i)] = find(hit[0])
+    groups: dict[int, list[int]] = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    return tuple(sorted(tuple(g) for g in groups.values()))
+
+
+def block_cells(per_cell: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+    """THE BLOCK-SHARED TOWER's cell loop: the cells `BLOCK_X BLOCK_DIM_X
+    ..` that the one-thread-a-cell launch hands the block, ONE AT A TIME,
+    every thread of the block on each (`cell` declared, block-uniform), so
+    the launch, grid and block are the per-thread form's."""
+    width = Call(Fn.BLOCK_DIM_X)
+    return (
+        Decl("c_0", Scalar.I32, init=_mul(Call(Fn.BLOCK_X), width)),
+        Decl("c_n", Scalar.I32, init=_c(Fn.SUB, Var("n_cell"), Var("c_0"))),
+        If(_c(Fn.LT, width, Var("c_n")), (Assign(Var("c_n"), width),)),
+        Note("every thread of the block on each of the block's cells in "
+             "turn"),
+        For(BLOCK_CELL, Lit(0), Var("c_n"), Lit(1), (
+            Decl(CELL, Scalar.I32, init=_iadd(Var("c_0"), Var(BLOCK_CELL))),
+            *per_cell,
+        )),
+    )
+
+
+def block_pairs(n_items: Expr, n_inner: int, bra_head: tuple[Stmt, ...],
+                pair_head: tuple[Stmt, ...], tables: tuple[Stmt, ...],
+                pair: tuple[Stmt, ...],
+                item: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+    """THE BLOCK-SHARED TOWER's record pairs of one cell, `ib` outer, `ik`
+    inner, as warp- and block-uniform loops. Every thread runs `bra_head`
+    per bra record and `pair_head` per pair (the per-record scalars); per
+    pair the units `su` strided over the threads -- `pair` (the tower and
+    the aux tables into shared memory) always, `tables` (the bra tables)
+    on the bra record's first pair -- then a `Barrier`; the pair's
+    `n_items` items `it`, strided over the threads, each split `it = o
+    n_inner + i` (`it_o`, `it_i`) before `item`; a closing `Barrier`, so
+    the next pair's writes follow every read of this one."""
+    lane, width = Call(Fn.THREAD_X), Call(Fn.BLOCK_DIM_X)
+    it = Var(ITEM)
+    return (
+        For(BRA, Var("b0"), Var("b1"), Lit(1), (
+            *bra_head,
+            For(KET, Var("p0"), Var("p1"), Lit(1), (
+                *pair_head,
+                Decl("n_su", Scalar.I32, init=_iadd(Lit(1), _c(
+                    Fn.LT, Var(KET), _iadd(Var("p0"), Lit(1))))),
+                For(UNIT, lane, Var("n_su"), width, (
+                    If(_c(Fn.LT, Var(UNIT), Lit(1)), pair, tables),)),
+                Barrier(),
+                For(ITEM, lane, n_items, width, (
+                    Decl("it_o", Scalar.I32, init=_c(Fn.DIV, it,
+                                                     Lit(n_inner))),
+                    Decl("it_i", Scalar.I32, init=_c(Fn.SUB, it, _mul(
+                        Var("it_o"), Lit(n_inner)))),
+                    *item,
+                )),
+                Barrier(),
+            )),
+        )),
+    )
+
+
 def _build_lowstack(am: tuple[int, int, int], name: str | None,
-                    compact: bool = False, spherical: bool = False) -> Kernel:
+                    compact: bool = False, spherical: bool = False,
+                    shared: bool = False) -> Kernel:
     """`build_geri3_kernel`'s kernel with no density and no weight held
     (module docstring, THE LOW-STACK FORM): the same parameters, launch and
-    `G` contract. `compact` stores the bra tables compact (#1265)."""
+    `G` contract. `compact` stores the bra tables compact (#1265); `shared`
+    is THE BLOCK-SHARED TOWER (#779)."""
     la, lb, lP = am
     Lab = la + lb
     L1 = Lab + lP + 1  # the tower's order
@@ -833,6 +997,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     tw = store_targets(tower(order, dag, {node_name((r, 0)) for r in targets}),
                        targets, L1, R_ARRAY)
     plus_ab, minus_ab = (Fn.SUB, Fn.ADD) if odd else (Fn.ADD, Fn.SUB)
+    space = Space.SHARED if shared else Space.LOCAL
 
     def u_read(h: Expr) -> Expr:
         return Index(U_ARRAY, (h,))
@@ -843,7 +1008,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     name = name or geri3_name(am, spherical=spherical)
     sg = SphericalGamma(name, la, lb, lP)
 
-    def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+    def u_rows(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+        """`rq`, the spherical block (`Mq`) and `U` of the aux row `q`."""
         def u_of(t: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
             def r_at(tau: tuple[Expr, Expr, Expr]) -> Expr:
                 return Index(R_ARRAY, (ef.hermite_index(tuple(
@@ -851,66 +1017,6 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             return (*ef.rolled_center_sum(lP, q, r_at, "u", tag="c",
                                           arrays=AUX_TABLES),
                     Assign(Index(U_ARRAY, (ef.hermite_index(t),)), Var("u")))
-
-        def row(a: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
-            def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
-                m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
-                off = _iadd(m_at(m, n), m_at(n, m))
-                if spherical:
-                    weight = sg.weight()
-                elif la != lb:
-                    weight: tuple[Stmt, ...] = (
-                        Decl("wt", Scalar.F64, init=off),)
-                else:
-                    weight = (
-                        Decl("wt", Scalar.F64, init=Lit(0.0)),
-                        If(Var("differ"), (Assign(Var("wt"), off),),
-                           (Assign(Var("wt"), m_at(m, _iadd(
-                               Var("oa"), Var("rb")))),)),
-                    )
-                out: list[Stmt] = [
-                    Decl("rb", Scalar.I32, init=ef.cartesian_index("b")),
-                    *weight,
-                    Decl("ww", Scalar.F64, init=_mul(Var("w"), Var("wt"))),
-                ]
-                for side, ab, two in (("A", a, "ea2"), ("B", b, "eb2")):
-                    for k in range(3):
-                        def moved(by: int, ab=ab, k=k) -> tuple[Expr, ...]:
-                            step = (_iadd(ab[k], Lit(1)) if by > 0
-                                    else _c(Fn.SUB, ab[k], Lit(1)))
-                            return tuple(step if d == k else ab[d]
-                                         for d in range(3))
-                        up, lo = moved(1), moved(-1)
-                        ra_, rb_ = (up, b) if side == "A" else (a, up)
-                        la_, lb_ = (lo, b) if side == "A" else (a, lo)
-                        hi, dn = f"h{side}{k}", f"l{side}{k}"
-                        out += [
-                            *e_sum(la + 1, lb + 1, ra_, rb_,
-                                             u_read, hi, tag=f"p{side}{k}"),
-                            Decl(dn, Scalar.F64, init=Lit(0.0)),
-                            If(_c(Fn.LT, Lit(0), ab[k]), (
-                                *e_sum(la + 1, lb + 1, la_, lb_,
-                                                 u_read, f"m{side}{k}",
-                                                 tag=f"q{side}{k}"),
-                                Assign(Var(dn), _mul(ab[k],
-                                                     Var(f"m{side}{k}"))),
-                            )),
-                            Assign(Var(f"g{side}{k}"), _c(
-                                plus_ab, Var(f"g{side}{k}"), _mul(Var("ww"), _c(
-                                    Fn.SUB, _mul(Var(two), Var(hi)),
-                                    Var(dn))))),
-                        ]
-                for k in range(3):
-                    out += [
-                        *e_sum(la + 1, lb + 1, a, b, u_read,
-                                         f"hC{k}", tag=f"pC{k}", up=k),
-                        Assign(Var(f"gC{k}"), _c(
-                            minus_ab, Var(f"gC{k}"),
-                            _mul(Var("ww"), Var(f"hC{k}")))),
-                    ]
-                return tuple(out)
-            return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
-                    ef.cartesian_loops(lb, ("bx", "by", "bz"), elem, tag="b"))
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
@@ -925,14 +1031,77 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                  "E^{ab}_t U[t + 1_k] (the Hermite shift), each rolled over "
                  f"the per-axis tables; (-1)^|tau| = (-1)^{lP} on every live "
                  "tau"),
-            ef.cartesian_loops(la, ("ax", "ay", "az"), row, tag="a"),
         )
+
+    def row(a: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+        def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+            m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
+            off = _iadd(m_at(m, n), m_at(n, m))
+            if spherical:
+                weight = sg.weight()
+            elif la != lb:
+                weight: tuple[Stmt, ...] = (
+                    Decl("wt", Scalar.F64, init=off),)
+            else:
+                weight = (
+                    Decl("wt", Scalar.F64, init=Lit(0.0)),
+                    If(Var("differ"), (Assign(Var("wt"), off),),
+                       (Assign(Var("wt"), m_at(m, _iadd(
+                           Var("oa"), Var("rb")))),)),
+                )
+            out: list[Stmt] = [
+                Decl("rb", Scalar.I32, init=ef.cartesian_index("b")),
+                *weight,
+                Decl("ww", Scalar.F64, init=_mul(Var("w"), Var("wt"))),
+            ]
+            for side, ab, two in (("A", a, "ea2"), ("B", b, "eb2")):
+                for k in range(3):
+                    def moved(by: int, ab=ab, k=k) -> tuple[Expr, ...]:
+                        step = (_iadd(ab[k], Lit(1)) if by > 0
+                                else _c(Fn.SUB, ab[k], Lit(1)))
+                        return tuple(step if d == k else ab[d]
+                                     for d in range(3))
+                    up, lo = moved(1), moved(-1)
+                    ra_, rb_ = (up, b) if side == "A" else (a, up)
+                    la_, lb_ = (lo, b) if side == "A" else (a, lo)
+                    hi, dn = f"h{side}{k}", f"l{side}{k}"
+                    out += [
+                        *e_sum(la + 1, lb + 1, ra_, rb_,
+                               u_read, hi, tag=f"p{side}{k}"),
+                        Decl(dn, Scalar.F64, init=Lit(0.0)),
+                        If(_c(Fn.LT, Lit(0), ab[k]), (
+                            *e_sum(la + 1, lb + 1, la_, lb_,
+                                   u_read, f"m{side}{k}",
+                                   tag=f"q{side}{k}"),
+                            Assign(Var(dn), _mul(ab[k],
+                                                 Var(f"m{side}{k}"))),
+                        )),
+                        Assign(Var(f"g{side}{k}"), _c(
+                            plus_ab, Var(f"g{side}{k}"), _mul(Var("ww"), _c(
+                                Fn.SUB, _mul(Var(two), Var(hi)),
+                                Var(dn))))),
+                    ]
+            for k in range(3):
+                out += [
+                    *e_sum(la + 1, lb + 1, a, b, u_read,
+                           f"hC{k}", tag=f"pC{k}", up=k),
+                    Assign(Var(f"gC{k}"), _c(
+                        minus_ab, Var(f"gC{k}"),
+                        _mul(Var("ww"), Var(f"hC{k}")))),
+                ]
+            return tuple(out)
+        return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
+                ef.cartesian_loops(lb, ("bx", "by", "bz"), elem, tag="b"))
+
+    def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+        return (*u_rows(q),
+                ef.cartesian_loops(la, ("ax", "ay", "az"), row, tag="a"))
 
     aux_binds: dict[str, Expr] = {n: Var(n) for n in AUX_TABLES}
     if ef.HALF_INV_ZETA in fP.binds:
         aux_binds[ef.HALF_INV_ZETA] = _c(Fn.DIV, Lit(0.5), Var("aq"))
-    ket_body: tuple[Stmt, ...] = (
-        Decl("aq", Scalar.F64, init=Index("alpha", (ik,))),
+    aq = Decl("aq", Scalar.F64, init=Index("alpha", (ik,)))
+    pair_tower: tuple[Stmt, ...] = (
         *(Decl(nm, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
                                        Index("A", (ik, Lit(d)))))
           for d, nm in enumerate(PQ_PARAMS)),
@@ -943,12 +1112,18 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
              f"{lP},0) at L + 1 = {L1}, the targets no U reads dropped, each "
              "live one stored into R as it forms"),
         *tw,
+    )
+    aux_decls = tuple(Decl(n, Scalar.F64, (Lit(ef.center_table_extent(lP)),),
+                           space) for n in AUX_TABLES)
+    aux_tables: tuple[Stmt, ...] = (
         Note("the aux record's single-center E, per axis: "
              "e_fragment.center_tables_fragment, inlined"),
-        *(Decl(n, Scalar.F64, (Lit(ef.center_table_extent(lP)),))
-          for n in AUX_TABLES),
+        *(() if shared else aux_decls),
         Inline(fP, aux_binds),
-        Decl("w", Scalar.F64, init=_mul(Var("sb"), Index(S_AUX, (ik,)))),
+    )
+    w_decl = Decl("w", Scalar.F64, init=_mul(Var("sb"), Index(S_AUX, (ik,))))
+    ket_body: tuple[Stmt, ...] = (
+        aq, *pair_tower, *aux_tables, w_decl,
         ef.cartesian_loops(lP, ("qx", "qy", "qz"), per_q, tag="q"),
     )
     bra_binds: dict[str, Expr] = {ef.ZETA: Var("ze"),
@@ -958,18 +1133,25 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     for d in range(3):
         bra_binds[Factor.pa(d).name_in_kernel] = Index("XPA", (ib, Lit(d)))
         bra_binds[Factor.pb(d).name_in_kernel] = Index("XPB", (ib, Lit(d)))
-    bra_body: tuple[Stmt, ...] = (
+    bra_head: tuple[Stmt, ...] = (
         Decl("ze", Scalar.F64, init=Index("zeta_ab", (ib,))),
         *(Decl(f"P{d}", Scalar.F64, init=Index("P", (ib, Lit(d))))
           for d in range(3)),
         Decl("sb", Scalar.F64, init=Index("s_ab", (ib,))),
         Decl("ea2", Scalar.F64, init=_mul(Lit(2.0), Index("ea_bra", (ib,)))),
         Decl("eb2", Scalar.F64, init=_mul(Lit(2.0), Index("eb_ket", (ib,)))),
+    )
+    table_decls = tuple(Decl(n, Scalar.F64, (Lit(n_tab),), space)
+                        for n in ef.AXIS_ARRAYS)
+    bra_tables_stmts: tuple[Stmt, ...] = (
         Note(f"the undressed per-axis E^{{ij}}_t, i <= {la + 1}, j <= "
              f"{lb + 1}: one index above the class on each side, for the "
              "derivative rule (e_fragment.axis_tables_fragment)"),
-        *(Decl(n, Scalar.F64, (Lit(n_tab),)) for n in ef.AXIS_ARRAYS),
+        *(() if shared else table_decls),
         Inline(fB, bra_binds),
+    )
+    bra_body: tuple[Stmt, ...] = (
+        *bra_head, *bra_tables_stmts,
         Note("the aux records of the cell"),
         For(KET, Var("p0"), Var("p1"), Lit(1), ket_body),
     )
@@ -987,7 +1169,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         differ = (Note(_WEIGHTS), Decl("differ", Scalar.I32, init=differ_at))
     else:
         differ = (Note(_WEIGHTS),)
-    per_cell: tuple[Stmt, ...] = (
+    cell_head: tuple[Stmt, ...] = (
         Decl("b0", Scalar.I32, init=Index("ab_rec0", (cell,))),
         Decl("b1", Scalar.I32, init=Index("ab_rec1", (cell,))),
         Decl("p0", Scalar.I32, init=Index("p_rec0", (cell,))),
@@ -1002,21 +1184,64 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         Note(LOWSTACK_NOTE),
         *(Decl(f"g{s}{k}", Scalar.F64, init=Lit(0.0))
           for s in "ABC" for k in range(3)),
-        *(Decl(n, Scalar.F64, (Lit(len(hermite_targets(x))),))
+    )
+    locals_: tuple[Stmt, ...] = (
+        *(Decl(n, Scalar.F64, (Lit(len(hermite_targets(x))),),
+               space if n == R_ARRAY else Space.LOCAL)
           for n, x in ((R_ARRAY, L1), (U_ARRAY, Lab + 1))),
         *((sg.mq_decl(),) if spherical else ()),
-        Note("the bra records of the cell's shell pair, serially"),
-        For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
-        *scatter,
     )
-    body: tuple[Stmt, ...] = (
-        Note(f"gradient of the three-center DF integral, class (la, lb, lP) "
-             f"= ({la}, {lb}, {lP}), LOW-STACK (#613): G[A, k] += SUM_mnP "
-             "M_mnP d(mn|P)/dR_{A,k} (felizjueves.gradient)"),
-        Note(ZEROED_G),
-        Note("launch: one thread per (AO shell pair, aux shell) cell"),
-        Decl(CELL, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _mul(
-            Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
-        If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
+    head = Note(f"gradient of the three-center DF integral, class (la, lb, "
+                f"lP) = ({la}, {lb}, {lP}), LOW-STACK (#613): G[A, k] += "
+                "SUM_mnP M_mnP d(mn|P)/dR_{A,k} (felizjueves.gradient)")
+    if not shared:
+        per_cell: tuple[Stmt, ...] = (
+            *cell_head, *locals_,
+            Note("the bra records of the cell's shell pair, serially"),
+            For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
+            *scatter,
+        )
+        body: tuple[Stmt, ...] = (
+            head, Note(ZEROED_G),
+            Note("launch: one thread per (AO shell pair, aux shell) cell"),
+            Decl(CELL, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _mul(
+                Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
+            If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
+        )
+        return Kernel(name, _params(), body, sg.consts())
+
+    n_a = len(ef.cartesians(la))
+    n_items = Lit(len(ef.cartesians(lP)) * n_a)
+    item: tuple[Stmt, ...] = (
+        Note("the item (aux row q, bra row a) = (it_o, it_i): its U, then "
+             "its row's elements, into this thread's sums"),
+        *cartesian_of("q", lP, Var("it_o"), ("qx", "qy", "qz")),
+        *u_rows((Var("qx"), Var("qy"), Var("qz"))),
+        *cartesian_of("a", la, Var("it_i"), ("ax", "ay", "az")),
+        *row((Var("ax"), Var("ay"), Var("az"))),
+    )
+    reduced: tuple[Stmt, ...] = (
+        Note("each thread's sums over the cell's items, summed over its "
+             "warp; the warp's first lane adds them into G (blockDim.x a "
+             "multiple of the warp width)"),
+        *(WarpReduce(Var(f"g{s}{k}"), Var(f"g{s}{k}"))
+          for s in "ABC" for k in range(3)),
+        Decl("lane0", Scalar.I32, init=Lit(0)),
+        LaneBroadcast(Var("lane0"), Call(Fn.THREAD_X), Lit(0)),
+        If(_c(Fn.LT, Call(Fn.THREAD_X), _iadd(Var("lane0"), Lit(1))),
+           tuple(scatter)),
+    )
+    per_cell = (
+        *cell_head,
+        *block_pairs(n_items, n_a, bra_head, (aq, w_decl),
+                     bra_tables_stmts, (*pair_tower, *aux_tables), item),
+        *reduced,
+    )
+    body = (
+        head, Note(ZEROED_G), Note(BLOCK_NOTE),
+        Note("launch: one thread per (AO shell pair, aux shell) cell, as "
+             "the per-thread form; the block takes its cells in turn"),
+        *table_decls, *aux_decls, *locals_,
+        *block_cells(per_cell),
     )
     return Kernel(name, _params(), body, sg.consts())

@@ -708,6 +708,39 @@ nvcc 13.0, `sm_86`: (ff|i) `geri3` 13,792 -> 11,600 B, `xeri3` 13,536 ->
 11,280 B. Compiled by nvcc and hipcc at (ff|i). Timed on the RX 9060 XT (FreeBreakfast#1265, CH2O cc-pVTZ / cc-pVTZ-acCD-6-6, median of 15): `geri3` 0.87-1.01x, `xeri3` 0.95-0.99x the dense form's time at (df|h), (ff|s), (ff|f), (ff|i), bit-identical on the card.
 FreeBreakfast selects it past 8 KiB (FreeBreakfast#1265).
 
+**The block-shared tower (#779)**, opt-in (`shared=True`, over compact
+tables; `geri3`'s low-stack form and `xeri3`): the launch, grid, block and
+output contract unchanged (one thread per cell, `blockDim.x` a multiple of
+the warp width), but the block takes the cells the launch hands it one at
+a time, and per record pair the tower `R`, the aux tables and the compact
+bra tables live in SHARED memory, formed once by one thread each between
+two barriers (`kernel_geri3.block_cells`, `block_pairs`). The pair's
+items are strided over the block: `geri3`'s are (aux row, bra row), each
+thread summing its items' terms, reduced over the warp and added into `G`
+by its first lane, so ROUND-OFF against the per-thread form (within 16
+eps of the split-centre scale, at most 10.1 eps measured at (ff|i));
+`xeri3`'s are the classes of `kernel_xeri3.slot_classes`, which own
+disjoint slots, so each slot takes its updates in the per-thread order:
+BITWISE (`test_kernel_eri3_block_shared.py`). A thread keeps `U`, `Mq`
+and scalars. Standalone, device-linked, nvcc 13.0 `sm_86` stack (compact
+-> shared): `ssgeri3` (sg|8) 18,744 -> 5,632, (gg|7) 22,256 -> 6,640,
+(gg|8) 24,496 -> 8,816 B; `ssxeri3` 17,896 -> 4,680, 21,120 -> 5,664,
+23,536 -> 7,632 B; shared memory 13.7 / 14.5 / 16.2 KB. hipcc 7.2.4
+`gfx1200` scratch: `ssgeri3` 18,288 -> 3,984, 19,216 -> 4,672, 21,264 ->
+5,280 B; `ssxeri3` 17,152 -> 3,312, 18,208 -> 3,904, 20,384 -> 4,528 B.
+On both cards (`test_ssgeri3_device.py`, `test_ssxeri3_device.py`,
+`shared`): `ssgeri3_123` within 2.7e-15 of its interpretation,
+`ssxeri3_033` 5.1e-15 and bit-identical run to run. ITS SPEED is the cost:
+the block serializes the cells the per-thread form runs side by side, and
+recomputes `U` (and `Mq`) per item. Timed once at (gg|8) (synthetic
+one-primitive records, one bra and one aux record a cell, 128-thread
+blocks, best of 5): with 16 cells `ssgeri3` 0.92x the compact form's
+time on the RTX 3080 and 0.65x on the RX 9060 XT, `ssxeri3` 1.6x / 1.5x;
+with 512 cells `ssgeri3` 5.4x / 4.1x, `ssxeri3` 8.9x / 10.5x (its items,
+64 classes a pair, are fewer than the block's threads and uneven). A
+consumer takes it where the stack is the binding limit and the cells are
+few.
+
 **The spherical-Gamma input** (`spherical=True`, `ssgeri3_{la}{lb}{lP}`,
 either form; `kernel_geri3`'s THE SPHERICAL-GAMMA INPUT): `M` in real
 solid harmonics on all three indices, with spherical offsets and extents,

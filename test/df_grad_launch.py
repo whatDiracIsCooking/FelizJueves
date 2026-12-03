@@ -163,11 +163,12 @@ def run_ipmetric(aux, *, boys, classes: Iterable | None = None,
 def run_eri3(basis, aux, nuclei, Gam, *, boys,
              classes: Iterable | None = None, threads: int = 7,
              G: np.ndarray | None = None, lowstack: bool | None = None,
-             compact: bool = False, engine: Engine = Engine.MMD,
-             spherical: bool = False):
+             compact: bool = False, shared: bool = False, lanes: int = 1,
+             engine: Engine = Engine.MMD, spherical: bool = False):
     """The d1 `(mn|P)` kernels into `G[n_atom, 3]`; `spherical=True` runs
     `ssgeri3_` with `Gam` spherical on all three indices (THE SPHERICAL-
-    GAMMA INPUT)."""
+    GAMMA INPUT). `shared` is the builder's (THE BLOCK-SHARED TOWER,
+    #779); `lanes` the emulated warp width, `threads` a multiple of it."""
     if engine is Engine.HGP and lowstack is not None:
         raise ValueError("the HGP geri3 sibling has one form")
     want = None if classes is None else set(classes)
@@ -180,7 +181,7 @@ def run_eri3(basis, aux, nuclei, Gam, *, boys,
         grid, block = launch_shape(cls.n_cell, threads)
         kernel = (build_hgeri3_kernel(c) if engine is Engine.HGP
                   else build_geri3_kernel(c, lowstack=lowstack,
-                                          compact=compact,
+                                          compact=compact, shared=shared,
                                           spherical=spherical))
         arrs = eri3_arrays(cls, basis, aux, nuclei)
         n_ao, n_aux = basis.n_ao, aux.n_ao
@@ -188,7 +189,7 @@ def run_eri3(basis, aux, nuclei, Gam, *, boys,
             arrs = to_spherical(arrs, basis, aux)
             n_ao, n_aux = n_spherical(basis), n_spherical(aux)
         G = Interpreter(kernel,
-                        launch=Launch(grid, block, 1), boys=boys).run(
+                        launch=Launch(grid, block, lanes), boys=boys).run(
             n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
             n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_aux=n_aux,
             n_atom=len(G), M=np.asarray(Gam, dtype=float), G=G,
@@ -215,13 +216,15 @@ def xeri3_arrays(cls: Eri3Class, basis, aux, nuclei,
 def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
               aux_shells: range | None = None, cells: Iterable | None = None,
               threads: int = 7, X: np.ndarray | None = None,
-              compact: bool = False, spherical: bool = False):
+              compact: bool = False, shared: bool = False, lanes: int = 1,
+              spherical: bool = False):
     """The uncontracted `xeri3` kernels over ONE AUX BLOCK: the aux shells
     `aux_shells` (a contiguous range, default all), so `X` is `[3, n_ao,
     n_ao, n_blk]` from `aux0 = aux.offsets[aux_shells.start]`. `cells`, if
     given, further restricts the launch to those `(i, j, n)` cells (basis
     order, `i <= j`). `X` (default zeros) is passed in and returned;
-    `compact` is `build_xeri3_kernel`'s. `spherical=True` runs `ssxeri3_`:
+    `compact` and `shared` are `build_xeri3_kernel`'s, `lanes` the
+    emulated warp width. `spherical=True` runs `ssxeri3_`:
     `X` in real solid harmonics on all three indices, `aux0` and `n_blk`
     spherical too (THE SPHERICAL OUTPUT)."""
     sh = range(len(aux.shells)) if aux_shells is None else aux_shells
@@ -250,9 +253,9 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
         arrs = xeri3_arrays(cls, basis, aux, nuclei, keep)
         if spherical:
             arrs = to_spherical(arrs, basis, aux)
-        X = Interpreter(build_xeri3_kernel(c, compact=compact,
+        X = Interpreter(build_xeri3_kernel(c, compact=compact, shared=shared,
                                            spherical=spherical),
-                        launch=Launch(grid, block, 1), boys=boys).run(
+                        launch=Launch(grid, block, lanes), boys=boys).run(
             n_cell=len(keep), n_bra_rec=cls.n_bra_rec,
             n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_blk=n_blk,
             aux0=aux0, X=X, **arrs)["X"]
