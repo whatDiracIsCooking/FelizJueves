@@ -103,6 +103,20 @@ differs by at most 1.3e-15 (m <= 16) and 1.9e-15 (m <= 40) -- the sum of the
 two rounding floors, each separately under 2.1e-15 against the series there.
 So the switch introduces no step bigger than either branch's own error.
 
+T = 0: THE DEFINITION (#769). At T = 0 the integral is elementary,
+F_m(0) = integral_0^1 t^(2m) dt = 1/(2m+1), and `boys` returns that quotient,
+correctly rounded by one IEEE division, instead of the quadrature. The
+quadrature's last bits there are not a function of T and m alone: `_rule`'s
+nodes start from numpy's `leggauss` (a LAPACK eigensolve), and the sum is
+`np.dot` (the BLAS's own kernel, with or without FMA, in its own order), so
+`quadrature(1, 0.0)` is 0.33333333333333326 on aarch64 (GH200), one ulp off
+the double nearest 1/3, and need not be the same float on x86_64. A value the
+J plan carries bit for bit reads F_m(0): every Hermite bound `I_p`
+(ao/pairs.py) is `[2p]^(0)` at PQ = 0, and the records' `G` and `key` are
+sums of them, so `test_launch`'s fingerprint of the plan differed between
+the two (#769). This is no recurrence and shares no ancestry with the
+kernel's Boys: it is the integral, done.
+
 THE DOMAIN. The plan layer has no T at all (it counts; `[JEngine, v2, §7.1]`
 excludes the Boys side), so the T range is ours: `T_MAX = 1e6` is where the
 measurement stops, and `boys` refuses T outside [0, T_MAX] and m outside
@@ -202,8 +216,9 @@ def _boys_cached(m: int, T: float, nodes: int) -> float:
 
 
 def _boys(m: int, T: float, *, nodes: int = NODES) -> float:
-    """F_m(T) = integral_0^1 t^(2m) exp(-t^2 T) dt: Gauss-Legendre on [0, 1]
-    below T_SWITCH, the asymptote from T_SWITCH to T_MAX, refused past it.
+    """F_m(T) = integral_0^1 t^(2m) exp(-t^2 T) dt: exactly 1/(2m+1) at
+    T = 0, Gauss-Legendre on [0, 1] below T_SWITCH, the asymptote from
+    T_SWITCH to T_MAX, refused past it.
 
     Quadrature, not a recurrence: the downward recurrence is what a kernel will
     use, so it cannot also be the reference for it. `nodes` reaches only the
@@ -213,6 +228,8 @@ def _boys(m: int, T: float, *, nodes: int = NODES) -> float:
         raise ValueError(f"m = {m!r} outside the measured range 0..{M_MAX}")
     if not 0.0 <= T <= T_MAX:
         raise ValueError(f"T = {T!r} outside the measured range [0, {T_MAX}]")
+    if T == 0.0:
+        return 1.0 / (2 * m + 1)  # module docstring, "T = 0: THE DEFINITION"
     if T >= T_SWITCH:
         return asymptote(m, T)
     return quadrature(m, T, nodes=nodes)
