@@ -69,6 +69,18 @@ times the largest Part 6 bound of the A elements its terms read
 (`test_kernel_eri_full.check_scatter`); every element above the diagonal
 still NaN.
 
+PART 8, g (FreeBreakfast#2321): `test_kernel_eri_full.G_BASIS`, two g
+shells and a contracted p, every class -- (gg|gg) at L = 16, the emit cap,
+and the mixed (pp|pg), (pp|gg), (pg|pg), (pg|gg) -- launched into one
+NaN-poisoned slab, the Cartesian `eri_` and the spherical `seri_` kernels,
+each against the host (`eri.eri`, transformed on all four indices for the
+spherical) within Parts 4 and 6's bounds read at L = 16 (`gamma_n` and
+`spherical_extra` are written in L; BOYS_REL is held at L = 16 by the
+Schwarz kernels' (gg|gg)), every unowned element still NaN. Then Part 7's
+scatter passes over the same basis (`sxeri_` through (gg|gg)), the whole
+triangle and three row ranges cutting shell pairs: X and G within Part 7's
+bound.
+
 THE RUN-TO-RUN WITNESS: plain stores, one owner per element, and a GEMV of one
 thread per row -- the runner fails unless every run is bit-identical.
 """
@@ -99,11 +111,13 @@ from test_kernel_eri_full import (
     F_BASIS,
     F_CLASSES,
     FF_BASIS,
+    G_BASIS,
     J_TOL,
     L_MAX,
     SYNTHETIC,
     check_bound,
     check_scatter,
+    check_spherical,
     spherical_host,
     transform_packed,
 )
@@ -682,3 +696,111 @@ def test_hip_scatter_programs_compile(hipcc, tmp_path):
 
 
 SCATTER_COMPILED = ("sxeri_0002", "sxeri_0312", "sxeri_3333")
+
+
+# ---------------------------------------------------------------------------
+# Part 8: g, the emit cap, (gg|gg) at L = 16, against the host
+# ---------------------------------------------------------------------------
+
+
+def _g(backend: str, spherical: bool, request, tmp_path: Path) -> None:
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    tc = _toolchain(backend, request)
+    classes = eri_classes(G_BASIS, spherical=spherical)
+    assert classes[-1].am == (4, 4, 4, 4)
+    span = row_range(G_BASIS, None, spherical)
+    eri = build_on_card(classes, n_functions(G_BASIS, spherical)[1], backend,
+                        tc, tmp_path, spherical=spherical,
+                        init=np.full(span[1:], np.nan))
+    check = check_spherical if spherical else check_bound
+    worst = check(eri, "g", None)
+    print(f"\n{backend} {BACKEND[backend][1].name} g basis "
+          f"{'spherical' if spherical else 'Cartesian'}, "
+          f"{[''.join(map(str, c.am)) for c in classes]}: worst / bound "
+          f"{worst:.2e}; runs bit-identical")
+
+
+@pytest.mark.cuda
+@pytest.mark.gpu
+@pytest.mark.parametrize("spherical", (False, True),
+                         ids=("cartesian", "spherical"))
+def test_cuda_every_g_class_through_gg_gg_matches_the_host(
+        spherical, request, tmp_path):
+    _g("cuda", spherical, request, tmp_path)
+
+
+@pytest.mark.hip
+@pytest.mark.gpu
+@pytest.mark.parametrize("spherical", (False, True),
+                         ids=("cartesian", "spherical"))
+def test_hip_every_g_class_through_gg_gg_matches_the_host(
+        spherical, request, tmp_path):
+    _g("hip", spherical, request, tmp_path)
+
+
+# G_BASIS spherical: 21 functions, n_pp = 231; 50 cuts the (p, g) pairs and
+# 120 the second g shell's
+G_SPLIT = ((0, 50), (50, 120), (120, 231))
+
+
+def _g_scatter(backend: str, request, tmp_path: Path) -> None:
+    from felizjueves.eri.full_eri.packed import X_PASSES
+
+    tc = _toolchain(backend, request)
+    n_pp = row_range(G_BASIS, None, True)[1]
+    assert n_pp == G_SPLIT[-1][1]
+    binaries = build_steps(tc, backend, scatter_steps(G_BASIS, G_PASSES),
+                           tmp_path, jobs=8)
+    for rows in (None, *G_SPLIT):
+        span = row_range(G_BASIS, rows, True)
+        for slab, passes in (("X", X_PASSES), ("G", G_PASSES)):
+            steps = scatter_steps(G_BASIS, passes, rows)
+            outs = run_chain(binaries, steps, "eri",
+                             np.full(span[1:], np.nan),
+                             tmp_path / f"{slab}{span[0]}", runs=RUNS)
+            assert all(np.array_equal(outs[0], x, equal_nan=True)
+                       for x in outs[1:]), "runs differ"
+            worst = check_scatter(outs[0], "g", rows, slab)
+            print(f"\n{backend} {BACKEND[backend][1].name} g {slab} rows "
+                  f"{rows}: {len(steps)} launches, worst / bound "
+                  f"{worst:.2e}; the rest still NaN")
+
+
+@pytest.mark.cuda
+@pytest.mark.gpu
+@pytest.mark.slow  # the nightly's: every g class through every pass
+@pytest.mark.high_l
+def test_cuda_scatter_passes_through_gg_gg_build_x_and_g(request, tmp_path):
+    _g_scatter("cuda", request, tmp_path)
+
+
+@pytest.mark.hip
+@pytest.mark.gpu
+@pytest.mark.slow  # the nightly's: every g class through every pass
+@pytest.mark.high_l
+def test_hip_scatter_passes_through_gg_gg_build_x_and_g(request, tmp_path):
+    _g_scatter("hip", request, tmp_path)
+
+
+def _g_programs():
+    """(gg|gg), Cartesian, spherical and its scatter pass: the cap's
+    largest frames."""
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    eri = [s for sph in (False, True) for s in eri_steps(
+        [c for c in eri_classes(G_BASIS, spherical=sph)
+         if c.am == (4, 4, 4, 4)],
+        n_functions(G_BASIS, sph)[1], spherical=sph)]
+    return eri + [s for s in scatter_steps(G_BASIS, G_PASSES[:1])
+                  if s.kernel.name == "sxeri_4444"]
+
+
+@pytest.mark.cuda
+def test_cuda_g_eri_programs_compile(nvcc, tmp_path):
+    build_steps(nvcc, "cuda", _g_programs(), tmp_path, jobs=3)
+
+
+@pytest.mark.hip
+def test_hip_g_eri_programs_compile(hipcc, tmp_path):
+    build_steps(hipcc, "hip", _g_programs(), tmp_path, jobs=3)

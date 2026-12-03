@@ -88,6 +88,14 @@ TESTS = {
     # Its scatter passes (`sxeri_`): X and G by their passes over row ranges.
     "test/test_eri_full_device.py::test_X_scatter_passes_build_x_and_g":
         Allow(PROGRAM),
+    # g, the emit cap: every class of a two-g-shell basis through (gg|gg),
+    # Cartesian, spherical and the scatter passes.
+    "test/test_eri_full_device.py::test_X_every_g_class_through_gg_gg_matches_the_host":
+        Allow(PROGRAM),
+    "test/test_eri_full_device.py::test_X_scatter_passes_through_gg_gg_build_x_and_g":
+        Allow(PROGRAM),
+    "test/test_eri_full_device.py::test_X_g_eri_programs_compile":
+        Allow(PROGRAM),
     # The dense J- and K-layout ERI.
     "test/test_eri_dense_device.py::test_X_every_dense_class_through_l4_matches_the_host":
         _DENSE,

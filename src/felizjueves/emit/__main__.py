@@ -62,23 +62,24 @@ for CUDA, `.hip` for HIP):
 - the full-ERI ladder, `--eri-l [LMAX]`: for every quartet of staged pair
   classes `(la lb|lc ld)`, `la <= lb <= LMAX`, `lc <= ld <= LMAX`, the bra
   pair class not after the ket's (1 when the flag is given bare, accepted
-  0..`ERI_L_MAX` = 3), `kernel_eri.build_eri_kernel` (`eri_{la}{lb}{lc}{ld}`,
+  0..`ERI_L_MAX` = 4), `kernel_eri.build_eri_kernel` (`eri_{la}{lb}{lc}{ld}`,
   `Target.ERI`): the packed AO ERI tensor, one thread per shell-pair
-  quartet -- or, in the low-stack form every class with a d or f shell
+  quartet -- or, in the low-stack form every class with a d, f or g shell
   takes (`kernel_eri.eri_lowstack`), `n_a n_b` threads per quartet; and,
   once each, `kernel_kperm.build_kperm_kernel` (`eri_kperm`, the exchange-ordered
   matrix gathered from it) and
   `kernel_gemv.build_gemv_kernel` (`eri_jgemv`), `J` -- and `K`, over
   `eri_kperm`'s output -- as one GEMV (`eri/full_eri`). A small-system
-  path: LMAX = 3 is (ff|ff) at L = 12, 55 classes. It ADDS units beside
-  the J ladders and is NEVER in the no-flag default. With
+  path: LMAX = 3 is (ff|ff) at L = 12, 55 classes; LMAX = 4 is (gg|gg) at
+  L = 16, the `[p|q]` ladder's top, 120 classes (FreeBreakfast#2321). It
+  ADDS units beside the J ladders and is NEVER in the no-flag default. With
   `--eri-spherical`, each class's spherical twin too (`seri_{la}{lb}{lc}{ld}`,
   `build_eri_kernel(..., spherical=True)`: every index in real solid
   harmonics, FreeBreakfast#2320).
 
 - the dense-ERI ladder, `--dense-eri-l [LMAX]`: for every ORDERED quartet
   class `(la lb|lc ld)`, each `l <= LMAX` (1 when the flag is given bare,
-  accepted 0..`ERI_L_MAX` = 3), `kernel_dense.build_dense_kernel` in both
+  accepted 0..`DENSE_ERI_L_MAX` = 3), `kernel_dense.build_dense_kernel` in both
   layouts (`eri_dj_{la}{lb}{lc}{ld}`, `M_J[(m,n), (l,s)] = (mn|ls)`, and
   `eri_dk_...`, `M_K[(m,n), (l,s)] = (ml|ns)`, `Target.ERI_DENSE`): the
   dense AO ERI with no symmetry, a row range per launch, one thread per
@@ -849,7 +850,8 @@ ONE_E_L_MAX = PAIR_L_MAX  # the range the pair ladder accepts
 DEFAULT_SCHWARZ_L = 2  # `--schwarz-l` given bare: (ss) through (dd), 6 units
 SCHWARZ_L_MAX = 4  # (gg|gg) at L = 16, the [p|q] ladder's top
 DEFAULT_ERI_L = 1  # `--eri-l` given bare: s and p, 6 classes + permute + GEMV
-ERI_L_MAX = 3  # (ff|ff) at L = 12, f in the low-stack form
+ERI_L_MAX = 4  # (gg|gg) at L = 16, the [p|q] ladder's top, low-stack from d
+DENSE_ERI_L_MAX = 3  # the dense ladder stays at (ff|ff): g is the packed one's
 DEFAULT_DENSE_ERI_L = 1  # `--dense-eri-l` given bare: s and p, 16 x 2 units
 DEFAULT_SX_L = 2  # `--sx-l` given bare: every ordered class through d, 9 units
 DEFAULT_METRIC_L = 4  # `--metric-l` given bare: lP <= lQ, lP + lQ <= 4, 9 units
@@ -1123,9 +1125,10 @@ def eri3_classes(lmax: int) -> list[tuple[int, int, int]]:
 
 def dense_eri_classes(lmax: int) -> list[tuple[int, int, int, int]]:
     """Every ORDERED quartet class, each `l` in `0..lmax`, `lmax` in
-    `0..ERI_L_MAX`."""
-    if type(lmax) is not int or not 0 <= lmax <= ERI_L_MAX:
-        raise ValueError(f"--dense-eri-l {lmax!r} is outside 0..{ERI_L_MAX}")
+    `0..DENSE_ERI_L_MAX`."""
+    if type(lmax) is not int or not 0 <= lmax <= DENSE_ERI_L_MAX:
+        raise ValueError(f"--dense-eri-l {lmax!r} is outside "
+                         f"0..{DENSE_ERI_L_MAX}")
     return list(itertools.product(range(lmax + 1), repeat=4))
 
 
@@ -2666,9 +2669,9 @@ def main(argv: Sequence[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     if (args.dense_eri_l is not None
-            and not 0 <= args.dense_eri_l <= ERI_L_MAX):
+            and not 0 <= args.dense_eri_l <= DENSE_ERI_L_MAX):
         print(f"emit: --dense-eri-l {args.dense_eri_l} is outside "
-              f"0..{ERI_L_MAX}", file=sys.stderr)
+              f"0..{DENSE_ERI_L_MAX}", file=sys.stderr)
         return 2
     if args.sx_l is not None and not 0 <= args.sx_l <= ONE_E_L_MAX:
         print(f"emit: --sx-l {args.sx_l} is outside 0..{ONE_E_L_MAX}",

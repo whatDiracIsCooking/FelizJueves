@@ -1165,3 +1165,60 @@ def test_the_passes_through_d_over_row_ranges(slab):
     for rows in ((0, 21), (21, 64), (64, 105)):
         worst = _scatter_case("synthetic", rows, slab)
         print(f"\n{slab} rows {rows}, synthetic: worst / bound {worst:.2e}")
+
+
+# ---------------------------------------------------------------------------
+# g: the ladder's top, (gg|gg) at L = 16 (FreeBreakfast#2321)
+# ---------------------------------------------------------------------------
+#
+# The bounds are the ones above, unchanged: `gamma_n` and `spherical_extra`
+# are written in L, n_p, n_q and the Cartesian counts, so they read at L = 16
+# as at L = 12. The card's Boys tolerance (BOYS_REL) is held to the `[p|q]`
+# ladder's top, L = 16, by the Schwarz kernels' (gg|gg).
+
+# Two g shells (an off-diagonal (gg) pair, and (gg|gg) tasks that pair a
+# shell pair with itself) and a contracted p: six classes, (gg|gg) and the
+# mixed (pp|pg), (pp|gg), (pg|pg), (pg|gg) among them.
+G_BASIS = Basis((Shell(4, A, (0.7,), (1.0,)),
+                 Shell(1, B, (1.4, 0.35), (0.45, 0.66)),
+                 Shell(4, C, (1.1,), (1.0,))))
+BASES["g"] = G_BASIS
+
+
+def test_the_g_classes_and_the_gg_gg_frame():
+    """The g basis reaches (gg|gg); its frame is R (969), G (165), the
+    row's E (48), six per-axis tables (6 x 225) and the Boys F_m (17), and
+    the spherical one widens Er to n_t(8) (165) and adds Vk (225) and Tl
+    (15), as at (ff|ff)."""
+    assert [c.am for c in eri_classes(G_BASIS)] == [
+        (1, 1, 1, 1), (1, 1, 1, 4), (1, 1, 4, 4), (1, 4, 1, 4), (1, 4, 4, 4),
+        (4, 4, 4, 4)]
+    k = kernel_eri.build_eri_kernel((4, 4, 4, 4))
+    assert _local_doubles(k) == 969 + 165 + 48 + 6 * 225 + 17
+    assert kernel_eri.task_threads((4, 4, 4, 4)) == 225
+    s = kernel_eri.build_eri_kernel((4, 4, 4, 4), spherical=True)
+    assert _local_doubles(s) == (969 + 165 + 165 + 6 * 225 + 17 + 225
+                                 + 15)
+    assert kernel_eri.task_threads((4, 4, 4, 4), spherical=True) == 81
+    assert all(t.global_memory for t in s.consts)
+    for x in (k, s):
+        assert not [t for t in walk(x.body) if isinstance(t, AtomicAdd)]
+
+
+@pytest.mark.parametrize("spherical", (False, True),
+                         ids=("cartesian", "spherical"))
+def test_a_mixed_g_class_agrees_with_the_host(spherical):
+    """(pp|pg) over the g basis, one launch into a NaN slab, against the
+    host (`eri.eri`, transformed when spherical) within the bound; (gg|gg)
+    itself is the card's (test_eri_full_device, Part 7)."""
+    cls = (1, 1, 1, 4)
+    classes = [c for c in eri_classes(G_BASIS, spherical=spherical)
+               if c.am == cls]
+    _, n_row, n_col = row_range(G_BASIS, None, spherical)
+    n = 21 if spherical else 33
+    eri = interpret(classes, n, init=np.full((n_row, n_col), np.nan),
+                    spherical=spherical)
+    check = check_spherical if spherical else check_bound
+    worst = check(eri, "g", frozenset({cls}))
+    print(f"\n(pp|pg) {'spherical' if spherical else 'Cartesian'}, g basis: "
+          f"worst / bound {worst:.2e}")
