@@ -81,6 +81,21 @@ scatter passes over the same basis (`sxeri_` through (gg|gg)), the whole
 triangle and three row ranges cutting shell pairs: X and G within Part 7's
 bound.
 
+The g scatter test is `slow` and `high_l`, so no selection runs it:
+kernel-tier.sh's default and --full both exclude `high_l`
+(devtools/config.sh), and the gate samples `not slow`. Run Part 8 by hand,
+one backend per command, on a box with that card:
+
+    pytest test/test_eri_full_device.py -m "{backend}" \
+        -k "gg_gg or g_eri_programs" -s -rs
+
+with `{backend}` `cuda` or `hip`: the compile-only (gg|gg) programs, the
+host checks of every g class, and the scatter passes over the whole
+triangle and `G_SPLIT`. Last run (#775): CUDA, the GH200, 2026-12-03, the
+scatter test 139 s with every range passing, worst / bound X 3.15e-4 and
+G 5.34e-4 (whole triangle), 8.4e-5 and 5.4e-5 (0, 50), 3.15e-4 and
+5.34e-4 (50, 120), 3.11e-4 and 2.31e-4 (120, 231). HIP has never run.
+
 THE RUN-TO-RUN WITNESS: plain stores, one owner per element, and a GEMV of one
 thread per row -- the runner fails unless every run is bit-identical.
 """
@@ -769,7 +784,7 @@ def _g_scatter(backend: str, request, tmp_path: Path) -> None:
 
 @pytest.mark.cuda
 @pytest.mark.gpu
-@pytest.mark.slow  # the nightly's: every g class through every pass
+@pytest.mark.slow  # every g class through every pass; run by hand (Part 8)
 @pytest.mark.high_l
 def test_cuda_scatter_passes_through_gg_gg_build_x_and_g(request, tmp_path):
     _g_scatter("cuda", request, tmp_path)
@@ -777,7 +792,7 @@ def test_cuda_scatter_passes_through_gg_gg_build_x_and_g(request, tmp_path):
 
 @pytest.mark.hip
 @pytest.mark.gpu
-@pytest.mark.slow  # the nightly's: every g class through every pass
+@pytest.mark.slow  # every g class through every pass; run by hand (Part 8)
 @pytest.mark.high_l
 def test_hip_scatter_passes_through_gg_gg_build_x_and_g(request, tmp_path):
     _g_scatter("hip", request, tmp_path)
