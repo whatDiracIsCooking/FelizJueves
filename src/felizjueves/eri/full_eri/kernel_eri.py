@@ -81,7 +81,7 @@ untouched: the caller zeroes first. The staging (`packed.eri_classes(basis,
 rows)`) lists the tasks with an element in the range; any other task's
 elements are all skipped, so launching one is waste, not error.
 
-THE LOW-STACK FORM (every class with a d or f shell, `eri_lowstack`; forced by
+THE LOW-STACK FORM (every class with a d, f or g shell, `eri_lowstack`; forced by
 `lowstack=True` at any class). The form above holds the whole `n_ab x
 n_cd` block in accumulators and the bra and ket `E` blocks and every
 `I_c[p]` in locals: an `sm_86` frame of 43.9 KB at (dd|dd), all of it
@@ -116,7 +116,9 @@ the warp. Per (bra, ket) record pair:
                           bit)
 
 so the frame is R, G, Er, the six tables and the Boys `F_m`: 1,251
-doubles at (ff|ff) (455 + 84 + 27 + 6 x 112 + 13), no accumulator.
+doubles at (ff|ff) (455 + 84 + 27 + 6 x 112 + 13), no accumulator; 2,549
+at (gg|gg), L = 16, the `[p|q]` ladder's top and the emit cap
+(969 + 165 + 48 + 6 x 225 + 17; FreeBreakfast#2321).
 Ownership is the scatter's, element by element: a diagonal bra pair's rows
 `rb > ra` and a diagonal ket pair's columns `d > c` are skipped, a task
 that pairs a shell pair with itself stores element `(pr, pc)` only from the
@@ -168,7 +170,8 @@ atomics, bit-reproducible. A side through p takes the Cartesian path
 rather than one row's reach (84 against at most 27 terms at (ff|.)), on
 `(2l+1)^2` rather than `n_cart^2` rows (49 against 100 at (ff|.)), and
 the added frame is `Er` widened to `n_t(la + lb)` plus `Vk[nC nD]` and
-`Tl[nD]`: 1,418 doubles at (ff|ff) against the Cartesian 1,251. The
+`Tl[nD]`: 1,418 doubles at (ff|ff) against the Cartesian 1,251, and 2,906
+at (gg|gg) against 2,549. The
 coefficients are read from CSR tables of `aux_harmonics` keyed by the
 harmonic (`{kernel}_hc{l}_off/idx/val`) in global memory, named after the
 kernel (#766). Only in the low-stack form from d: the one-thread form

@@ -227,6 +227,16 @@ reference (`packed_eri_and_scale(..., harmonics=)`); on a card (CUDA, GH200)
 against the card's Cartesian output transformed on the host, within
 `2 gamma_{N+X} + 2 delta`. HIP not run.
 
+**g, the emit cap** (`--eri-l` through 4, `ERI_L_MAX = 4`, 120 classes to
+(gg|gg) at L = 16; FreeBreakfast#2321; the dense ladder stays at f,
+`DENSE_ERI_L_MAX = 3`): no kernel change, every g class in the low-stack
+form. Frames 2,549 doubles (Cartesian) and 2,906 (spherical) at (gg|gg);
+nvcc sm_90 (CUDA 13.0, GH200): `eri_4444` 27,152 B stack, `seri_4444`
+30,008 B, `sxeri_4444` 30,472 B, each under 4 s to compile. On a card
+(CUDA, GH200): a two-g-shell basis's every class against `eri.eri` within
+the family's bound read at L = 16, both outputs, and the scatter passes
+through (gg|gg). HIP not run.
+
 **The low-stack full ERI, d through (ff|ff)** (`kernel_eri.eri_lowstack`:
 any class with a d or f shell, `LOWSTACK_MIN_L = 2`; `lowstack=` forces either form at any class; the
 module docstrings have the design). The one-thread-per-task form holds the

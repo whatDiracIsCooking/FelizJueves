@@ -285,8 +285,10 @@ def test_the_eri_ladder_pairs_the_staged_pair_classes():
         (0, 0, 0, 0), (0, 0, 0, 1), (0, 0, 1, 1), (0, 1, 0, 1), (0, 1, 1, 1),
         (1, 1, 1, 1)]
     assert len(emit_cli.eri_classes(2)) == 21
-    assert emit_cli.ERI_L_MAX == 3
-    assert len(emit_cli.eri_classes(emit_cli.ERI_L_MAX)) == 55
+    assert len(emit_cli.eri_classes(3)) == 55
+    assert emit_cli.ERI_L_MAX == 4  # (gg|gg), FreeBreakfast#2321
+    assert len(emit_cli.eri_classes(emit_cli.ERI_L_MAX)) == 120
+    assert emit_cli.eri_classes(4)[-1] == (4, 4, 4, 4)
     assert emit_cli.DEFAULT_ERI_L == 1
     for bad in (-1, emit_cli.ERI_L_MAX + 1, True):
         with pytest.raises(ValueError):
@@ -328,7 +330,7 @@ def test_eri_spherical_adds_each_class_s_seri_twin(tmp_path):
 
 
 def test_an_eri_l_past_the_cap_is_a_2(tmp_path):
-    assert _run(tmp_path / "out", "cuda", "--eri-l", "4") == 2
+    assert _run(tmp_path / "out", "cuda", "--eri-l", "5") == 2
     assert not (tmp_path / "out").exists()
 
 
@@ -340,9 +342,10 @@ def test_the_dense_eri_ladder_is_every_ordered_quartet():
     assert len(emit_cli.dense_eri_classes(1)) == 16
     assert (1, 0, 0, 0) in emit_cli.dense_eri_classes(1)
     assert len(emit_cli.dense_eri_classes(2)) == 81
-    assert len(emit_cli.dense_eri_classes(emit_cli.ERI_L_MAX)) == 256
+    assert emit_cli.DENSE_ERI_L_MAX == 3  # g is the packed ladder's only
+    assert len(emit_cli.dense_eri_classes(emit_cli.DENSE_ERI_L_MAX)) == 256
     assert emit_cli.DEFAULT_DENSE_ERI_L == 1
-    for bad in (-1, emit_cli.ERI_L_MAX + 1, True):
+    for bad in (-1, emit_cli.DENSE_ERI_L_MAX + 1, True):
         with pytest.raises(ValueError):
             emit_cli.dense_eri_classes(bad)
 
