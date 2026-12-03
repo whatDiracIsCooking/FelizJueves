@@ -1,12 +1,17 @@
 """The packed AO ERI matrix, host-side: the staging, the reference, and `J`.
 
     pair_index(n_ao)               -> pidx[m][n], the packed index of (m, n)
-    row_range(basis, rows=None)    -> (row0, n_row, n_col), checked
-    eri_classes(basis, rows=None)  -> the `kernel_eri` launches, per class
+    n_functions(basis, spherical=False) -> (per-shell offsets, n)
+    row_range(basis, rows=None, spherical=False)
+                                   -> (row0, n_row, n_col), checked
+    eri_classes(basis, rows=None, spherical=False)
+                                   -> the `kernel_eri` launches, per class
     packed_eri(basis, *, pq)       -> ERI_pp, n_pp x n_pp, the reference
-    packed_eri_and_scale(basis, *, pq, keep=None, rows=None)
+    packed_eri_and_scale(basis, *, pq, keep=None, rows=None,
+                         harmonics=None)
                                    -> (the row range's slab, its |.| scale)
-    owned(basis, keep=None, rows=None) -> which slab elements are written
+    owned(basis, keep=None, rows=None, spherical=False)
+                                   -> which slab elements are written
     mirror(slab)                   -> ERI_pp from every row's lower triangle
     pack_density(D) / unpack(Jp, n_ao)
     coulomb_from_packed(eri, D)    -> J[m][n] = SUM_ls (mn|ls) D_ls
@@ -72,13 +77,30 @@ INJECTED; nothing here imports `reference/`.
 
 `mirror` turns the whole triangle (`rows=None`'s slab) into the symmetric
 `n_pp x n_pp` matrix `kernel_kperm` and `kernel_gemv` take.
+
+SPHERICAL PAIRS (`spherical=True`; FreeBreakfast#2320). The same packing,
+staging, row range and scatter counted in real solid harmonics: a shell of
+`l` holds `2 l + 1` functions (`n_functions`), every AO offset and `pidx`
+counts them, and `n_pp = n_sph (n_sph + 1) / 2`. The shell pairs, classes,
+tasks and records are the Cartesian staging's; only the offsets in the
+launch record (`off_a` .. `off_d`) change. s and p are the identity (`2 l
++ 1` is the Cartesian count, in the same order), so a basis through p
+stages identically. The reference takes the transform by INJECTION,
+`harmonics(l) -> c[m][cart]` (`kernel_eri3.aux_harmonics`, FreeBreakfast's
+`spherical_transform_matrix` block; the AO layer does not import a
+builder): each task's `eri.eri` block is contracted on all four indices,
+
+    (mu nu|lam sig) = SUM_abcd c[mu][a] c[nu][b] c[lam][c] c[sig][d] (ab|cd),
+
+and its scale by `|c|` on the same four, so `scale` still bounds the sum
+of the absolute values of every term.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 
 from felizjueves.ao.shell import Basis
 from felizjueves.eri.eri import PQ, eri_block_and_scale
@@ -135,12 +157,31 @@ class EriClass:
         }
 
 
-def row_range(basis: Basis, rows: tuple[int, int] | None = None
-              ) -> tuple[int, int, int]:
+def n_functions(basis: Basis, spherical: bool = False
+                ) -> tuple[tuple[int, ...], int]:
+    """Each shell's first function and the count: `basis.offsets` and
+    `basis.n_ao`, or with `spherical` `2 l + 1` functions a shell (module
+    docstring, SPHERICAL PAIRS)."""
+    if not spherical:
+        return basis.offsets, basis.n_ao
+    off, n = [], 0
+    for s in basis.shells:
+        off.append(n)
+        n += 2 * s.l + 1
+    return tuple(off), n
+
+
+def _width(shell, spherical: bool) -> int:
+    return 2 * shell.l + 1 if spherical else shell.n_cart
+
+
+def row_range(basis: Basis, rows: tuple[int, int] | None = None,
+              spherical: bool = False) -> tuple[int, int, int]:
     """`(row0, n_row, n_col)` of the packed rows `[r0, r1)` (every row when
-    None; module docstring, THE ROW RANGE); refuses an empty or outside
-    range, an `n_pp` past `int32`, and a slab whose `n_row n_col` is."""
-    n_pp = n_packed(basis.n_ao)
+    None; module docstring, THE ROW RANGE), pairs counted in spherical
+    functions with `spherical`; refuses an empty or outside range, an
+    `n_pp` past `int32`, and a slab whose `n_row n_col` is."""
+    n_pp = n_packed(n_functions(basis, spherical)[1])
     if n_pp > INT32_MAX:
         raise ValueError(f"n_pp = {n_pp} passes int32 (the kernel's pair "
                          "index)")
@@ -156,30 +197,39 @@ def row_range(basis: Basis, rows: tuple[int, int] | None = None
     return r0, n_row, r1
 
 
-def _pair_rows(basis: Basis, pc: SchwarzClass) -> list[list[int]]:
+def _pair_rows(basis: Basis, pc: SchwarzClass, spherical: bool
+               ) -> list[list[int]]:
     """Each shell pair's packed indices, the lower triangle of a diagonal
     pair only."""
-    sh, off = basis.shells, basis.offsets
-    pidx = pair_index(basis.n_ao)
+    sh = basis.shells
+    off, n = n_functions(basis, spherical)
+    pidx = pair_index(n)
     return [[pidx[off[i] + a][off[j] + b]
-             for a, b in _lower(sh[i].n_cart, sh[j].n_cart, i == j)]
+             for a, b in _lower(_width(sh[i], spherical),
+                                _width(sh[j], spherical), i == j)]
             for i, j in pc.pairs]
 
 
-def eri_classes(basis: Basis, rows: tuple[int, int] | None = None
-                ) -> tuple[EriClass, ...]:
+def eri_classes(basis: Basis, rows: tuple[int, int] | None = None,
+                spherical: bool = False) -> tuple[EriClass, ...]:
     """Every full-ERI class of `basis` with its tasks over the packed rows
     `rows` (every row when None; module docstring, THE STAGING and THE ROW
     RANGE), sorted by `am`; a class with no task in the range is left
-    out."""
-    r0, n_row, _ = row_range(basis, rows)
+    out. `spherical` counts pairs and offsets in solid harmonics (module
+    docstring, SPHERICAL PAIRS)."""
+    r0, n_row, _ = row_range(basis, rows, spherical)
     r1 = r0 + n_row
     pcs = schwarz_classes(basis)
+    if spherical:
+        off = n_functions(basis, True)[0]
+        pcs = tuple(replace(X, off_a=tuple(off[a] for a, _ in X.pairs),
+                            off_b=tuple(off[b] for _, b in X.pairs))
+                    for X in pcs)
     # per pair: its least packed index, and its greatest one in the range
     least: list[list[int]] = []
     top: list[list[int | None]] = []
     for X in pcs:
-        idx = _pair_rows(basis, X)
+        idx = _pair_rows(basis, X, spherical)
         least.append([min(p) for p in idx])
         top.append([max((x for x in p if r0 <= x < r1), default=None)
                     for p in idx])
@@ -214,16 +264,19 @@ def _lower(n_cart: int, nb: int, diagonal: bool):
             if not (diagonal and b > a)]
 
 
-def _place(basis: Basis, value, keep=None, rows=None) -> Matrix:
+def _place(basis: Basis, value, keep=None, rows=None,
+           spherical: bool = False) -> Matrix:
     """`value(sa, sb, sc, sd)`'s block of every task over `rows`, placed by
     the kernel's scatter into the range's `n_row x n_col` slab, task by
     task in `eri_classes` order; only the classes whose `am` is in `keep`
-    when it is given, 0.0 elsewhere."""
-    sh, off = basis.shells, basis.offsets
-    pidx = pair_index(basis.n_ao)
-    r0, n_row, n_col = row_range(basis, rows)
+    when it is given, 0.0 elsewhere. With `spherical` the block is in
+    solid harmonics and placed by spherical pairs."""
+    sh = basis.shells
+    off, n = n_functions(basis, spherical)
+    pidx = pair_index(n)
+    r0, n_row, n_col = row_range(basis, rows, spherical)
     out = [[0.0] * n_col for _ in range(n_row)]
-    for c in eri_classes(basis, rows):
+    for c in eri_classes(basis, rows, spherical):
         if keep is not None and c.am not in keep:
             continue
         for tb, tk in zip(c.task_bra, c.task_ket, strict=True):
@@ -231,10 +284,11 @@ def _place(basis: Basis, value, keep=None, rows=None) -> Matrix:
             c_, d_ = c.ket.pairs[tk]
             same = (a_, b_) == (c_, d_)
             blk = value(sh[a_], sh[b_], sh[c_], sh[d_])
-            nb, nd = sh[b_].n_cart, sh[d_].n_cart
-            for a, b in _lower(sh[a_].n_cart, nb, a_ == b_):
+            nb, nd = _width(sh[b_], spherical), _width(sh[d_], spherical)
+            for a, b in _lower(_width(sh[a_], spherical), nb, a_ == b_):
                 pr = pidx[off[a_] + a][off[b_] + b]
-                for cc, d in _lower(sh[c_].n_cart, nd, c_ == d_):
+                for cc, d in _lower(_width(sh[c_], spherical), nd,
+                                    c_ == d_):
                     pc = pidx[off[c_] + cc][off[d_] + d]
                     if same and pc > pr:
                         continue  # its (pc, pr) twin owns the place
@@ -245,30 +299,77 @@ def _place(basis: Basis, value, keep=None, rows=None) -> Matrix:
     return out
 
 
-def packed_eri_and_scale(basis: Basis, *, pq: PQ, keep=None, rows=None
+Harmonics = Callable[[int], Sequence[Sequence[float]]]
+
+
+def _to_spherical(blk, ls: tuple[int, int, int, int], harmonics: Harmonics,
+                  absolute: bool) -> Matrix:
+    """`blk`, rows `(a, b)` and columns `(c, d)` Cartesian, contracted by
+    `harmonics(l)[m][cart]` on all four indices (by `|c|` when
+    `absolute`), one index at a time; rows `(mu, nu)`, columns `(lam,
+    sig)`."""
+    cs = []
+    for l_ in ls:
+        c = harmonics(l_)
+        cs.append([[(i, abs(x) if absolute else x) for i, x in enumerate(r)
+                    if x != 0.0] for r in c])
+    na, nb, nc, nd = (len(harmonics(l_)[0]) for l_ in ls)
+    ma, mb, mc, md = (len(c) for c in cs)
+    # the ket: each row's (c, d) -> (lam, sig)
+    half = []
+    for row in blk:
+        t = [[sum(x * row[ci * nd + d] for ci, x in cs[2][lam])
+              for d in range(nd)] for lam in range(mc)]
+        half.append([sum(x * t[lam][di] for di, x in cs[3][sig])
+                     for lam in range(mc) for sig in range(md)])
+    # the bra: each column's (a, b) -> (mu, nu)
+    n_col = mc * md
+    out = [[0.0] * n_col for _ in range(ma * mb)]
+    for k in range(n_col):
+        t = [[sum(x * half[ai * nb + b][k] for ai, x in cs[0][mu])
+              for b in range(nb)] for mu in range(ma)]
+        for mu in range(ma):
+            for nu in range(mb):
+                out[mu * mb + nu][k] = sum(x * t[mu][bi]
+                                           for bi, x in cs[1][nu])
+    assert na * nb == len(blk) and nc * nd == len(blk[0])
+    return out
+
+
+def packed_eri_and_scale(basis: Basis, *, pq: PQ, keep=None, rows=None,
+                         harmonics: Harmonics | None = None
                          ) -> tuple[Matrix, Matrix]:
     """The slab of `ERI_pp`'s lower triangle over `rows` (every row when
     None) and `eri.eri`'s absolute-value scale of each element; only the
-    classes in `keep` (a set of `am`) when it is given."""
+    classes in `keep` (a set of `am`) when it is given. With `harmonics`
+    injected, in spherical pairs (module docstring, SPHERICAL PAIRS)."""
     cache: dict = {}
 
     def both(sa, sb, sc, sd):
         key = (id(sa), id(sb), id(sc), id(sd))
         if key not in cache:
-            cache[key] = eri_block_and_scale((sa, sb), (sc, sd), pq=pq)
+            v, s = eri_block_and_scale((sa, sb), (sc, sd), pq=pq)
+            if harmonics is not None:
+                ls = (sa.l, sb.l, sc.l, sd.l)
+                v = _to_spherical(v, ls, harmonics, False)
+                s = _to_spherical(s, ls, harmonics, True)
+            cache[key] = (v, s)
         return cache[key]
 
-    return (_place(basis, lambda *s: both(*s)[0], keep, rows),
-            _place(basis, lambda *s: both(*s)[1], keep, rows))
+    sph = harmonics is not None
+    return (_place(basis, lambda *s: both(*s)[0], keep, rows, sph),
+            _place(basis, lambda *s: both(*s)[1], keep, rows, sph))
 
 
-def owned(basis: Basis, keep=None, rows=None) -> list[list[bool]]:
+def owned(basis: Basis, keep=None, rows=None,
+          spherical: bool = False) -> list[list[bool]]:
     """Which elements of the slab over `rows` the classes in `keep` (every
-    class when None) write."""
+    class when None) write, in spherical pairs with `spherical`."""
     def ones(sa, sb, sc, sd):
-        return [[1.0] * (sc.n_cart * sd.n_cart)] * (sa.n_cart * sb.n_cart)
+        return ([[1.0] * (_width(sc, spherical) * _width(sd, spherical))]
+                * (_width(sa, spherical) * _width(sb, spherical)))
     return [[x == 1.0 for x in row]
-            for row in _place(basis, ones, keep, rows)]
+            for row in _place(basis, ones, keep, rows, spherical)]
 
 
 def mirror(tri: Sequence[Sequence[float]]) -> Matrix:

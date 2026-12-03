@@ -311,6 +311,22 @@ def test_eri_l_bare_adds_s_and_p_the_permute_and_the_gemv(tmp_path):
         build_kperm_kernel(), arch)
 
 
+def test_eri_spherical_adds_each_class_s_seri_twin(tmp_path):
+    from felizjueves.eri.full_eri.kernel_eri import build_eri_kernel
+
+    assert _run(tmp_path, "cuda", "--L", "0", "--eri-l", "2",
+                "--eri-spherical") == 0
+    names = _names(tmp_path)
+    for c in emit_cli.eri_classes(2):
+        am = "".join(map(str, c))
+        assert {f"eri_{am}.cu", f"seri_{am}.cu"} <= names
+    emit, arch, _ = BACKEND["cuda"]
+    assert (tmp_path / "seri_0212.cu").read_text() == emit(
+        build_eri_kernel((0, 2, 1, 2), spherical=True), arch)
+    assert _run(tmp_path / "bare", "cuda", "--eri-spherical") == 2
+    assert not (tmp_path / "bare").exists()
+
+
 def test_an_eri_l_past_the_cap_is_a_2(tmp_path):
     assert _run(tmp_path / "out", "cuda", "--eri-l", "4") == 2
     assert not (tmp_path / "out").exists()

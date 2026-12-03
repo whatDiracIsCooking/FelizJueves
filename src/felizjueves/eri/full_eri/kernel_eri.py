@@ -1,7 +1,9 @@
 """The full-ERI kernel, `Target.ERI`: every `(mn|ls)` of a class, packed.
 
-    build_eri_kernel(spec | (la, lb, lc, ld), lowstack=None) -> Kernel
+    build_eri_kernel(spec | (la, lb, lc, ld), lowstack=None,
+                     spherical=False)        -> Kernel
                                               one per class
+    spherical_name(am)                        -> `seri_{la}{lb}{lc}{ld}`
     eri_lowstack(cls)                         -> bool     the form's rule
     task_threads(cls, lowstack=None)          -> int      threads per task
     eri_spec(la, lb, lc, ld)                  -> Spec     the class's key
@@ -122,6 +124,55 @@ plain stores, no atomics, no mirror, bit-reproducible. ROUND-OFF, not bitwise,
 against the form above (the sums run in another order); the device bound's
 analysis (test_eri_full_device) covers both.
 
+THE SPHERICAL OUTPUT (`spherical=True`; FreeBreakfast#2320). Every index in
+real solid harmonics: element `((mu, nu), (lam, sig))` of the packed lower
+triangle, `pidx`, `n_ao` and the offsets counting spherical functions
+(`packed`, SPHERICAL PAIRS), the row range and the scatter unchanged.
+The convention is `kernel_eri3.aux_harmonics` (`ssperi3_`'s, FreeBreakfast's
+`spherical_transform_matrix`): s and p are the identity, so through (pp|pp)
+the kernel is the Cartesian text, renamed. Named `seri_` (`seri_3333`).
+
+THE DECISION. The low-stack form never holds a finished Cartesian block to
+transform: each thread owns one Cartesian bra row and adds it into global
+memory per record pair, and the threads of a task's other rows are other
+threads. `ssperi3_`'s answer (a column's Cartesian block formed locally and
+transformed before the global add) needs the whole bra block in one
+thread, which is the accumulator block the low-stack form exists to drop
+(10,000 at (ff|ff)). A cross-thread transform needs atomics or a second
+pass, losing the one-owner plain store. Instead the transform moves to
+where each side is linear and local:
+
+  - THE BRA, at the Hermite level. A thread owns one SPHERICAL bra row
+    `(mu, nu)` (`task_threads = (2 la + 1)(2 lb + 1)`) and forms, per
+    record pair,
+
+        E^{mu nu}_p = SUM_{a, b} c[mu][a] c[nu][b] E^{ab}_p,  |p| <= la + lb,
+
+    each Cartesian term over its own reach from the bra tables, then `G[q]
+    = SUM_p E^{mu nu}_p [p+q]^(0)` over every `|p| <= la + lb`. The rest
+    of the row is the Cartesian path's, already in harmonics on the bra.
+  - THE KET, at the column level, `ssperi3_`'s pattern on one row: every
+    Cartesian column `v_cd = SUM_q E^{cd}_q(-X) G[q]` into a local `Vk[nC
+    nD]`, then per `lam` `Tl[d] = SUM_c c[lam][c] Vk[c nD + d]` and per
+    `sig` the element `+= (+-) w SUM_d c[sig][d] Tl[d]` in place (the
+    first record pair stores), under the Cartesian ownership rules on
+    spherical indices: a diagonal pair's `nu <= mu` / `sig <= lam`, a
+    self-paired task's `pc <= pr`, the launch's range.
+
+Each element still has one owner and one plain store per record pair: no
+atomics, bit-reproducible. A side through p takes the Cartesian path
+(identity). The cost: the bra row's `G` folds over every `|p| <= la + lb`
+rather than one row's reach (84 against at most 27 terms at (ff|.)), on
+`(2l+1)^2` rather than `n_cart^2` rows (49 against 100 at (ff|.)), and
+the added frame is `Er` widened to `n_t(la + lb)` plus `Vk[nC nD]` and
+`Tl[nD]`: 1,418 doubles at (ff|ff) against the Cartesian 1,251. The
+coefficients are read from CSR tables of `aux_harmonics` keyed by the
+harmonic (`{kernel}_hc{l}_off/idx/val`) in global memory, named after the
+kernel (#766). Only in the low-stack form from d: the one-thread form
+refuses `spherical` there. ROUND-OFF, not bitwise, against the Cartesian
+kernel transformed on the host; the bound adds the transform's roundings
+(test_kernel_eri_full, THE SPHERICAL OUTPUT).
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor the interpreter
 nor `reference/`.
 """
@@ -130,10 +181,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from felizjueves.eri.density_fit.kernel_eri3 import aux_harmonics
 from felizjueves.eri.kernel_schwarz import _live, _plus, _reads
 from felizjueves.ir import (
     Assign,
     Call,
+    Const,
     Decl,
     Expr,
     Factor,
@@ -175,6 +228,7 @@ __all__ = [
     "eri_spec",
     "launch_shape",
     "quartet_spec",
+    "spherical_name",
     "task_threads",
 ]
 
@@ -400,20 +454,33 @@ def input_params(scalars: tuple[str, ...]) -> tuple[Param, ...]:
     )
 
 
+def spherical_name(am: tuple[int, int, int, int]) -> str:
+    """The spherical kernel's name, `seri_{la}{lb}{lc}{ld}`."""
+    return "seri_" + "".join(map(str, am))
+
+
 def build_eri_kernel(cls: Spec | tuple[int, int, int, int], *,
                      name: str | None = None,
-                     lowstack: bool | None = None) -> Kernel:
+                     lowstack: bool | None = None,
+                     spherical: bool = False) -> Kernel:
     """The full-ERI kernel of one quartet class (module docstring).
     `lowstack` picks the form: `None` is `eri_lowstack(cls)`, `True` /
     `False` force either at any class; same name and parameters, and
-    `task_threads` threads per task."""
+    `task_threads` threads per task. `spherical` writes every index in
+    real solid harmonics (THE SPHERICAL OUTPUT), named `seri_`; from d it
+    exists in the low-stack form only."""
     spec = _spec(cls)
     if spec.levers:
         raise ValueError(f"{spec.key()}: the full ERI kernel takes no levers")
     if lowstack is None:
         lowstack = eri_lowstack(spec)
+    if spherical:
+        name = name or spherical_name(spec.am)
+        if not lowstack and max(spec.am) >= 2:
+            raise ValueError(f"{spec.key()}: the spherical output exists in "
+                             "the low-stack form only from d")
     if lowstack:
-        return _build_eri_lowstack(spec, name)
+        return _build_eri_lowstack(spec, name, spherical)
     la, lb, lc, ld = spec.am
 
     # --- the scatter --------------------------------------------------------
@@ -508,20 +575,26 @@ def eri_lowstack(cls: Spec | tuple[int, int, int, int]) -> bool:
     return max(am) >= LOWSTACK_MIN_L
 
 
-def _n_rows(am: tuple[int, int, int, int]) -> int:
-    return len(ef.cartesians(am[0])) * len(ef.cartesians(am[1]))
+def _width(l: int, spherical: bool) -> int:  # noqa: E741
+    return 2 * l + 1 if spherical else len(ef.cartesians(l))
+
+
+def _n_rows(am: tuple[int, int, int, int], spherical: bool = False) -> int:
+    return _width(am[0], spherical) * _width(am[1], spherical)
 
 
 def task_threads(cls: Spec | tuple[int, int, int, int],
-                 lowstack: bool | None = None) -> int:
+                 lowstack: bool | None = None,
+                 spherical: bool = False) -> int:
     """Threads per task of THIS kernel: 1 in the one-thread-per-task form,
-    the bra block's `n_a n_b` rows in the low-stack form, one row each
-    (`lowstack=None` is `eri_lowstack(cls)`; `kernel_dense.task_threads`
-    is the dense kernel's)."""
+    the bra block's `n_a n_b` rows in the low-stack form, one row each --
+    `(2 la + 1)(2 lb + 1)` spherical rows with `spherical` (`lowstack=None`
+    is `eri_lowstack(cls)`; `kernel_dense.task_threads` is the dense
+    kernel's)."""
     am = cls.am if isinstance(cls, Spec) else tuple(cls)
     if lowstack is None:
         lowstack = eri_lowstack(am)
-    return _n_rows(am) if lowstack else 1
+    return _n_rows(am, spherical) if lowstack else 1
 
 
 def _cart_decode(l: int, idx: Expr, tag: str  # noqa: E741
@@ -571,10 +644,11 @@ Element = Callable[[Expr, Expr], tuple[Index, Expr | None]]
 
 def _rows_loop(am: tuple[int, int, int, int], rows: int,
                body: tuple[Stmt, ...], row_decls: tuple[Stmt, ...],
-               row_guard: Expr | None, tag: str) -> For:
-    """`for r in [r0, r0 + rows)`: `ra`, `rb`, `row_decls`, then `body`
-    under `row_guard`."""
-    nb = len(ef.cartesians(am[1]))
+               row_guard: Expr | None, tag: str,
+               spherical: bool = False) -> For:
+    """`for r in [r0, r0 + rows)`: `ra`, `rb` (spherical `mu`, `nu` with
+    `spherical`), `row_decls`, then `body` under `row_guard`."""
+    nb = _width(am[1], spherical)
     r = Var(f"{tag}r")
     inner: tuple[Stmt, ...] = (*row_decls, *(
         (If(row_guard, body),) if row_guard is not None else body))
@@ -589,13 +663,20 @@ def _rows_loop(am: tuple[int, int, int, int], rows: int,
 def lowstack_body(am: tuple[int, int, int, int], rows: int,
                   element: Element, row_decls: tuple[Stmt, ...] = (),
                   row_guard: Expr | None = None,
-                  task_decls: tuple[Stmt, ...] = ()) -> tuple[Stmt, ...]:
+                  task_decls: tuple[Stmt, ...] = (),
+                  harmonics: _Harmonics | None = None) -> tuple[Stmt, ...]:
     """The low-stack form's per-thread statements, after `lowstack_launch`
     declared `task` and `chunk`: the task's indices, its owned elements
     zeroed, then the record loops accumulating each element's
     `(+-) w SUM_q E^{cd}_q(-X) G[q]` in place (module docstring, THE
-    LOW-STACK FORM). Shared with `kernel_dense`."""
+    LOW-STACK FORM). Shared with `kernel_dense`. With `harmonics` the rows
+    and the `element` columns are spherical (THE SPHERICAL OUTPUT): a side
+    with a d or higher shell is transformed by its tables, an s/p side is
+    the identity and its text is the Cartesian one."""
     la, lb, lc, ld = am
+    sph_bra = harmonics is not None and max(la, lb) >= 2
+    sph_ket = harmonics is not None and max(lc, ld) >= 2
+    n_c, n_d = len(ef.cartesians(lc)), len(ef.cartesians(ld))
     lp, lq = la + lb, lc + ld
     L = lp + lq
     (dag,) = plan(Spec(Operator.COULOMB, 0, am, Target.J)).dags
@@ -661,19 +742,126 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
             return (If(guard, work),) if guard is not None else work
         return (ef.cartesian_loops(ld, ("dx", "dy", "dz"), cell, tag="d"),)
 
-    dec_a, a = _cart_decode(la, Var("ra"), "a")
-    dec_b, b = _cart_decode(lb, Var("rb"), "b")
-    per_row: tuple[Stmt, ...] = (
-        *dec_a, *dec_b,
-        Note("the row's E^{ab}_p = (E_x E_y) E_z over its reach, once"),
-        *expand(a, b),
-        Note("G[q] = SUM_p E^{ab}_p [p+q]^(0) for every |q| <= lc + ld, "
-             "a fold over the row's reach in its loop order"),
-        ef.hermite_loops(lq, g_of(a, b), tag="q"),
+    # --- THE SPHERICAL OUTPUT: the bra row's E in solid harmonics --------
+    def expand_spherical() -> tuple[Stmt, ...]:
+        assert harmonics is not None
+        h = harmonics
+        ka, kb = Var("sa_k"), Var("sb_k")
+        dec_a, a = _cart_decode(la, Var("ia"), "a")
+        dec_b, b = _cart_decode(lb, Var("ib_"), "b")
+        base = [ef.axis_table_index(a[d], b[d], 0, lb, lp) for d in range(3)]
+        t = (Var("e_tx"), Var("e_ty"), Var("e_tz"))
+
+        def e(d: int) -> Index:
+            return Index(BRA_ARRAYS[d], (_c(Fn.ADD, base[d], t[d]),))
+        at = Index(ER_ARRAY, (ef.hermite_index(t),))
+        return (
+            For("e_z", Lit(0), Lit(len(hermite_targets(lp))), Lit(1), (
+                Assign(Index(ER_ARRAY, (Var("e_z"),)), Lit(0.0)),)),
+            For(ka.name, h.at(la, "off", Var("ra")), h.at(la, "off", _c(
+                Fn.ADD, Var("ra"), Lit(1))), Lit(1), (
+                Decl("ia", Scalar.I32, init=h.at(la, "idx", ka)),
+                *dec_a,
+                Decl("ca", Scalar.F64, init=h.at(la, "val", ka)),
+                For(kb.name, h.at(lb, "off", Var("rb")), h.at(lb, "off", _c(
+                    Fn.ADD, Var("rb"), Lit(1))), Lit(1), (
+                    Decl("ib_", Scalar.I32, init=h.at(lb, "idx", kb)),
+                    *dec_b,
+                    Decl("cab", Scalar.F64, init=_c(
+                        Fn.MUL, Var("ca"), h.at(lb, "val", kb))),
+                    _reach_loops(a, b, (Assign(at, _c(Fn.ADD, at, _c(
+                        Fn.MUL, Var("cab"), _c(Fn.MUL, _c(
+                            Fn.MUL, e(0), e(1)), e(2))))),)),
+                )),
+            )),
+        )
+
+    def g_spherical(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+        def term(p: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+            pq_ = tuple(_c(Fn.ADD, p[d], q[d]) for d in range(3))
+            return (Assign(Var("g"), _c(Fn.ADD, Var("g"), _c(
+                Fn.MUL, Index(ER_ARRAY, (ef.hermite_index(p),)),
+                Index(R_ARRAY, (ef.hermite_index(pq_),))))),)
+        return (
+            Decl("g", Scalar.F64, init=Lit(0.0)),
+            ef.hermite_loops(lp, term, tag="hp"),
+            Assign(Index(G_ARRAY, (ef.hermite_index(q),)), Var("g")),
+        )
+
+    # --- THE SPHERICAL OUTPUT: the ket's Cartesian columns, then c . c ----
+    def ket_spherical() -> tuple[Stmt, ...]:
+        assert harmonics is not None
+        h = harmonics
+        lam, sig, td = Var("lam"), Var("sig"), Var("td")
+
+        def col(c: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+            def cell(d: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+                return (
+                    *ef.rolled_e_sum(lc, ld, c, d,
+                                     lambda i: Index(G_ARRAY, (i,)), "v",
+                                     tag="f", arrays=KET_ARRAYS),
+                    Assign(Index(VK_ARRAY, (_c(Fn.ADD, _c(
+                        Fn.MUL, ef.cartesian_index("c"), Lit(n_d)),
+                        ef.cartesian_index("d")),)), Var("v")),
+                )
+            return (ef.cartesian_loops(ld, ("dx", "dy", "dz"), cell,
+                                       tag="d"),)
+
+        at, guard = element(lam, sig)
+        term = _c(Fn.MUL, Var("w"), Var("sv"))
+        work: tuple[Stmt, ...] = (
+            *h.csr_sum(ld, sig, lambda k: Index(TL_ARRAY, (
+                h.at(ld, "idx", k),)), "sv"),
+            If(Var("first"), (Assign(at, _c(Fn.SUB, Lit(0.0), term)
+                                     if sub else term),),
+               (Assign(at, _c(Fn.SUB if sub else Fn.ADD, at, term)),)),
+        )
+        return (
+            Note("per Cartesian column (c, d): Vk[c nD + d] = SUM_q "
+                 "E^{cd}_q(-X) G[q], rolled over the ket tables, LOCAL"),
+            ef.cartesian_loops(lc, ("cx", "cy", "cz"), col, tag="c"),
+            Note("the ket onto solid harmonics: for each lam, Tl[d] = SUM_c "
+                 "c[lam][c] Vk[c nD + d]; then out[(mu nu), (lam sig)] += "
+                 "(+-) w SUM_d c[sig][d] Tl[d], each sum over the CSR "
+                 "tables' nonzero terms, in place"),
+            For(lam.name, Lit(0), Lit(2 * lc + 1), Lit(1), (
+                For(td.name, Lit(0), Lit(n_d), Lit(1), (
+                    *h.csr_sum(lc, lam, lambda k: Index(VK_ARRAY, (_c(
+                        Fn.ADD, _c(Fn.MUL, h.at(lc, "idx", k), Lit(n_d)),
+                        td),)), "tl"),
+                    Assign(Index(TL_ARRAY, (td,)), Var("tl")))),
+                For(sig.name, Lit(0), Lit(2 * ld + 1), Lit(1),
+                    (If(guard, work),) if guard is not None else work),
+            )),
+        )
+
+    bra_part: tuple[Stmt, ...]
+    if sph_bra:
+        bra_part = (
+            Note("the spherical row (mu, nu)'s E^{mu nu}_p = SUM_ab "
+                 "c[mu][a] c[nu][b] E^{ab}_p over every |p| <= la + lb, "
+                 "each Cartesian term over its reach, once"),
+            *expand_spherical(),
+            Note("G[q] = SUM_p E^{mu nu}_p [p+q]^(0) for every |q| <= lc "
+                 "+ ld, a fold over every |p| <= la + lb"),
+            ef.hermite_loops(lq, g_spherical, tag="q"),
+        )
+    else:
+        dec_a, a = _cart_decode(la, Var("ra"), "a")
+        dec_b, b = _cart_decode(lb, Var("rb"), "b")
+        bra_part = (
+            *dec_a, *dec_b,
+            Note("the row's E^{ab}_p = (E_x E_y) E_z over its reach, once"),
+            *expand(a, b),
+            Note("G[q] = SUM_p E^{ab}_p [p+q]^(0) for every |q| <= lc + ld, "
+                 "a fold over the row's reach in its loop order"),
+            ef.hermite_loops(lq, g_of(a, b), tag="q"),
+        )
+    per_row: tuple[Stmt, ...] = (*bra_part, *(ket_spherical() if sph_ket else (
         Note("per column (c, d): out += (+-) w SUM_q E^{cd}_q(-X) G[q], "
              "rolled over the ket tables, in place"),
         ef.cartesian_loops(lc, ("cx", "cy", "cz"), column, tag="c"),
-    )
+    )))
     ket_body: tuple[Stmt, ...] = (
         Decl("et", Scalar.F64, init=Index("zeta_cd", (ik,))),
         *(Decl(n, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
@@ -705,7 +893,8 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
             Fn.LT, ib, _c(Fn.ADD, Var("b0"), Lit(1))), _c(
             Fn.LT, ik, _c(Fn.ADD, Var("k0"), Lit(1))))),
         Note("the chunk's rows, serially"),
-        _rows_loop(am, rows, per_row, row_decls, row_guard, "x"),
+        _rows_loop(am, rows, per_row, row_decls, row_guard, "x",
+                   harmonics is not None),
     )
     bra_body: tuple[Stmt, ...] = (
         Decl("ze", Scalar.F64, init=Index("zeta_ab", (ib,))),
@@ -737,7 +926,10 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
           for n in KET_ARRAYS),
         Decl(R_ARRAY, Scalar.F64, (Lit(len(ts)),)),
         Decl(G_ARRAY, Scalar.F64, (Lit(n_q),)),
-        Decl(ER_ARRAY, Scalar.F64, (Lit(_max_reach(la, lb)),)),
+        Decl(ER_ARRAY, Scalar.F64, (Lit(len(hermite_targets(lp)) if sph_bra
+                                        else _max_reach(la, lb)),)),
+        *((Decl(VK_ARRAY, Scalar.F64, (Lit(n_c * n_d),)),
+           Decl(TL_ARRAY, Scalar.F64, (Lit(n_d),))) if sph_ket else ()),
         Note("the bra records of the task's bra shell pair, serially"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
     )
@@ -760,16 +952,17 @@ def _reach_loops(a, b, body: tuple[Stmt, ...]) -> For:
 
 
 def lowstack_launch(head: tuple[Stmt, ...], am: tuple[int, int, int, int],
-                    rows: int, per_item: tuple[Stmt, ...]
-                    ) -> tuple[Stmt, ...]:
+                    rows: int, per_item: tuple[Stmt, ...],
+                    spherical: bool = False) -> tuple[Stmt, ...]:
     """A low-stack kernel body: `head`'s notes, the thread's task and chunk
     (`item = THREAD_X + BLOCK_X BLOCK_DIM_X`, `task = item / n`, `chunk =
     item - task n`, `n = task_threads`), and `per_item` under `task <
     n_task`."""
-    if _n_rows(am) % rows:
+    n_rows = _n_rows(am, spherical)
+    if n_rows % rows:
         raise ValueError(f"{rows} rows a thread do not divide {am}'s "
-                         f"{_n_rows(am)}")
-    n = _n_rows(am) // rows
+                         f"{n_rows}")
+    n = n_rows // rows
     item = Var("item")
     return (
         *head,
@@ -831,10 +1024,14 @@ def _place(pr: Expr, pc: Expr, same: bool) -> tuple[Index, Expr]:
     return Index(OUT, (_c(Fn.SUB, hi, row0), lo)), guard
 
 
-def _build_eri_lowstack(spec: Spec, name: str | None) -> Kernel:
+def _build_eri_lowstack(spec: Spec, name: str | None,
+                        spherical: bool = False) -> Kernel:
     """`build_eri_kernel`'s low-stack form (module docstring, THE LOW-STACK
-    FORM): the same parameters and output."""
+    FORM): the same parameters and output; with `spherical` every index in
+    solid harmonics (THE SPHERICAL OUTPUT)."""
     la, lb, lc, ld = spec.am
+    kname = name or f"eri_{la}{lb}{lc}{ld}"
+    harmonics = _Harmonics(kname) if spherical else None
     pr = Var("pr")
     same = (la, lb) == (lc, ld)  # a task may pair a shell pair with itself
 
@@ -856,11 +1053,70 @@ def _build_eri_lowstack(spec: Spec, name: str | None) -> Kernel:
         row_guard = _c(Fn.ADD, _differ("oa", "ob"), _c(
             Fn.LT, Var("rb"), _c(Fn.ADD, Var("ra"), Lit(1))))
     body = lowstack_body(spec.am, 1, element, row_decls, row_guard,
-                         _other_decls() if same else ())
-    kbody = lowstack_launch(
-        (Note(f"full ERI, class ({la},{lb}|{lc},{ld}) at L = "
-              f"{la + lb + lc + ld}, LOW-STACK: rows [row0, row0 + n_row) of "
-              "the lower triangle of eri[pidx(m,n), pidx(l,s)] = (mn|ls) "
-              "(eri/full_eri/packed.py, eri/eri.py)"),),
-        spec.am, 1, body)
-    return Kernel(name or f"eri_{la}{lb}{lc}{ld}", _params(), kbody)
+                         _other_decls() if same else (), harmonics)
+    head = (Note(f"full ERI, class ({la},{lb}|{lc},{ld}) at L = "
+                 f"{la + lb + lc + ld}, LOW-STACK: rows [row0, row0 + n_row) "
+                 "of the lower triangle of eri[pidx(m,n), pidx(l,s)] = (mn|ls) "
+                 "(eri/full_eri/packed.py, eri/eri.py)"),)
+    if spherical and max(spec.am) >= 2:  # s and p: the Cartesian text
+        head = (*head, Note(SPHERICAL_NOTE))
+    kbody = lowstack_launch(head, spec.am, 1, body, spherical)
+    return Kernel(kname, _params(), kbody,
+                  harmonics.consts() if harmonics is not None else ())
+
+
+# ---------------------------------------------------------------------------
+# The spherical output (FreeBreakfast#2320)
+# ---------------------------------------------------------------------------
+
+VK_ARRAY = "Vk"  # one row's Cartesian ket columns, [c nD + d]
+TL_ARRAY = "Tl"  # one spherical lam's row of them, SUM_c c[lam][c] Vk
+SPHERICAL_NOTE = (
+    "SPHERICAL (FreeBreakfast#2320): every index a real solid harmonic in "
+    "aux_harmonics' convention (s and p the identity); n_ao, pidx and the "
+    "offsets count spherical functions, one thread per spherical bra row "
+    "(mu, nu): its E^{mu nu}_p is the c-weighted sum of the Cartesian rows' "
+    "E, and each ket column's Cartesian block is formed locally and "
+    "transformed before the in-place add")
+
+
+class _Harmonics:
+    """`aux_harmonics(l)` as `ir.Const` CSR tables keyed by the HARMONIC
+    `m` (`{kernel}_hc{l}_off`, I32, `2 l + 2`: harmonic `m`'s terms are
+    `off[m] .. off[m+1]`; `..._idx`, I32, the Cartesian index; `..._val`,
+    F64, the coefficient), each harmonic's nonzero terms in Cartesian
+    order. In global memory, named after the kernel (#766: one device link
+    shares one 64 KiB constant bank)."""
+
+    def __init__(self, kernel: str) -> None:
+        self.kernel = kernel
+        self.tables: dict[str, Const] = {}
+
+    def at(self, l: int, part: str, k: Expr) -> Index:  # noqa: E741
+        n = f"{self.kernel}_hc{l}_{part}"
+        if n not in self.tables:
+            terms = [[(i, c) for i, c in enumerate(col) if c != 0.0]
+                     for col in aux_harmonics(l)]
+            off = [0]
+            for col in terms:
+                off.append(off[-1] + len(col))
+            flat = [t for col in terms for t in col]
+            vals = {"off": tuple(off), "idx": tuple(i for i, _ in flat),
+                    "val": tuple(float(c) for _, c in flat)}[part]
+            self.tables[n] = Const(n, Scalar.F64 if part == "val"
+                                   else Scalar.I32, vals, global_memory=True)
+        return Index(n, (k,))
+
+    def csr_sum(self, l: int, m: Expr, term: Callable[[Expr], Expr],  # noqa: E741
+                acc: str) -> tuple[Stmt, ...]:
+        """`acc = SUM_k val[k] term(k)` over harmonic `m`'s terms, a left
+        fold from 0."""
+        k = Var(f"{acc}_k")
+        return (Decl(acc, Scalar.F64, init=Lit(0.0)),
+                For(k.name, self.at(l, "off", m),
+                    self.at(l, "off", _c(Fn.ADD, m, Lit(1))), Lit(1),
+                    (Assign(Var(acc), _c(Fn.ADD, Var(acc), _c(
+                        Fn.MUL, self.at(l, "val", k), term(k)))),)))
+
+    def consts(self) -> tuple[Const, ...]:
+        return tuple(self.tables.values())

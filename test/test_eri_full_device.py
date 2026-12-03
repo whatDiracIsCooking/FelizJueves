@@ -45,6 +45,19 @@ element -- above the diagonal included -- still NaN. One range, the whole
 triangle, is Parts 1 to 4. The kernels write the lower triangle only, so
 the permute and the GEMV take its `packed.mirror`.
 
+PART 6, SPHERICAL (`seri_`, FreeBreakfast#2320): the s-to-f basis (every
+class through (ff|ff)) and two f shells (off-diagonal (ff) pairs paired
+with themselves), each built on the card twice -- the Cartesian kernels
+and the spherical ones, each whole triangle from NaN -- and every
+spherical element held to the card's Cartesian triangle transformed on
+the host (`test_kernel_eri_full.transform_packed`, `aux_harmonics` on all
+four indices) within `(2 gamma_{N + X} + 2 delta) S`
+(`test_kernel_eri_full.spherical_bound`: Part 1's `N`, `X` the kernel's
+and the host transform's added roundings, `S` the spherical scale); every
+element no class owns -- above the diagonal included -- still NaN. Then
+the s-to-f basis's spherical triangle in three row ranges, each slab
+against the whole triangle's rows.
+
 THE RUN-TO-RUN WITNESS: plain stores, one owner per element, and a GEMV of one
 thread per row -- the runner fails unless every run is bit-identical.
 """
@@ -73,10 +86,13 @@ from test_kernel_device import BACKEND, BOYS_REL, _toolchain
 from test_kernel_eri_full import (
     F_BASIS,
     F_CLASSES,
+    FF_BASIS,
     J_TOL,
     L_MAX,
     SYNTHETIC,
     check_bound,
+    spherical_host,
+    transform_packed,
 )
 from tiers import split_by_l
 
@@ -515,3 +531,84 @@ def test_cuda_row_ranges_through_ff_ff_match_the_host(request, tmp_path):
 @pytest.mark.gpu
 def test_hip_row_ranges_through_ff_ff_match_the_host(request, tmp_path):
     _ranges("hip", request, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Part 6: the spherical output against the Cartesian card output transformed
+# ---------------------------------------------------------------------------
+
+SPHERICAL = {"f": F_BASIS, "ff": FF_BASIS}
+F_SPH_SPLIT = ((0, 40), (40, 97), (97, 136))  # F_BASIS spherical: n_pp = 136
+
+
+def _spherical(backend: str, name: str, request, tmp_path: Path) -> None:
+    tc = _toolchain(backend, request)
+    basis = SPHERICAL[name]
+    cart = build_on_card(eri_classes(basis), basis.n_ao, backend, tc,
+                         tmp_path / "cart")
+    span = row_range(basis, None, True)
+    n_sph = int(math.isqrt(8 * span[1] + 1) - 1) // 2
+    sph = build_on_card(eri_classes(basis, spherical=True), n_sph, backend,
+                        tc, tmp_path / "sph", spherical=True,
+                        init=np.full(span[1:], np.nan))
+    want = transform_packed(cart, basis)
+    _, _, mine, tol = spherical_host(name)
+    assert np.all(np.isnan(sph[~mine])), name
+    assert np.all(np.isfinite(sph[mine])), name
+    err = np.abs(sph[mine] - want[mine])
+    worst = float(np.max(err / np.maximum(tol[mine], 1e-300)))
+    print(f"\n{backend} {BACKEND[backend][1].name} spherical {name} "
+          f"({n_sph} functions): max |seri - T(eri)| = {err.max():.2e}, "
+          f"worst / bound {worst:.2e}; runs bit-identical")
+    assert np.all(err <= tol[mine]), (name, worst)
+    if name != "f":
+        return
+    every = eri_classes(basis, spherical=True)
+    binaries = build_steps(tc, backend, eri_steps(every, n_sph,
+                                                  spherical=True),
+                           tmp_path / "ranges", jobs=8)
+    for rows in F_SPH_SPLIT:
+        rspan = row_range(basis, rows, True)
+        steps = eri_steps(eri_classes(basis, rows, spherical=True), n_sph,
+                          span=rspan, spherical=True)
+        outs = run_chain(binaries, steps, "eri",
+                         np.full(rspan[1:], np.nan),
+                         tmp_path / f"rows{rows[0]}", runs=RUNS)
+        slab = outs[0]
+        r0, r1 = rows
+        assert np.array_equal(slab, sph[r0:r1, :r1], equal_nan=True), rows
+        print(f"{backend} spherical rows {rows}: {len(steps)} classes, the "
+              "whole triangle's rows exactly")
+
+
+@pytest.mark.cuda
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", tuple(SPHERICAL))
+def test_cuda_spherical_eri_is_the_cartesian_transformed(name, request,
+                                                         tmp_path):
+    _spherical("cuda", name, request, tmp_path)
+
+
+@pytest.mark.hip
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", tuple(SPHERICAL))
+def test_hip_spherical_eri_is_the_cartesian_transformed(name, request,
+                                                        tmp_path):
+    _spherical("hip", name, request, tmp_path)
+
+
+def _spherical_programs():
+    n_sph = 16
+    keep = {(0, 0, 0, 2), (0, 3, 1, 2), (3, 3, 3, 3)}
+    return eri_steps([c for c in eri_classes(F_BASIS, spherical=True)
+                      if c.am in keep], n_sph, spherical=True)
+
+
+@pytest.mark.cuda
+def test_cuda_spherical_eri_programs_compile(nvcc, tmp_path):
+    build_steps(nvcc, "cuda", _spherical_programs(), tmp_path)
+
+
+@pytest.mark.hip
+def test_hip_spherical_eri_programs_compile(hipcc, tmp_path):
+    build_steps(hipcc, "hip", _spherical_programs(), tmp_path)

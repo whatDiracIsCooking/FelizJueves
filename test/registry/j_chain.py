@@ -82,6 +82,9 @@ TESTS = {
     # Row ranges of its lower triangle, every class through (ff|ff).
     "test/test_eri_full_device.py::test_X_row_ranges_through_ff_ff_match_the_host":
         Allow(PROGRAM),
+    # Its spherical output (`seri_`), against the Cartesian transformed.
+    "test/test_eri_full_device.py::test_X_spherical_eri_is_the_cartesian_transformed":
+        Allow(PROGRAM),
     # The dense J- and K-layout ERI.
     "test/test_eri_dense_device.py::test_X_every_dense_class_through_l4_matches_the_host":
         _DENSE,

@@ -622,3 +622,247 @@ def test_a_task_straddling_ranges_stores_only_its_range():
         worst = check_bound(eri, "ff", None, rows=rows)
         print(f"\nrows {rows}, {classes[0].n_task} tasks: worst / bound "
               f"{worst:.2e}")
+
+
+# ---------------------------------------------------------------------------
+# The spherical output (`seri_`, FreeBreakfast#2320): every index in real
+# solid harmonics, the packing counting spherical functions
+# ---------------------------------------------------------------------------
+#
+# THE HOST: `packed_eri_and_scale(..., harmonics=aux_harmonics)` against the
+# Cartesian reference unpacked to `(mn|ls)` and contracted by the same
+# harmonics on all four indices with numpy. Both sides transform the same
+# `eri.eri` numbers, each index a product and a fold of at most `n_cart`
+# nonzero terms (zeros add exactly), so per element
+#
+#     |host_sph - T(host_cart)| <= 2 gamma_{4 (1 + n_cart(l_max))} S,
+#
+# `S` the spherical scale (the Cartesian scale contracted by `|c|`).
+#
+# THE KERNEL: per element, test_eri_full_device's Cartesian analysis with
+# `X` more roundings (`spherical_extra`) -- the kernel's bra row (one
+# coefficient product, its product with `E`, a fold over at most `n_a n_b`
+# Cartesian rows) and ket (a product and a fold of at most `n_c`, then `n_d`
+# terms) and a host transform of `4 + n_a + n_b + n_c + n_d` -- and the Boys
+# tolerance once per side:
+#
+#     |ERI_sph - T(ERI_cart)| <= (2 gamma_{N + X} + 2 delta) S.
+#
+# Held between the interpreted (or card) spherical kernel and the spherical
+# host reference here, and in test_eri_full_device between the card's
+# spherical kernel and the card's CARTESIAN kernel transformed on the host.
+
+
+def _harmonics():
+    from felizjueves.eri.density_fit.kernel_eri3 import aux_harmonics
+    return aux_harmonics
+
+
+def spherical_extra(am) -> int:
+    """`X`: the roundings the spherical kernel and a host transform add to
+    a term (block comment above)."""
+    na, nb, nc, nd = (len(ef.cartesians(x)) for x in am)
+    return (2 + na * nb) + (2 + nc + nd) + (4 + na + nb + nc + nd)
+
+
+def spherical_bound(basis: Basis, keep=None, rows=None) -> np.ndarray:
+    """Each element's `2 gamma_{N + X} + 2 delta`, placed in the spherical
+    slab of `rows` as the kernel places it."""
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    sh = basis.shells
+    off, n = n_functions(basis, True)
+    pidx = np.array(pair_index(n))
+    tol = np.zeros((n_packed(n),) * 2)
+    for c in eri_classes(basis, spherical=True):
+        if keep is not None and c.am not in keep:
+            continue
+        for tb, tk in zip(c.task_bra, c.task_ket, strict=True):
+            t = (2 * _gamma(gamma_n(c, tb, tk) + spherical_extra(c.am))
+                 + 2 * BOYS_REL)
+            a_, b_ = c.bra.pairs[tb]
+            c_, d_ = c.ket.pairs[tk]
+            w = [2 * sh[s].l + 1 for s in (a_, b_, c_, d_)]
+            rows_ = pidx[off[a_]:off[a_] + w[0],
+                         off[b_]:off[b_] + w[1]].ravel()
+            cols = pidx[off[c_]:off[c_] + w[2],
+                        off[d_]:off[d_] + w[3]].ravel()
+            tol[np.ix_(rows_, cols)] = t
+            tol[np.ix_(cols, rows_)] = t
+    r0, n_row, n_col = row_range(basis, rows, True)
+    return tol[r0:r0 + n_row, :n_col]
+
+
+@cache
+def spherical_host(name: str, keep: frozenset | None = None, rows=None):
+    """`(slab, scale, owned, tol)` of the spherical host over a named
+    basis, the slab of `rows` (every row when None)."""
+    basis = BASES[name]
+    want, scale = (np.array(x) for x in packed_eri_and_scale(
+        basis, pq=pq, keep=keep, rows=rows, harmonics=_harmonics()))
+    return (want, scale, np.array(owned(basis, keep, rows, spherical=True)),
+            spherical_bound(basis, keep, rows) * scale)
+
+
+def check_spherical(eri: np.ndarray, name: str, keep: frozenset | None,
+                    *, rows=None, nan_elsewhere: bool = True) -> float:
+    """`eri`, the spherical slab of `rows`, against the spherical host
+    within the bound, every owned element written and every other one NaN
+    (above the diagonal too); the worst ratio."""
+    want, _, mine, tol = spherical_host(name, keep, rows)
+    assert eri.shape == want.shape, name
+    assert np.all(np.isfinite(eri[mine])), name
+    if nan_elsewhere:
+        assert np.all(np.isnan(eri[~mine])), name
+    err = np.abs(eri[mine] - want[mine])
+    worst = float(np.max(err / np.maximum(tol[mine], 1e-300)))
+    assert np.all(err <= tol[mine]), (name, worst)
+    return worst
+
+
+def spherical_matrix(basis: Basis) -> np.ndarray:
+    """`C[sph, cart]`, block diagonal: each shell's `aux_harmonics(l)`."""
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    off_s, n_s = n_functions(basis, True)
+    C = np.zeros((n_s, basis.n_ao))
+    for s, os_, oc in zip(basis.shells, off_s, basis.offsets, strict=True):
+        C[os_:os_ + 2 * s.l + 1, oc:oc + s.n_cart] = np.array(
+            _harmonics()(s.l))
+    return C
+
+
+def transform_packed(tri: np.ndarray, basis: Basis) -> np.ndarray:
+    """The Cartesian packed triangle (every row) contracted on all four
+    indices by `spherical_matrix`, as the spherical packed triangle (the
+    upper half 0)."""
+    n = basis.n_ao
+    full = np.array(mirror(tri.tolist()))
+    pidx = np.array(pair_index(n))
+    T = full[pidx[:, :, None, None], pidx[None, None, :, :]]
+    C = spherical_matrix(basis)
+    for _ in range(4):  # contract the leading index, it moves to the back
+        T = np.tensordot(T, C, axes=([0], [1]))
+    n_s = C.shape[0]
+    ps = np.array(pair_index(n_s))
+    out = np.zeros((n_packed(n_s),) * 2)
+    for m in range(n_s):
+        for k in range(m + 1):
+            out[ps[m, k], :] = T[m, k][np.tril_indices(n_s)[0],
+                                       np.tril_indices(n_s)[1]]
+    return np.tril(out)
+
+
+def test_the_spherical_packing_and_staging():
+    from felizjueves.eri.full_eri.packed import n_functions
+
+    assert n_functions(SYNTHETIC, True) == ((0, 3, 4, 5, 8, 13), 14)
+    assert n_functions(SYNTHETIC) == (SYNTHETIC.offsets, SYNTHETIC.n_ao)
+    assert row_range(SYNTHETIC, None, True) == (0, 105, 105)
+    # the same tasks and records, only the offsets differ
+    cart, sph = eri_classes(SYNTHETIC), eri_classes(SYNTHETIC, spherical=True)
+    assert [c.am for c in cart] == [c.am for c in sph]
+    for c, s in zip(cart, sph, strict=True):
+        assert (c.task_bra, c.task_ket) == (s.task_bra, s.task_ket)
+        assert c.bra.zeta_ab == s.bra.zeta_ab and c.ket.s_ab == s.ket.s_ab
+    # through p, spherical is Cartesian
+    assert eri_classes(SP) == eri_classes(SP, spherical=True)
+
+
+def test_the_spherical_host_is_eri_eri_transformed():
+    """The packed reference in spherical pairs against `eri.eri`'s
+    Cartesian tensor contracted by numpy, through f (block comment
+    above): within `2 gamma_{4 (1 + n_cart(3))} S`."""
+    for name, basis in (("synthetic", SYNTHETIC), ("f", F_BASIS)):
+        cart = np.array(packed_eri_and_scale(basis, pq=pq)[0])
+        want = transform_packed(cart, basis)
+        got, scale, mine, _ = spherical_host(name)
+        assert np.all(mine == np.tril(np.ones_like(mine, dtype=bool)))
+        tol = 2 * _gamma(4 * (1 + 10)) * scale
+        err = np.abs(got - want)
+        worst = float(np.max(err[mine] / np.maximum(tol[mine], 1e-300)))
+        print(f"\n{name}: max |host_sph - T(host_cart)| = {err.max():.2e}, "
+              f"worst / bound {worst:.2e}")
+        assert np.all(err <= tol), name
+
+
+def test_the_spherical_text():
+    """s and p are the identity: through (pp|pp) the `seri_` kernel is the
+    Cartesian one renamed, in either form; from d it exists in the
+    low-stack form only, with `(2 la + 1)(2 lb + 1)` threads a task, its
+    CSR tables in global memory and no atomics."""
+    for c in SYNTHETIC_CLASSES:
+        if max(c) >= 2:
+            continue
+        for ls in (False, True):
+            k = kernel_eri.build_eri_kernel(c, lowstack=ls, spherical=True)
+            assert k.name == kernel_eri.spherical_name(c) == \
+                "seri_" + _ids(c)
+            assert k == kernel_eri.build_eri_kernel(c, lowstack=ls,
+                                                    name=k.name)
+    with pytest.raises(ValueError, match="low-stack"):
+        kernel_eri.build_eri_kernel((0, 0, 0, 2), lowstack=False,
+                                    spherical=True)
+    k = kernel_eri.build_eri_kernel((3, 3, 3, 3), spherical=True)
+    assert k.consts and all(t.global_memory for t in k.consts)
+    assert all(t.name.startswith("seri_3333_hc3_") for t in k.consts)
+    assert not [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert kernel_eri.task_threads((3, 3, 3, 3), spherical=True) == 49
+    assert kernel_eri.task_threads((1, 2, 0, 3), spherical=True) == 15
+    assert kernel_eri.task_threads((1, 1, 0, 0), spherical=True) == 1
+    # (ff|ff)'s frame: Er over every |p| <= 6 (84), Vk (100), Tl (10)
+    assert _local_doubles(k) == 455 + 84 + 84 + 6 * 112 + 13 + 100 + 10
+
+
+@pytest.mark.parametrize("cls", SYNTHETIC_CLASSES, ids=_ids)
+def test_the_spherical_kernel_through_l4_agrees_with_the_host(cls):
+    classes = [c for c in eri_classes(SYNTHETIC, spherical=True)
+               if c.am == cls]
+    _, n_row, n_col = row_range(SYNTHETIC, None, True)
+    eri = interpret(classes, 14, init=np.full((n_row, n_col), np.nan),
+                    lowstack=max(cls) >= 2 or None, spherical=True)
+    worst = check_spherical(eri, "synthetic", frozenset({cls}))
+    print(f"\n({_ids(cls)}) spherical, synthetic: worst / bound "
+          f"{worst:.2e}")
+
+
+@pytest.mark.parametrize("cls", _by_l(F_CLASSES))
+def test_every_spherical_class_through_ff_ff_agrees_with_the_host(cls):
+    """Every class of the s-to-f basis, spherical, one launch, against the
+    spherical host within the bound."""
+    classes = [c for c in eri_classes(F_BASIS, spherical=True)
+               if c.am == cls]
+    _, n_row, n_col = row_range(F_BASIS, None, True)
+    eri = interpret(classes, 16, init=np.full((n_row, n_col), np.nan),
+                    spherical=True)
+    worst = check_spherical(eri, "f", frozenset({cls}))
+    print(f"\n({_ids(cls)}) spherical, s-to-f: worst / bound {worst:.2e}")
+
+
+def test_a_spherical_split_into_row_ranges_is_the_whole_triangle():
+    """SYNTHETIC's classes at L <= 4, spherical (n_pp = 105), split into
+    ranges whose boundaries cut shell pairs, each into its own NaN slab."""
+    keep = frozenset(SYNTHETIC_CLASSES)
+    splits = ((0, 6), (6, 50), (50, 51), (51, 105))
+    whole = np.full((105, 105), np.nan)
+    for rows in splits:
+        span = row_range(SYNTHETIC, rows, True)
+        classes = [c for c in eri_classes(SYNTHETIC, rows, spherical=True)
+                   if c.am in keep]
+        eri = interpret(classes, 14, init=np.full(span[1:], np.nan),
+                        span=span, spherical=True)
+        worst = check_spherical(eri, "synthetic", keep, rows=rows)
+        print(f"\nspherical rows {rows}: worst / bound {worst:.2e}")
+        whole[rows[0]:rows[1], :rows[1]] = eri
+    check_spherical(whole, "synthetic", keep)
+
+
+@pytest.mark.slow
+def test_spherical_ff_ff_over_two_f_shells_agrees_with_the_host():
+    """Off-diagonal (ff) pairs, and tasks pairing one with itself."""
+    (c,) = eri_classes(FF_BASIS, spherical=True)
+    _, n_row, n_col = row_range(FF_BASIS, None, True)
+    eri = interpret([c], 14, init=np.full((n_row, n_col), np.nan),
+                    spherical=True)
+    worst = check_spherical(eri, "ff", frozenset({c.am}))
+    print(f"\n(ff|ff) spherical, two f shells: worst / bound {worst:.2e}")

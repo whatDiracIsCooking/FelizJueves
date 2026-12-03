@@ -71,7 +71,10 @@ for CUDA, `.hip` for HIP):
   `kernel_gemv.build_gemv_kernel` (`eri_jgemv`), `J` -- and `K`, over
   `eri_kperm`'s output -- as one GEMV (`eri/full_eri`). A small-system
   path: LMAX = 3 is (ff|ff) at L = 12, 55 classes. It ADDS units beside
-  the J ladders and is NEVER in the no-flag default.
+  the J ladders and is NEVER in the no-flag default. With
+  `--eri-spherical`, each class's spherical twin too (`seri_{la}{lb}{lc}{ld}`,
+  `build_eri_kernel(..., spherical=True)`: every index in real solid
+  harmonics, FreeBreakfast#2320).
 
 - the dense-ERI ladder, `--dense-eri-l [LMAX]`: for every ORDERED quartet
   class `(la lb|lc ld)`, each `l <= LMAX` (1 when the flag is given bare,
@@ -1046,10 +1049,13 @@ def eri_classes(lmax: int) -> list[tuple[int, int, int, int]]:
 
 
 def generate_eri(backend: str, arch: Arch, out: Path,
-                 lmax: int) -> list[Path]:
-    """Emit the full-ERI unit of every class through `lmax`, the exchange
-    permute's and the GEMV's, into `out`; return the paths."""
+                 lmax: int, spherical: bool = False) -> list[Path]:
+    """Emit the full-ERI unit of every class through `lmax`, with
+    `spherical` its `seri_` twin too, the exchange permute's and the
+    GEMV's, into `out`; return the paths."""
     kernels = [build_eri_kernel(c) for c in eri_classes(lmax)]
+    kernels += [build_eri_kernel(c, spherical=True)
+                for c in (eri_classes(lmax) if spherical else ())]
     kernels += [build_kperm_kernel(), build_gemv_kernel()]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
@@ -2348,6 +2354,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_SCHWARZ_L, default=None, metavar="LMAX")
     ap.add_argument("--eri-l", dest="eri_l", type=int, nargs="?",
                     const=DEFAULT_ERI_L, default=None, metavar="LMAX")
+    ap.add_argument("--eri-spherical", dest="eri_spherical",
+                    action="store_true",
+                    help="beside each --eri-l class, also emit its "
+                    "spherical twin (seri_)")
     ap.add_argument("--dense-eri-l", dest="dense_eri_l", type=int,
                     nargs="?", const=DEFAULT_DENSE_ERI_L, default=None,
                     metavar="LMAX")
@@ -2844,6 +2854,10 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"0..{DN_ERI3_AUX_L_MAX}: the three-center DF derivative "
               "kernels are compiled through aux i only", file=sys.stderr)
         return 2
+    if args.eri_spherical and args.eri_l is None:
+        print("emit: --eri-spherical needs --eri-l (the ladder whose units "
+              "it twins)", file=sys.stderr)
+        return 2
     if args.eri3_deriv_spherical and all(
             v is None for v in (args.grad_df_l, args.grad_dfx_l,
                                 args.hess_eri3_l, args.d3_eri3_l,
@@ -2936,7 +2950,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         written += generate_schwarz(args.backend, arch, args.out,
                                     args.schwarz_l)
     if args.eri_l is not None:  # beside the J chain, never by default
-        written += generate_eri(args.backend, arch, args.out, args.eri_l)
+        written += generate_eri(args.backend, arch, args.out, args.eri_l,
+                                args.eri_spherical)
     if args.dense_eri_l is not None:  # beside the J chain, never by default
         written += generate_dense_eri(args.backend, arch, args.out,
                                       args.dense_eri_l)

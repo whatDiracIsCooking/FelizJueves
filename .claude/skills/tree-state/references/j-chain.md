@@ -212,6 +212,21 @@ H2O `J` and `K` within 3.8e-15 of PySCF, for the fixture's `D` and for
 whole matrix, both layouts. **hipcc never compiled it and no gfx1200
 ran it**: HIP is owed. Nothing is measured.
 
+**The spherical full ERI** (`build_eri_kernel(..., spherical=True)`,
+`seri_{la}{lb}{lc}{ld}`, `--eri-spherical` beside `--eri-l`;
+FreeBreakfast#2320): every index in `aux_harmonics`' real solid harmonics,
+the packing, staging (`eri_classes(..., spherical=True)`) and row range
+counting spherical functions; s and p the identity (through (pp|pp) the
+Cartesian text, renamed). The low-stack form has no finished Cartesian
+block, so the bra is transformed at the Hermite level (one thread per
+SPHERICAL bra row, `E^{mu nu}_p` the `c`-weighted sum of the Cartesian
+rows' `E`) and the ket per row (`ssperi3_`'s local `Vk` then `c . c`);
+CSR tables in global memory (#766). 1,418 doubles at (ff|ff). Interpreted
+through (ff|ff) and two-f-shell (ff|ff) against the host's spherical
+reference (`packed_eri_and_scale(..., harmonics=)`); on a card (CUDA, GH200)
+against the card's Cartesian output transformed on the host, within
+`2 gamma_{N+X} + 2 delta`. HIP not run.
+
 **The low-stack full ERI, d through (ff|ff)** (`kernel_eri.eri_lowstack`:
 any class with a d or f shell, `LOWSTACK_MIN_L = 2`; `lowstack=` forces either form at any class; the
 module docstrings have the design). The one-thread-per-task form holds the
