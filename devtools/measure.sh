@@ -114,6 +114,8 @@
 #                   a 120 s budget a unit (#690; a
 #                   compiler, no card)                  FJ_HJAB_STORE
 #     scatter-tail  F scatter write-back tail (#358), printed, no store
+#     scatter-cuts  full_eri scatter passes' cuts (#773), hexane/cc-pVDZ,
+#                   one process a class, printed, no store
 #     probes        the profilers' counter witnesses and the ceiling probe's
 #                   published-peak bound; nothing written
 #   compiler, no card:
@@ -193,6 +195,7 @@ SWEEPS=(
   "hkx-compile|compile|hkx exchange Hessian through (ff|ff), default form and s/p other form, compile, 120 s a unit (#691) -> hkx.json"
   "hjab-compile|compile|hjab/hdq Coulomb Hessian through (ff), both forms, and the [p|q] classes they read to L = 14, compile, 120 s a unit (#690) -> hjab.json"
   "scatter-tail|device|F scatter write-back tail, printed only"
+  "scatter-cuts|device|full_eri scatter passes' two cost cuts (#773), printed only"
   "probes|device|profiler counter witnesses and the published-peak bound"
   "registry-cost|check|registry cases' compile and gpu cost per backend, measured or modelled (#652) -> registry_cost.json"
   "recheck|compile|recompile and compare against the stored rows (no card)"
@@ -317,6 +320,7 @@ case $sweep in
                 envs=("FJ_REGISTRY_COST_STORE=${FJ_REGISTRY_COST_STORE:-$MEASURE_REGISTRY_COST_STORE}"
                       "FJ_KERNEL_TIER_REPORTS=${FJ_KERNEL_TIER_REPORTS:-$KERNEL_TIER_REPORTS}") ;;
   scatter-tail) files=("$M/measure_f_scatter_tail.py") ;;
+  scatter-cuts) files=("$M/measure_scatter_cuts.py") ;;
   probes)       files=("$M/measure_toolchain.py" "$M/measure_ceilings_device.py")
                 select=(-k "not record_ceilings") ;;
   recheck|check) files=("$M") ;;

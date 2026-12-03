@@ -1157,6 +1157,26 @@ def test_the_passes_build_x_and_g_over_row_ranges(slab, rows):
     print(f"\n{slab} rows {rows}, sp: worst / bound {worst:.2e}")
 
 
+@pytest.mark.parametrize("rows", ((0, 13), (13, 45)))
+def test_skipping_the_idle_rows_changes_no_element(rows):
+    """`skip_idle` (#773, off): the threads it returns are the Coulomb
+    pass's rows `n > m` of a diagonal bra pair, which write nothing, so G
+    is BIT-IDENTICAL with and without it (SP's (pp) bra pairs are
+    diagonal), and the G check above holds."""
+    basis = BASES["sp"]
+    r0, n_row, n_col = row_range(basis, rows, True)
+    off, on = (interpret_scatter(basis, G_PASSES,
+                                 init=np.full((n_row, n_col), np.nan),
+                                 rows=rows, skip_idle=skip)
+               for skip in (False, True))
+    assert np.array_equal(off, on, equal_nan=True), rows
+    check_scatter(on, "sp", rows, "G")
+    assert "AN IDLE ROW" in str(kernel_eri.build_scatter_kernel(
+        (1, 1, 1, 1), skip_idle=True))
+    assert "AN IDLE ROW" not in str(kernel_eri.build_scatter_kernel(
+        (1, 1, 1, 1)))
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("slab", ("X", "G"))
 def test_the_passes_through_d_over_row_ranges(slab):

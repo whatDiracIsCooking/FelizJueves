@@ -201,6 +201,21 @@ changes:
 Each element of a pass has one owner and plain stores: no atomics,
 bit-reproducible. The output form is the row range's slab, unchanged.
 
+THE IDLE ROWS (`skip_idle`, OFF; #773). In the Coulomb pass a task whose bra
+is a diagonal shell pair holds rows `(m, n)` with `n > m`, none of whose
+elements writes; `skip_idle=True` returns such a thread before its record
+loops (a task guard, recovering more than the canonical kernel's row
+guard, which still forms `[t]^(0)` per record pair). The exchange passes'
+bra never holds both indices of a target pair, so there it never fires.
+The slabs are bit-identical either way. MEASURED NEUTRAL, so it ships off:
+hexane/cc-pVDZ (78 shells, n_pp 11,935, the last quarter of the rows, 2.4M
+tasks and ~5M threads a pass), one process a class, both arms alternating
+(`measure/measure_scatter_cuts.py`, GH200): Coulomb pass 173.8 ms off,
+174.6 ms on (1.004x); the exchange passes 1.002x and 0.997x. Only a
+diagonal bra pair's upper rows idle, a few percent of the tasks of the
+`la == lb > 0` classes, and the lanes of a warp are consecutive tasks, so
+an idle row rarely idles a warp.
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor the interpreter
 nor `reference/`.
 """
@@ -695,7 +710,8 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
                   row_guard: Expr | None = None,
                   task_decls: tuple[Stmt, ...] = (),
                   harmonics: _Harmonics | None = None,
-                  scatter: bool = False) -> tuple[Stmt, ...]:
+                  scatter: bool = False,
+                  task_guard: Expr | None = None) -> tuple[Stmt, ...]:
     """The low-stack form's per-thread statements, after `lowstack_launch`
     declared `task` and `chunk`: the task's indices, its owned elements
     zeroed, then the record loops accumulating each element's
@@ -703,7 +719,10 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
     LOW-STACK FORM). Shared with `kernel_dense`. With `harmonics` the rows
     and the `element` columns are spherical (THE SPHERICAL OUTPUT): a side
     with a d or higher shell is transformed by its tables, an s/p side is
-    the identity and its text is the Cartesian one."""
+    the identity and its text is the Cartesian one. `task_guard` (after
+    `task_decls`), when given, runs the record loops only where it is
+    nonzero: a thread that writes nothing returns before its first record
+    pair."""
     la, lb, lc, ld = am
     sph_bra = harmonics is not None and max(la, lb) >= 2
     sph_ket = harmonics is not None and max(lc, ld) >= 2
@@ -955,7 +974,9 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
         *((Decl(VK_ARRAY, Scalar.F64, (Lit(n_c * n_d),)),
            Decl(TL_ARRAY, Scalar.F64, (Lit(n_d),))) if sph_ket else ()),
         Note("the bra records of the task's bra shell pair, serially"),
-        For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
+        *((For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),)
+          if task_guard is None else (If(task_guard, (
+              For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),)),)),
     )
 
 
@@ -1212,12 +1233,15 @@ def _is(v: Expr, j: int) -> Expr:
 
 def build_scatter_kernel(cls: Spec | tuple[int, int, int, int], *,
                          name: str | None = None,
-                         spherical: bool = True) -> Kernel:
+                         spherical: bool = True,
+                         skip_idle: bool = False) -> Kernel:
     """One pass's kernel of a class (module docstring, THE SCATTER
     PASSES): the low-stack form over the task's WHOLE block, each element
     placed by the task's roles, `scale` folded into `w`, stored (`add ==
     0`) or added. `sxeri_`, every index in solid harmonics (THE SPHERICAL
-    OUTPUT); `xeri_` with `spherical=False`."""
+    OUTPUT); `xeri_` with `spherical=False`. `skip_idle` (off; THE
+    SCATTER PASSES, "the idle rows") returns a thread whose bra row writes
+    nothing before its records."""
     spec = _spec(cls)
     if spec.levers:
         raise ValueError(f"{spec.key()}: the full ERI kernel takes no levers")
@@ -1240,6 +1264,32 @@ def build_scatter_kernel(cls: Spec | tuple[int, int, int, int], *,
                                init=_is(Var(f"p{r}"), j)) for j in range(4))
     task_decls.append(Decl("diag", Scalar.I32, init=Index(ROLE, (task,
                                                                 Lit(4)))))
+    guard: Expr | None = None
+    if skip_idle:
+        nb = _width(lb, spherical)
+        task_decls += [
+            Note("AN IDLE ROW: the bra holds both m and n (or l and s) of "
+                 "the target -- the Coulomb term -- and the row's n > m (s "
+                 "> l), so none of its elements writes (a diagonal bra "
+                 "pair's upper rows); the thread returns before its "
+                 "records"),
+            Decl("ia_", Scalar.I32, init=_c(Fn.DIV, Var(CHUNK), Lit(nb))),
+            Decl("ib_r", Scalar.I32, init=_c(Fn.SUB, Var(CHUNK), _c(
+                Fn.MUL, Var("ia_"), Lit(nb)))),
+        ]
+        fa_, fb_ = (_c(Fn.ADD, Var("oa"), Var("ia_")),
+                    _c(Fn.ADD, Var("ob"), Var("ib_r")))
+
+        def bra_f(r: str) -> Expr:
+            return _c(Fn.ADD, _c(Fn.MUL, sel(r, 0), fa_),
+                      _c(Fn.MUL, sel(r, 1), fb_))
+
+        def idle(hi: str, lo: str) -> Expr:
+            on_bra = _c(Fn.MUL, _c(Fn.LT, Var(f"p{hi}"), Lit(2)),
+                        _c(Fn.LT, Var(f"p{lo}"), Lit(2)))
+            return _c(Fn.MUL, on_bra, _c(Fn.LT, bra_f(hi), bra_f(lo)))
+        guard = _c(Fn.LT, _c(Fn.ADD, idle("m", "n"), idle("l", "s")),
+                   Lit(1))
     fa = _c(Fn.ADD, Var("oa"), Var("ra"))
     fb = _c(Fn.ADD, Var("ob"), Var("rb"))
     row_decls = tuple(
@@ -1262,7 +1312,8 @@ def build_scatter_kernel(cls: Spec | tuple[int, int, int, int], *,
         return at, _c(Fn.MUL, owns, in_range)
 
     body = lowstack_body(spec.am, 1, element, row_decls, None,
-                         tuple(task_decls), harmonics, scatter=True)
+                         tuple(task_decls), harmonics, scatter=True,
+                         task_guard=guard)
     head = (Note(f"full ERI SCATTER PASS, class ({la},{lb}|{lc},{ld}) at L "
                  f"= {la + lb + lc + ld}: the whole block of each task, "
                  "element (a, b, c, d) to the target ((m n), (l s)) its "
