@@ -1,12 +1,12 @@
 """The packed full ERI, and `J` and `K` by GEMV over it, built ON A CARD.
 
-    eri_steps(classes, n_ao)                          -> [Step]
+    eri_steps(classes, n_ao, span=None)               -> [Step]
     gemv_step(n_pp, eri, Dp)                          -> Step
     kperm_step(eri)                                   -> Step
-    interpret(classes, n_ao, *, init)                 -> ERI_pp, interpreted
+    interpret(classes, n_ao, *, init, span=None)      -> the slab, interpreted
     interpret_gemv(eri, D)                            -> J (or K over X_pp)
     interpret_kperm(eri)                              -> X_pp, interpreted
-    build_on_card(classes, n_ao, backend, tc, workdir) -> ERI_pp
+    build_on_card(classes, n_ao, backend, tc, workdir, span=None) -> the slab
     coulomb_on_card(eri, D, backend, tc, workdir)     -> J
     exchange_on_card(eri, D, backend, tc, workdir)    -> (X_pp, K)
 
@@ -16,10 +16,15 @@ The records and tasks are `eri.full_eri.packed.eri_classes`', the kernels
 by `emit/cuda.py` / `emit/hip.py` unchanged into `workdir` -- harness, in
 `test/`, not a second emitter.
 
+`span` is a launch's `(row0, n_row, n_col)` (`packed.row_range`; None is
+every row, `(0, n_pp, n_pp)`): the kernels write that slab of the lower
+triangle, and `packed.mirror` of the whole one is the `ERI_pp` the permute
+and the GEMV take.
+
 ON THE SHARED RUNNER (#649): one runner per class's unit, one launch per
-class, one thread per task, the `n_pp x n_pp` matrix carried from class to
-class. Every element is owned by one task and written by a plain store, so
-the chain runs `RUNS` times and every run must be bit-identical to the
+class, one thread per task, the slab carried from class to class. Every
+element is owned by one task and written by a plain store, so the chain
+runs `RUNS` times and every run must be bit-identical to the
 first; the permute and the GEMV are one thread per column and
 bit-reproducible too. `K` is the same GEMV kernel over `X_pp`.
 """
@@ -65,17 +70,27 @@ def _check_signature(kern: Kernel) -> None:
                          f"wants {want}")
 
 
-def _args(c: EriClass, n_ao: int) -> dict:
+Span = tuple[int, int, int]
+
+
+def _span(n_ao: int, span: Span | None) -> Span:
+    n_pp = n_packed(n_ao)
+    return (0, n_pp, n_pp) if span is None else span
+
+
+def _args(c: EriClass, n_ao: int, span: Span | None) -> dict:
     arr = {k: np.asarray(v, dtype=np.int32 if k in _INT else np.float64)
            for k, v in c.arrays().items()}
+    row0, n_row, n_col = _span(n_ao, span)
     return {"n_task": c.n_task, "n_brec": c.bra.n_rec, "n_krec": c.ket.n_rec,
             "n_bpair": c.bra.n_pair, "n_kpair": c.ket.n_pair, "n_ao": n_ao,
-            "n_pp": n_packed(n_ao), **arr,
+            "row0": row0, "n_row": n_row, "n_col": n_col, **arr,
             "pidx": np.asarray(pair_index(n_ao), dtype=np.int32)}
 
 
 def eri_steps(classes: Sequence[EriClass], n_ao: int, *,
-              lowstack: bool | None = None) -> list[Step]:
+              lowstack: bool | None = None,
+              span: Span | None = None) -> list[Step]:
     """One launch per class in `classes`, every argument but `eri`;
     `lowstack` is `build_eri_kernel`'s (None: each class's rule)."""
     steps = []
@@ -84,7 +99,7 @@ def eri_steps(classes: Sequence[EriClass], n_ao: int, *,
         _check_signature(kern)
         grid, block = kernel_eri.launch_shape(
             c.n_task, THREADS, rows=kernel_eri.task_threads(c.am, lowstack))
-        steps.append(Step(kern, grid, block, _args(c, n_ao)))
+        steps.append(Step(kern, grid, block, _args(c, n_ao, span)))
     return steps
 
 
@@ -126,8 +141,10 @@ def interpret_kperm(eri: np.ndarray, *, threads: int = 5) -> np.ndarray:
 
 def interpret(classes: Sequence[EriClass], n_ao: int, *,
               init: np.ndarray, threads: int = 3,
-              lowstack: bool | None = None) -> np.ndarray:
-    """`ERI_pp` from the interpreted kernels of `classes`, onto `init`."""
+              lowstack: bool | None = None,
+              span: Span | None = None) -> np.ndarray:
+    """The slab of `span` from the interpreted kernels of `classes`, onto
+    `init` (its shape the slab's: every subscript is bounds-checked)."""
     eri = init
     for c in classes:
         grid, block = kernel_eri.launch_shape(
@@ -135,7 +152,7 @@ def interpret(classes: Sequence[EriClass], n_ao: int, *,
         eri = Interpreter(kernel_eri.build_eri_kernel(c.am,
                                                       lowstack=lowstack),
                           launch=Launch(grid, block, 1), boys=boys).run(
-            **_args(c, n_ao), eri=eri)[kernel_eri.OUT]
+            **_args(c, n_ao, span), eri=eri)[kernel_eri.OUT]
     return eri
 
 
@@ -152,15 +169,20 @@ def interpret_gemv(eri: np.ndarray, D, *, threads: int = 7) -> np.ndarray:
 
 def build_on_card(classes: Sequence[EriClass], n_ao: int, backend: str,
                   tc: Toolchain, workdir: Path, *,
-                  lowstack: bool | None = None) -> np.ndarray:
-    """`ERI_pp` of `classes` built on the card, the chain run `RUNS` times
-    bit-identically. The caller holds the card (its device fixture)."""
-    steps = eri_steps(classes, n_ao, lowstack=lowstack)
+                  lowstack: bool | None = None, span: Span | None = None,
+                  init: np.ndarray | None = None) -> np.ndarray:
+    """The slab of `span` of `classes` built on the card onto `init` (zero
+    when None), the chain run `RUNS` times bit-identically. The caller
+    holds the card (its device fixture)."""
+    steps = eri_steps(classes, n_ao, lowstack=lowstack, span=span)
     binaries = build_steps(tc, backend, steps, workdir, jobs=JOBS)
-    n_pp = n_packed(n_ao)
-    outs = run_chain(binaries, steps, kernel_eri.OUT, np.zeros((n_pp, n_pp)),
-                     workdir, runs=RUNS)
-    assert all(np.array_equal(outs[0], x) for x in outs[1:]), "runs differ"
+    _, n_row, n_col = _span(n_ao, span)
+    if init is None:
+        init = np.zeros((n_row, n_col))
+    outs = run_chain(binaries, steps, kernel_eri.OUT, init, workdir,
+                     runs=RUNS)
+    assert all(np.array_equal(outs[0], x, equal_nan=True)
+               for x in outs[1:]), "runs differ"
     return outs[0]
 
 

@@ -1,9 +1,13 @@
 """The packed AO ERI matrix, host-side: the staging, the reference, and `J`.
 
     pair_index(n_ao)               -> pidx[m][n], the packed index of (m, n)
-    eri_classes(basis)             -> the `kernel_eri` launches, per class
+    row_range(basis, rows=None)    -> (row0, n_row, n_col), checked
+    eri_classes(basis, rows=None)  -> the `kernel_eri` launches, per class
     packed_eri(basis, *, pq)       -> ERI_pp, n_pp x n_pp, the reference
-    packed_eri_and_scale(basis, *, pq) -> (ERI_pp, its |.| scale)
+    packed_eri_and_scale(basis, *, pq, keep=None, rows=None)
+                                   -> (the row range's slab, its |.| scale)
+    owned(basis, keep=None, rows=None) -> which slab elements are written
+    mirror(slab)                   -> ERI_pp from every row's lower triangle
     pack_density(D) / unpack(Jp, n_ao)
     coulomb_from_packed(eri, D)    -> J[m][n] = SUM_ls (mn|ls) D_ls
     pair_of(n_ao)                  -> (pm, pn), the AO pair of each index
@@ -42,15 +46,32 @@ owns: every (bra pair, ket pair) when `X != Y`, and `bra >= ket` when
 `X == Y`. So every unordered pair of shell pairs is one task, once -- the
 eight-fold symmetry, with the four-fold one inside a pair handled by the
 scatter (a diagonal shell pair writes its lower triangle only, as
-`kernel_schwarz`'s does) and the bra-ket one by the mirror store.
+`kernel_schwarz`'s does) and the bra-ket one by the LOWER TRIANGLE: element
+`(pr, pc)` of a task is stored once, at `(max(pr, pc), min(pr, pc))`, and
+nothing above the diagonal is written. A task that pairs a shell pair with
+itself holds both `(pr, pc)` and `(pc, pr)`: the one with `pc <= pr` owns
+the place.
+
+THE ROW RANGE. A launch writes the rows `[row0, row0 + n_row)` of that lower
+triangle (packed row pairs, any contiguous range; every row when `rows` is
+None), into a LOCAL slab `eri[n_row, n_col]`, `n_col = row0 + n_row` (the
+columns a lower-triangle row of the range reaches): element `(row, col)` is
+`eri[row - row0, col]`, flat `(row - row0) n_col + col`, so the int32 bound
+is `n_row n_col < 2^31` PER LAUNCH (`row_range` refuses past it), not
+`n_pp^2`, and there is no cap on `n_ao` (`n_pp` itself must fit). The
+staging over a range lists the tasks with an element whose row
+`max(pr, pc)` is in it -- a task can straddle a range boundary, and the
+kernel stores only its in-range elements -- and drops a class with none.
+Launches over disjoint ranges write disjoint slabs whose rows together are
+the whole triangle; a task that straddles a boundary is computed by each
+range it reaches.
 
 THE REFERENCE is `eri.eri.eri_block` per task, placed by the kernel's rule:
 `eri.eri` is witnessed against libcint (test/test_ao_eri.py). `pq` is
 INJECTED; nothing here imports `reference/`.
 
-THE CAP. `N_AO_MAX = 150`: the packed matrix is ~1 GB of doubles there, and
-its flat index `n_pp^2` stays well inside an `int32` (the kernel's index
-type) up to `n_ao ~ 300`. `eri_classes` refuses a larger basis.
+`mirror` turns the whole triangle (`rows=None`'s slab) into the symmetric
+`n_pp x n_pp` matrix `kernel_kperm` and `kernel_gemv` take.
 """
 
 from __future__ import annotations
@@ -63,7 +84,7 @@ from felizjueves.ao.shell import Basis
 from felizjueves.eri.eri import PQ, eri_block_and_scale
 from felizjueves.eri.schwarz import SchwarzClass, schwarz_classes
 
-N_AO_MAX = 150
+INT32_MAX = 2 ** 31 - 1
 Matrix = list[list[float]]
 
 
@@ -114,23 +135,76 @@ class EriClass:
         }
 
 
-def eri_classes(basis: Basis) -> tuple[EriClass, ...]:
-    """Every full-ERI class of `basis` with its tasks (module docstring),
-    sorted by `am`; refuses `n_ao > N_AO_MAX`."""
-    if basis.n_ao > N_AO_MAX:
-        raise ValueError(f"n_ao = {basis.n_ao} > N_AO_MAX = {N_AO_MAX}: the "
-                         "packed ERI is a small-system path")
+def row_range(basis: Basis, rows: tuple[int, int] | None = None
+              ) -> tuple[int, int, int]:
+    """`(row0, n_row, n_col)` of the packed rows `[r0, r1)` (every row when
+    None; module docstring, THE ROW RANGE); refuses an empty or outside
+    range, an `n_pp` past `int32`, and a slab whose `n_row n_col` is."""
+    n_pp = n_packed(basis.n_ao)
+    if n_pp > INT32_MAX:
+        raise ValueError(f"n_pp = {n_pp} passes int32 (the kernel's pair "
+                         "index)")
+    r0, r1 = (0, n_pp) if rows is None else rows
+    if not (type(r0) is int and type(r1) is int and 0 <= r0 < r1 <= n_pp):
+        raise ValueError(f"rows {rows!r} is not a nonempty range of "
+                         f"0..{n_pp}")
+    n_row = r1 - r0
+    if n_row * r1 > INT32_MAX:
+        raise ValueError(f"rows {r0}..{r1}: {n_row} rows x {r1} columns "
+                         "passes int32 (the kernel's flat index); split the "
+                         "range")
+    return r0, n_row, r1
+
+
+def _pair_rows(basis: Basis, pc: SchwarzClass) -> list[list[int]]:
+    """Each shell pair's packed indices, the lower triangle of a diagonal
+    pair only."""
+    sh, off = basis.shells, basis.offsets
+    pidx = pair_index(basis.n_ao)
+    return [[pidx[off[i] + a][off[j] + b]
+             for a, b in _lower(sh[i].n_cart, sh[j].n_cart, i == j)]
+            for i, j in pc.pairs]
+
+
+def eri_classes(basis: Basis, rows: tuple[int, int] | None = None
+                ) -> tuple[EriClass, ...]:
+    """Every full-ERI class of `basis` with its tasks over the packed rows
+    `rows` (every row when None; module docstring, THE STAGING and THE ROW
+    RANGE), sorted by `am`; a class with no task in the range is left
+    out."""
+    r0, n_row, _ = row_range(basis, rows)
+    r1 = r0 + n_row
     pcs = schwarz_classes(basis)
+    # per pair: its least packed index, and its greatest one in the range
+    least: list[list[int]] = []
+    top: list[list[int | None]] = []
+    for X in pcs:
+        idx = _pair_rows(basis, X)
+        least.append([min(p) for p in idx])
+        top.append([max((x for x in p if r0 <= x < r1), default=None)
+                    for p in idx])
+
+    def reaches(i: int, b: int, j: int, k: int) -> bool:
+        # an element's row max(pr, pc) is in the range iff a bra index in it
+        # is >= the ket's least, or a ket index in it >= the bra's least
+        tb, tk = top[i][b], top[j][k]
+        return ((tb is not None and tb >= least[j][k])
+                or (tk is not None and tk >= least[i][b]))
+
     out = []
     for i, X in enumerate(pcs):
-        for Y in pcs[i:]:
+        for j in range(i, len(pcs)):
+            Y = pcs[j]
             if X is Y:
-                tb = [b for b in range(X.n_pair) for k in range(b + 1)]
-                tk = [k for b in range(X.n_pair) for k in range(b + 1)]
+                pairs = [(b, k) for b in range(X.n_pair)
+                         for k in range(b + 1)]
             else:
-                tb = [b for b in range(X.n_pair) for _ in range(Y.n_pair)]
-                tk = [k for _ in range(X.n_pair) for k in range(Y.n_pair)]
-            out.append(EriClass(X, Y, tuple(tb), tuple(tk)))
+                pairs = [(b, k) for b in range(X.n_pair)
+                         for k in range(Y.n_pair)]
+            pairs = [(b, k) for b, k in pairs if reaches(i, b, j, k)]
+            if pairs:
+                out.append(EriClass(X, Y, tuple(b for b, _ in pairs),
+                                    tuple(k for _, k in pairs)))
     return tuple(out)
 
 
@@ -140,36 +214,42 @@ def _lower(n_cart: int, nb: int, diagonal: bool):
             if not (diagonal and b > a)]
 
 
-def _place(basis: Basis, value, keep=None) -> Matrix:
-    """`value(sa, sb, sc, sd)`'s block of every task, placed by the kernel's
-    scatter, task by task in `eri_classes` order; only the classes whose
-    `am` is in `keep` when it is given, 0.0 elsewhere."""
+def _place(basis: Basis, value, keep=None, rows=None) -> Matrix:
+    """`value(sa, sb, sc, sd)`'s block of every task over `rows`, placed by
+    the kernel's scatter into the range's `n_row x n_col` slab, task by
+    task in `eri_classes` order; only the classes whose `am` is in `keep`
+    when it is given, 0.0 elsewhere."""
     sh, off = basis.shells, basis.offsets
     pidx = pair_index(basis.n_ao)
-    n = n_packed(basis.n_ao)
-    out = [[0.0] * n for _ in range(n)]
-    for c in eri_classes(basis):
+    r0, n_row, n_col = row_range(basis, rows)
+    out = [[0.0] * n_col for _ in range(n_row)]
+    for c in eri_classes(basis, rows):
         if keep is not None and c.am not in keep:
             continue
         for tb, tk in zip(c.task_bra, c.task_ket, strict=True):
             a_, b_ = c.bra.pairs[tb]
             c_, d_ = c.ket.pairs[tk]
+            same = (a_, b_) == (c_, d_)
             blk = value(sh[a_], sh[b_], sh[c_], sh[d_])
             nb, nd = sh[b_].n_cart, sh[d_].n_cart
             for a, b in _lower(sh[a_].n_cart, nb, a_ == b_):
-                row = pidx[off[a_] + a][off[b_] + b]
+                pr = pidx[off[a_] + a][off[b_] + b]
                 for cc, d in _lower(sh[c_].n_cart, nd, c_ == d_):
-                    col = pidx[off[c_] + cc][off[d_] + d]
-                    v = blk[a * nb + b][cc * nd + d]
-                    out[row][col] = v
-                    out[col][row] = v
+                    pc = pidx[off[c_] + cc][off[d_] + d]
+                    if same and pc > pr:
+                        continue  # its (pc, pr) twin owns the place
+                    hi = max(pr, pc)
+                    if r0 <= hi < r0 + n_row:
+                        out[hi - r0][min(pr, pc)] = \
+                            blk[a * nb + b][cc * nd + d]
     return out
 
 
-def packed_eri_and_scale(basis: Basis, *, pq: PQ, keep=None
+def packed_eri_and_scale(basis: Basis, *, pq: PQ, keep=None, rows=None
                          ) -> tuple[Matrix, Matrix]:
-    """`ERI_pp` and `eri.eri`'s absolute-value scale of each element; only
-    the classes in `keep` (a set of `am`) when it is given."""
+    """The slab of `ERI_pp`'s lower triangle over `rows` (every row when
+    None) and `eri.eri`'s absolute-value scale of each element; only the
+    classes in `keep` (a set of `am`) when it is given."""
     cache: dict = {}
 
     def both(sa, sb, sc, sd):
@@ -178,21 +258,33 @@ def packed_eri_and_scale(basis: Basis, *, pq: PQ, keep=None
             cache[key] = eri_block_and_scale((sa, sb), (sc, sd), pq=pq)
         return cache[key]
 
-    return (_place(basis, lambda *s: both(*s)[0], keep),
-            _place(basis, lambda *s: both(*s)[1], keep))
+    return (_place(basis, lambda *s: both(*s)[0], keep, rows),
+            _place(basis, lambda *s: both(*s)[1], keep, rows))
 
 
-def owned(basis: Basis, keep=None) -> list[list[bool]]:
-    """Which elements of `ERI_pp` the classes in `keep` (every class when
-    None) write."""
+def owned(basis: Basis, keep=None, rows=None) -> list[list[bool]]:
+    """Which elements of the slab over `rows` the classes in `keep` (every
+    class when None) write."""
     def ones(sa, sb, sc, sd):
         return [[1.0] * (sc.n_cart * sd.n_cart)] * (sa.n_cart * sb.n_cart)
-    return [[x == 1.0 for x in row] for row in _place(basis, ones, keep)]
+    return [[x == 1.0 for x in row]
+            for row in _place(basis, ones, keep, rows)]
+
+
+def mirror(tri: Sequence[Sequence[float]]) -> Matrix:
+    """The symmetric `n_pp x n_pp` matrix whose lower triangle is `tri`'s,
+    `tri` the slab of every row (`rows=None`); its upper triangle is not
+    read."""
+    n = len(tri)
+    if any(len(r) != n for r in tri):
+        raise ValueError("not the slab of every row: it is not square")
+    return [[tri[max(i, j)][min(i, j)] for j in range(n)] for i in range(n)]
 
 
 def packed_eri(basis: Basis, *, pq: PQ) -> Matrix:
-    """`ERI_pp[pidx(m, n), pidx(l, s)] = (mn|ls)`, `n_pp x n_pp`."""
-    return packed_eri_and_scale(basis, pq=pq)[0]
+    """`ERI_pp[pidx(m, n), pidx(l, s)] = (mn|ls)`, `n_pp x n_pp`, the
+    `mirror` of the whole triangle."""
+    return mirror(packed_eri_and_scale(basis, pq=pq)[0])
 
 
 def pack_density(D: Sequence[Sequence[float]]) -> list[float]:

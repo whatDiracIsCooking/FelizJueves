@@ -18,6 +18,11 @@ kernel over `X_pp`, held to PySCF's `vk` at `J_TOL`, and the host's packed
 
 COVERAGE: every element must be written. The output starts as NaN, and an
 element no launched task owns must come back NaN, every owned one finite.
+The kernel writes a ROW RANGE OF THE LOWER TRIANGLE (`packed`, THE ROW
+RANGE) into a slab of its own, so everything above the diagonal comes back
+NaN too, and a store outside the range's rows would leave the slab -- which
+the interpreter refuses (every subscript bounds-checked). A split into
+several ranges is held, slab by slab, to the host's slab of each.
 
 SCOPE: classes with L <= FAST_L_MAX = 4 (tiers.py) on a synthetic s/p/d
 basis, and H2 and H2O in STO-3G whole. Nothing compiles, nothing launches.
@@ -44,17 +49,19 @@ from felizjueves.eri.full_eri import (
     kernel_kperm,
 )
 from felizjueves.eri.full_eri.packed import (
-    N_AO_MAX,
     coulomb_from_packed,
     eri_classes,
     exchange_from_packed,
     exchange_packed,
+    mirror,
     n_packed,
     owned,
     pack_density,
+    packed_eri,
     packed_eri_and_scale,
     pair_index,
     pair_of,
+    row_range,
     unpack,
 )
 from felizjueves.ir import AtomicAdd, Decl, Inline, walk
@@ -112,7 +119,7 @@ def _check(eri, basis, keep, label):
     print(f"\n{label}: max |ERI - host| = {err.max():.2e}, worst "
           f"{worst:.2f} eps scale")
     assert np.all(err <= TOL_ULPS * EPS * scale[mine]), label
-    assert np.array_equal(np.nan_to_num(eri), np.nan_to_num(eri).T)
+    assert np.all(np.isnan(eri[np.triu_indices_from(eri, 1)])), label
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +158,7 @@ def test_the_synthetic_basis_reaches_swapped_and_diagonal_pairs():
         assert any(a != b for a, b in by[cls].pairs)
 
 
-def test_the_packing_and_the_cap():
+def test_the_packing_and_the_row_range():
     pidx = pair_index(4)
     assert sorted({pidx[m][n] for m in range(4) for n in range(4)}) == list(
         range(n_packed(4)))
@@ -159,10 +166,62 @@ def test_the_packing_and_the_cap():
     D = [[1.0, 2.0], [3.0, 4.0]]
     assert pack_density(D) == [1.0, 5.0, 4.0]
     assert unpack([1.0, 2.0, 3.0], 2) == [[1.0, 2.0], [2.0, 3.0]]
+    assert mirror([[1.0, 9.0], [2.0, 3.0]]) == [[1.0, 2.0], [2.0, 3.0]]
+    n_pp = n_packed(SYNTHETIC.n_ao)
+    assert row_range(SYNTHETIC) == (0, n_pp, n_pp)
+    assert row_range(SYNTHETIC, (5, 12)) == (5, 7, 12)
+    for bad in ((3, 3), (-1, 4), (0, n_pp + 1), (4, 2)):
+        with pytest.raises(ValueError, match="nonempty range"):
+            row_range(SYNTHETIC, bad)
+    # no cap on n_ao: only a launch's slab is held to int32
     big = Basis(tuple(Shell(0, (float(i), 0.0, 0.0), (1.0,), (1.0,))
-                      for i in range(N_AO_MAX + 1)))
-    with pytest.raises(ValueError, match="N_AO_MAX"):
-        eri_classes(big)
+                      for i in range(400)))
+    assert n_packed(400) ** 2 > 2 ** 31
+    with pytest.raises(ValueError, match="split the range"):
+        row_range(big)
+    assert row_range(big, (70_000, 80_200)) == (70_000, 10_200, 80_200)
+    with pytest.raises(ValueError, match="split the range"):
+        row_range(big, (50_000, 80_200))
+
+
+def _brute(basis: Basis, rows) -> set:
+    """The tasks (as shell quartets) with an element whose row max(pr, pc)
+    is in `rows`, element by element."""
+    sh, off = basis.shells, basis.offsets
+    pidx = pair_index(basis.n_ao)
+    r0, n_row, _ = row_range(basis, rows)
+    out = set()
+    for c in eri_classes(basis):
+        for tb, tk in zip(c.task_bra, c.task_ket, strict=True):
+            (i, j), (k, q) = c.bra.pairs[tb], c.ket.pairs[tk]
+            pr = {pidx[off[i] + a][off[j] + b] for a in range(sh[i].n_cart)
+                  for b in range(sh[j].n_cart)}
+            pc = {pidx[off[k] + a][off[q] + b] for a in range(sh[k].n_cart)
+                  for b in range(sh[q].n_cart)}
+            if any(r0 <= max(x, y) < r0 + n_row for x in pr for y in pc):
+                out.add((i, j, k, q))
+    return out
+
+
+def _tasks(classes) -> set:
+    return {(*c.bra.pairs[tb], *c.ket.pairs[tk]) for c in classes
+            for tb, tk in zip(c.task_bra, c.task_ket, strict=True)}
+
+
+SPLITS = ((0, 9), (9, 40), (40, 41), (41, 120))  # SYNTHETIC: n_pp = 120
+
+
+def test_a_range_stages_exactly_the_tasks_that_reach_it():
+    assert n_packed(SYNTHETIC.n_ao) == SPLITS[-1][1]
+    every = _tasks(eri_classes(SYNTHETIC))
+    union = set()
+    for rows in (*SPLITS, (17, 83), None):
+        got = eri_classes(SYNTHETIC, rows)
+        assert all(c.n_task for c in got)
+        assert _tasks(got) == _brute(SYNTHETIC, rows), rows
+        union |= _tasks(got)
+    assert union == every
+    assert _tasks(eri_classes(SYNTHETIC, (0, 1))) < every
 
 
 # ---------------------------------------------------------------------------
@@ -184,8 +243,9 @@ def test_the_whole_matrix_and_j_by_gemv_against_pyscf(name):
     basis = ob.from_fixture(fx)
     classes = eri_classes(basis)
     assert max(sum(c.am) for c in classes) <= L_MAX  # s and p: all of it
-    eri = interpret(classes, basis.n_ao, init=_nan(basis.n_ao))
-    _check(eri, basis, None, name)
+    tri = interpret(classes, basis.n_ao, init=_nan(basis.n_ao))
+    _check(tri, basis, None, name)
+    eri = np.array(mirror(tri.tolist()))
     J = interpret_gemv(eri, fx.density)
     host = np.array(coulomb_from_packed(eri.tolist(), fx.density))
     assert np.array_equal(J, host)  # the GEMV is the host's left fold
@@ -235,7 +295,7 @@ def test_pair_of_inverts_the_packing():
 
 
 def test_k_by_the_packed_gemv_is_the_dense_exchange():
-    eri = np.array(packed_eri_and_scale(SP, pq=pq)[0])
+    eri = np.array(packed_eri(SP, pq=pq))
     rng = np.random.default_rng(11)
     D = rng.standard_normal((SP.n_ao, SP.n_ao))
     D = D + D.T
@@ -254,7 +314,7 @@ def test_k_by_the_packed_gemv_is_the_dense_exchange():
 
 
 def test_the_permute_is_the_host_bitwise_and_exactly_symmetric():
-    eri = np.array(packed_eri_and_scale(SP, pq=pq)[0])
+    eri = np.array(packed_eri(SP, pq=pq))
     X = interpret_kperm(eri)
     assert np.array_equal(X, np.array(exchange_packed(eri.tolist())))
     assert np.array_equal(X, X.T)
@@ -266,8 +326,9 @@ def test_k_by_gemv_against_pyscf(name):
     basis = ob.from_fixture(fx)
     classes = eri_classes(basis)
     assert max(sum(c.am) for c in classes) <= L_MAX
-    eri = interpret(classes, basis.n_ao, init=_nan(basis.n_ao))
-    _check(eri, basis, None, name)
+    tri = interpret(classes, basis.n_ao, init=_nan(basis.n_ao))
+    _check(tri, basis, None, name)
+    eri = np.array(mirror(tri.tolist()))
     X = interpret_kperm(eri)
     assert np.array_equal(X, np.array(exchange_packed(eri.tolist())))
     K = interpret_gemv(X, fx.density)
@@ -367,12 +428,12 @@ def gamma_n(c, tb: int, tk: int) -> int:
             + len(hermite_order(lp)) + len(hermite_order(lq)) + 3 + kb * kk)
 
 
-def packed_bound(basis: Basis, keep=None) -> np.ndarray:
+def packed_bound(basis: Basis, keep=None, rows=None) -> np.ndarray:
     """Each element's `2 gamma_N + delta` (test_eri_full_device's analysis,
     which the low-stack form keeps: the same E entries, one [p+q]^(0) at
     order L, the two folds over n_p and n_q terms -- now nested over the
     row's reach and the axes -- the products by E and w, and the record
-    fold), placed as the kernel places it."""
+    fold), placed as the kernel places it, the slab of `rows`."""
     sh, off = basis.shells, basis.offsets
     n = basis.n_ao
     pidx = np.array(pair_index(n))
@@ -384,30 +445,37 @@ def packed_bound(basis: Basis, keep=None) -> np.ndarray:
             t = 2 * _gamma(gamma_n(c, tb, tk)) + BOYS_REL
             a_, b_ = c.bra.pairs[tb]
             c_, d_ = c.ket.pairs[tk]
-            rows = pidx[off[a_]:off[a_] + sh[a_].n_cart,
-                        off[b_]:off[b_] + sh[b_].n_cart].ravel()
+            rows_ = pidx[off[a_]:off[a_] + sh[a_].n_cart,
+                         off[b_]:off[b_] + sh[b_].n_cart].ravel()
             cols = pidx[off[c_]:off[c_] + sh[c_].n_cart,
                         off[d_]:off[d_] + sh[d_].n_cart].ravel()
-            tol[np.ix_(rows, cols)] = t
-            tol[np.ix_(cols, rows)] = t
-    return tol
+            tol[np.ix_(rows_, cols)] = t
+            tol[np.ix_(cols, rows_)] = t
+    r0, n_row, n_col = row_range(basis, rows)
+    return tol[r0:r0 + n_row, :n_col]
+
+
+BASES = {"f": F_BASIS, "ff": FF_BASIS, "synthetic": SYNTHETIC}
 
 
 @cache
-def packed_host(name: str, keep: frozenset | None = None):
-    """`(ERI_pp, scale, owned, tol)` of the host over a named basis."""
-    basis = {"f": F_BASIS, "ff": FF_BASIS, "synthetic": SYNTHETIC}[name]
+def packed_host(name: str, keep: frozenset | None = None, rows=None):
+    """`(slab, scale, owned, tol)` of the host over a named basis, the slab
+    of `rows` (every row when None)."""
+    basis = BASES[name]
     want, scale = (np.array(x) for x in packed_eri_and_scale(
-        basis, pq=pq, keep=keep))
-    return (want, scale, np.array(owned(basis, keep)),
-            packed_bound(basis, keep) * scale)
+        basis, pq=pq, keep=keep, rows=rows))
+    return (want, scale, np.array(owned(basis, keep, rows)),
+            packed_bound(basis, keep, rows) * scale)
 
 
-def check_bound(eri: np.ndarray, name: str, keep: frozenset,
-                *, zero_elsewhere: bool = False) -> float:
-    """`eri` against the host within the analytic bound, every owned element
-    written (NaN, or 0.0, elsewhere), exactly symmetric; the worst ratio."""
-    want, _, mine, tol = packed_host(name, keep)
+def check_bound(eri: np.ndarray, name: str, keep: frozenset | None,
+                *, zero_elsewhere: bool = False, rows=None) -> float:
+    """`eri`, the slab of `rows`, against the host within the analytic
+    bound, every owned element written (NaN, or 0.0, elsewhere -- above
+    the diagonal too); the worst ratio."""
+    want, _, mine, tol = packed_host(name, keep, rows)
+    assert eri.shape == want.shape, name
     assert np.all(np.isfinite(eri[mine])), name
     if zero_elsewhere:
         assert np.all(eri[~mine] == 0.0), name
@@ -416,7 +484,6 @@ def check_bound(eri: np.ndarray, name: str, keep: frozenset,
     err = np.abs(eri[mine] - want[mine])
     worst = float(np.max(err / np.maximum(tol[mine], 1e-300)))
     assert np.all(err <= tol[mine]), (name, worst)
-    assert np.array_equal(np.nan_to_num(eri), np.nan_to_num(eri).T)
     return worst
 
 
@@ -502,3 +569,56 @@ def test_ff_ff_over_two_f_shells_agrees_with_the_host():
     eri = interpret([c], FF_BASIS.n_ao, init=_nan(FF_BASIS.n_ao))
     worst = check_bound(eri, "ff", frozenset({c.am}))
     print(f"\n(ff|ff), two f shells: worst / bound {worst:.2e}")
+
+
+# ---------------------------------------------------------------------------
+# Row ranges: a split into several, each a slab of its own, NaN-poisoned
+# ---------------------------------------------------------------------------
+
+
+def _slab(basis: Basis, rows) -> np.ndarray:
+    _, n_row, n_col = row_range(basis, rows)
+    return np.full((n_row, n_col), np.nan)
+
+
+@pytest.mark.parametrize("lowstack", (False, True),
+                         ids=("one-thread", "low-stack"))
+def test_a_split_into_row_ranges_is_the_whole_triangle(lowstack):
+    """SYNTHETIC's classes at L <= 4, split into four ranges (one a single
+    row, the boundaries inside shell pairs) and one off-centre range, each
+    launched alone into its own NaN slab: every owned element within the
+    bound, everything else -- above the diagonal included -- still NaN, and
+    the slabs stacked are the one launch's triangle within the bound."""
+    keep = frozenset(SYNTHETIC_CLASSES)
+    slabs = []
+    for rows in (*SPLITS, (17, 83)):
+        classes = [c for c in eri_classes(SYNTHETIC, rows) if c.am in keep]
+        eri = interpret(classes, SYNTHETIC.n_ao, init=_slab(SYNTHETIC, rows),
+                        lowstack=lowstack,
+                        span=row_range(SYNTHETIC, rows))
+        worst = check_bound(eri, "synthetic", keep, rows=rows)
+        print(f"\nrows {rows}: worst / bound {worst:.2e}")
+        if rows in SPLITS:
+            slabs.append(eri)
+    n_pp = SPLITS[-1][1]
+    whole = np.full((n_pp, n_pp), np.nan)
+    for (r0, r1), slab in zip(SPLITS, slabs, strict=True):
+        whole[r0:r1, :r1] = slab
+    check_bound(whole, "synthetic", keep)
+
+
+@pytest.mark.slow
+def test_a_task_straddling_ranges_stores_only_its_range():
+    """(ff|ff) over two f shells -- off-diagonal pairs, and tasks pairing
+    one with itself -- with ranges cutting through its blocks: the
+    interpreter's bounds check is the witness that no row outside a slab
+    is stored, NaN that nothing above the diagonal is."""
+    n_pp = n_packed(FF_BASIS.n_ao)
+    for rows in ((0, 100), (100, 101), (101, 160), (160, n_pp)):
+        classes = eri_classes(FF_BASIS, rows)
+        assert [c.am for c in classes] == [(3, 3, 3, 3)]
+        eri = interpret(classes, FF_BASIS.n_ao, init=_slab(FF_BASIS, rows),
+                        span=row_range(FF_BASIS, rows))
+        worst = check_bound(eri, "ff", None, rows=rows)
+        print(f"\nrows {rows}, {classes[0].n_task} tasks: worst / bound "
+              f"{worst:.2e}")

@@ -40,8 +40,8 @@ are the whole matrix -- collected by a gather, never a reduce -- and do the
 same total work as one launch over every shell. The output is the LOCAL row
 block, `n_row = n_m n_ao` rows from row `m0 n_ao`: its flat index is
 `(row - m0 n_ao) n_ao^2 + col`, so the `int32` bound is `n_row n_ao^2 < 2^31`
-PER LAUNCH (`row_range` refuses past it), not `n_ao^4`. There is no
-`N_AO_MAX`: sizing the row blocks to the card is the caller's job.
+PER LAUNCH (`row_range` refuses past it), not `n_ao^4`. Sizing the row
+blocks to the card is the caller's job.
 
 THE STAGING (`dense_classes`). One `kernel_dense` launch per ordered class
 `(la lb|lc ld)` the basis has, bra and ket each a `pair_class` -- every
