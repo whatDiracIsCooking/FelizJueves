@@ -7,7 +7,10 @@
                           or, from f, the low-stack form (`n_a` threads
                           per quartet, no accumulator block); with
                           `spherical=True` every index in real solid
-                          harmonics (`seri_`, the low-stack form from d)
+                          harmonics (`seri_`, the low-stack form from d);
+                          `build_scatter_kernel`, one pass of a slab
+                          (`sxeri_`: a term, a scale, store or add;
+                          `packed`, THE SCATTER PASSES)
     full_eri.kernel_kperm `X_pp`, the exchange-ordered matrix, from `ERI_pp`
     full_eri.kernel_gemv  `J_pp = ERI_pp Dp` and `K_pp = X_pp Dp`, one thread
                           per packed pair

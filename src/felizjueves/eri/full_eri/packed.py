@@ -16,8 +16,16 @@
     pack_density(D) / unpack(Jp, n_ao)
     coulomb_from_packed(eri, D)    -> J[m][n] = SUM_ls (mn|ls) D_ls
     pair_of(n_ao)                  -> (pm, pn), the AO pair of each index
-    exchange_packed(eri)           -> X_pp, the exchange-ordered matrix
+    exchange_packed(eri, rows=None) -> X_pp, the exchange-ordered matrix,
+                                      or its row batch's slab
     exchange_from_packed(X, D)     -> K[m][n] = SUM_ls (ml|ns) D_ls
+    Pass, G_PASSES, X_PASSES, TERMS
+                                   the scatter passes of each slab
+    scatter_classes(basis, term, rows=None, spherical=False)
+                                   -> one pass's launches, per class
+    scatter_target(f, role, pidx)  -> an element's place, or None
+    place_scatter(basis, term, value, rows=None, spherical=False)
+                                   -> the host's twin of one pass
 
 THE PACKING. AO pairs `m >= n` are numbered `pidx(m, n) = m (m + 1) / 2 + n`,
 and `pidx` is symmetric (`pidx[m][n] == pidx[n][m]`), so the eight-fold
@@ -76,7 +84,9 @@ THE REFERENCE is `eri.eri.eri_block` per task, placed by the kernel's rule:
 INJECTED; nothing here imports `reference/`.
 
 `mirror` turns the whole triangle (`rows=None`'s slab) into the symmetric
-`n_pp x n_pp` matrix `kernel_kperm` and `kernel_gemv` take.
+`n_pp x n_pp` matrix `kernel_kperm` and `kernel_gemv` take; their host
+twins read the triangle itself (`exchange_packed`, which also gives a row
+batch of `X`, the slab the scatter passes are held to).
 
 SPHERICAL PAIRS (`spherical=True`; FreeBreakfast#2320). The same packing,
 staging, row range and scatter counted in real solid harmonics: a shell of
@@ -94,10 +104,76 @@ builder): each task's `eri.eri` block is contracted on all four indices,
 
 and its scale by `|c|` on the same four, so `scale` still bounds the sum
 of the absolute values of every term.
+
+THE SCATTER PASSES (FreeBreakfast#2322; its docs/conventional_eri.md, "The
+build"). The slabs the conventional mode stores are not `ERI_pp` but
+
+    G = A - X / 2,   X[(mn), (ls)] = 0.5 ((ml|ns) + (ms|nl)),
+
+`A = ERI_pp`, each a symmetric `n_pp x n_pp` matrix kept as THE ROW RANGE's
+lower triangle, and each is built as a sequence of PASSES over the same
+class kernels (`kernel_eri.build_scatter_kernel`), a pass being a TERM, a
+scale and a store or an add (`Pass`):
+
+    G <- (mn|ls),  G += -0.25 (ml|ns),  G += -0.25 (ms|nl)      G_PASSES
+    X <- 0.5 (ml|ns),  X += 0.5 (ms|nl)                          X_PASSES
+
+A TERM names the integral a target element `((m n), (l s))` -- ORIENTED,
+`m >= n`, `l >= s` -- receives: `(mn|ls)`, `(ml|ns)` or `(ms|nl)`, so its
+pairing (which two of the integral's indices form the target's row pair)
+read from the target's side. Every term is symmetric under the target's
+transpose, so its lower triangle is all of it, and `X` is the definition
+above at every element, `l == s` and `m == n` included.
+
+THE STAGING (`scatter_classes`) is TARGET-CENTRED: ONE TASK PER TARGET
+BLOCK -- an unordered pair of oriented shell pairs `(M, N)`, `(L, S)`,
+`M >= N`, `L >= S`, with an element in the range -- and the task is the
+staged shell quartet holding the term's integral block (`(ML|NS)` for
+`(ml|ns)`: the shell pairs `{M, L}` and `{N, S}` as `schwarz_classes`
+stages them, the earlier pair class the bra), launched by its class. Its
+ROLES `task_role = (pos_m, pos_n, pos_l, pos_s, diag)` say which block
+position (0..3 = a, b, c, d) holds each target index, and `diag` whether
+the target row block is its column block. Every target element lies in
+one target block, so EVERY TARGET BLOCK HAS ONE OWNER IN EACH PASS, and a
+pass's launches write disjoint elements: plain stores and adds, no
+atomics, and the passes of a slab run in order.
+
+THE OWNERSHIP RULE (`scatter_target`, the kernel's guard). A task
+evaluates its WHOLE block -- every `(a, b, c, d)`, the canonical
+diagonal-pair skips of `eri_classes` do not apply -- and the element `f`
+with `m = f[pos_m]` .. `s = f[pos_s]` writes `(pidx(m, n), pidx(l, s))` at
+`(max, min)`, in the range, when
+
+  - `m >= n` and `l >= s` -- A SHELL PAIR WITH ITSELF (`M == N`, `L ==
+    S`): the block holds both orders, and only the oriented one receives
+    the term (for an exchange term the other order holds the OTHER term
+    there: `(nl|ms)` is `(ms|nl)` at the oriented target);
+  - `pidx(m, n) >= pidx(l, s)` when `diag` -- A ROW BLOCK EQUAL TO ITS
+    COLUMN BLOCK: the block holds an element and its transpose, the same
+    integral, and the lower one writes.
+
+THE TWO EXCHANGE TERMS COINCIDING (`l == s` or `m == n`: `(ml|ns)` and
+`(ms|nl)` one integral; at the shell level `L == S` or `M == N`, the two
+exchange passes staging the same quartet) needs NO skip here: each
+exchange pass writes its own term once, so `X` gets `0.5 + 0.5` of the one
+integral, its definition there. THE DECISION: TWO PASSES, not one thread
+evaluating both terms. A task is one shell quartet and `(ML|NS)` and
+`(MS|NL)` are two quartets wherever `L != S` and `M != N`, so one thread
+evaluating both would hold two record loops and a second ket frame per
+task, while the pass form keeps the class kernel's one quartet a task,
+one kernel a class whatever the pass, and one owner per element in each
+pass with no skip between the terms. Its price is evaluating a quartet
+twice where the two coincide at the shell level.
+
+`place_scatter` is the host's twin of one pass's scatter, the same rule
+over the same tasks; the numbers are held to `exchange_packed` of `A`'s
+whole triangle, which reads any element at `(max, min)` and gives a row
+batch of `X` in THE ROW RANGE's slab.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -417,24 +493,45 @@ def pair_of(n_ao: int) -> tuple[list[int], list[int]]:
     return pm, pn
 
 
-def exchange_packed(eri: Sequence[Sequence[float]]) -> Matrix:
-    """`X_pp[pidx(l, s)][pidx(m, n)] = 0.5 * ((ml|ns) + (ms|nl))`, read from
-    `ERI_pp` in `kernel_kperm`'s order, so bitwise the kernel's."""
+def exchange_packed(eri: Sequence[Sequence[float]],
+                    rows: tuple[int, int] | None = None) -> Matrix:
+    """`X_pp[pidx(l, s)][pidx(m, n)] = 0.5 * ((ml|ns) + (ms|nl))`, each
+    element read at `(max, min)` of its pair indices -- so `eri` is either
+    the whole symmetric `ERI_pp` (`mirror`'s) or the whole triangle
+    (`rows=None`'s slab), the same values -- in `kernel_kperm`'s order, so
+    bitwise the kernel's. With `rows = (r0, r1)` the ROW BATCH of `X`'s
+    lower triangle, THE ROW RANGE's slab `r1 - r0` by `r1` (0.0 above the
+    diagonal), which the scatter passes are held to; with None the whole
+    symmetric `n_pp x n_pp` matrix `kernel_kperm` writes."""
     n_pp = len(eri)
     n_ao = (math.isqrt(8 * n_pp + 1) - 1) // 2
     if n_packed(n_ao) != n_pp:
         raise ValueError(f"{n_pp} is not n_ao (n_ao + 1) / 2")
     pidx = pair_index(n_ao)
     pm, pn = pair_of(n_ao)
-    out = [[0.0] * n_pp for _ in range(n_pp)]
-    for i in range(n_pp):
+
+    def at(p: int, q: int) -> float:
+        return eri[max(p, q)][min(p, q)]
+
+    def x(i: int, j: int) -> float:
         m, n = pm[i], pn[i]
-        for j in range(n_pp):
-            ll, s = pm[j], pn[j]
-            a = eri[pidx[m][ll]][pidx[n][s]]
-            b = eri[pidx[m][s]][pidx[n][ll]]
-            out[j][i] = 0.5 * (a + b)
-    return out
+        ll, s = pm[j], pn[j]
+        a = at(pidx[m][ll], pidx[n][s])
+        b = at(pidx[m][s], pidx[n][ll])
+        return 0.5 * (a + b)
+
+    if rows is None:
+        out = [[0.0] * n_pp for _ in range(n_pp)]
+        for i in range(n_pp):
+            for j in range(n_pp):
+                out[j][i] = x(i, j)
+        return out
+    r0, r1 = rows
+    if not (type(r0) is int and type(r1) is int and 0 <= r0 < r1 <= n_pp):
+        raise ValueError(f"rows {rows!r} is not a nonempty range of "
+                         f"0..{n_pp}")
+    return [[x(c, r) if c <= r else 0.0 for c in range(r1)]
+            for r in range(r0, r1)]
 
 
 def exchange_from_packed(X: Sequence[Sequence[float]],
@@ -442,3 +539,158 @@ def exchange_from_packed(X: Sequence[Sequence[float]],
     """`K = unpack(X_pp @ pack_density(D))`, the GEMV on the host, for a
     symmetric `D`."""
     return coulomb_from_packed(X, D)
+
+
+# ---------------------------------------------------------------------------
+# The scatter passes (FreeBreakfast#2322)
+# ---------------------------------------------------------------------------
+
+# A pass's TERM: which integral of the target element `((m n), (l s))`,
+# `m >= n`, `l >= s`, it writes -- the pairing, from the target's side.
+COULOMB = "mn|ls"
+EXCHANGE_L = "ml|ns"
+EXCHANGE_S = "ms|nl"
+TERMS = (COULOMB, EXCHANGE_L, EXCHANGE_S)
+# Each term's two integral pairs, as roles 0..3 = m, n, l, s.
+_TERM_PAIRS = {COULOMB: ((0, 1), (2, 3)), EXCHANGE_L: ((0, 2), (1, 3)),
+               EXCHANGE_S: ((0, 3), (1, 2))}
+
+
+@dataclass(frozen=True)
+class Pass:
+    """One scatter pass: `slab <- scale term` (`add` False) or `slab +=
+    scale term` (`add` True), over every target element of a row batch."""
+
+    term: str
+    scale: float
+    add: bool
+
+
+# The slabs of the milestone's design (FreeBreakfast docs/conventional_eri.md,
+# "The build"): G = A - X / 2 and X, each a sequence of passes.
+G_PASSES = (Pass(COULOMB, 1.0, False), Pass(EXCHANGE_L, -0.25, True),
+            Pass(EXCHANGE_S, -0.25, True))
+X_PASSES = (Pass(EXCHANGE_L, 0.5, False), Pass(EXCHANGE_S, 0.5, True))
+
+
+@dataclass(frozen=True)
+class ScatterClass(EriClass):
+    """One scatter launch: `EriClass`'s bra and ket pair classes and tasks
+    -- each task one staged shell quartet, its whole block evaluated --
+    and per task `task_role[t] = (pos_m, pos_n, pos_l, pos_s, diag)`: the
+    block position (0..3 = a, b, c, d) holding each index of the target
+    element, and whether the task's target row block is its column block
+    (module docstring, THE SCATTER PASSES)."""
+
+    task_role: tuple[tuple[int, int, int, int, int], ...] = ()
+
+    def arrays(self) -> dict[str, list]:
+        return {**super().arrays(),
+                "task_role": [list(r) for r in self.task_role]}
+
+
+def scatter_classes(basis: Basis, term: str,
+                    rows: tuple[int, int] | None = None,
+                    spherical: bool = False) -> tuple[ScatterClass, ...]:
+    """The launches of one pass of `term` over the packed rows `rows`
+    (every row when None): ONE TASK PER TARGET BLOCK -- an unordered pair
+    of oriented shell pairs `(M, N)`, `(L, S)`, `M >= N`, `L >= S` -- with
+    an element in the range, each the staged shell quartet holding the
+    term's integral block and its roles (module docstring, THE SCATTER
+    PASSES), grouped by class in `eri_classes`' order."""
+    if term not in _TERM_PAIRS:
+        raise ValueError(f"term {term!r} is not one of {TERMS}")
+    r0, n_row, _ = row_range(basis, rows, spherical)
+    r1 = r0 + n_row
+    sh = basis.shells
+    off, n = n_functions(basis, spherical)
+    pidx = pair_index(n)
+    pcs = schwarz_classes(basis)
+    if spherical:
+        pcs = tuple(replace(X, off_a=tuple(off[a] for a, _ in X.pairs),
+                            off_b=tuple(off[b] for _, b in X.pairs))
+                    for X in pcs)
+    staged = {frozenset(p): (i, k, p) for i, X in enumerate(pcs)
+              for k, p in enumerate(X.pairs)}
+    # the oriented target shell pairs, each with its packed indices
+    tps = [(M, N) for M in range(len(sh)) for N in range(M + 1)]
+    idx = [[pidx[off[M] + a][off[N] + b] for a, b in _lower(
+        _width(sh[M], spherical), _width(sh[N], spherical), M == N)]
+        for M, N in tps]
+    least = [min(p) for p in idx]
+    top = [max((x for x in p if r0 <= x < r1), default=None) for p in idx]
+    first, second = _TERM_PAIRS[term]
+    tasks: dict[tuple[int, int], list] = {}
+    for u in range(len(tps)):
+        for v in range(u, len(tps)):
+            tu, tv = top[u], top[v]
+            if not ((tu is not None and tu >= least[v])
+                    or (tv is not None and tv >= least[u])):
+                continue
+            shells = (*tps[u], *tps[v])  # the shells of m, n, l, s
+            p1 = tuple(shells[r] for r in first)
+            p2 = tuple(shells[r] for r in second)
+            bra = (*staged[frozenset(p1)], first)
+            ket = (*staged[frozenset(p2)], second)
+            if bra[0] > ket[0]:  # the bra is the earlier pair class
+                bra, ket = ket, bra
+            (i1, k1, s1, r1_), (i2, k2, s2, r2_) = bra, ket
+            pos = [0] * 4
+            for base, roles, st in ((0, r1_, s1), (2, r2_, s2)):
+                ra, rb = roles
+                if shells[ra] == st[0]:
+                    pos[ra], pos[rb] = base, base + 1
+                else:
+                    pos[ra], pos[rb] = base + 1, base
+            tasks.setdefault((i1, i2), []).append(
+                (k1, k2, (*pos, int(u == v))))
+    out = []
+    for (i, j), ts in sorted(tasks.items()):
+        out.append(ScatterClass(pcs[i], pcs[j], tuple(t[0] for t in ts),
+                                tuple(t[1] for t in ts),
+                                tuple(t[2] for t in ts)))
+    return tuple(out)
+
+
+def scatter_target(f: Sequence[int], role: Sequence[int],
+                   pidx: Sequence[Sequence[int]]) -> tuple[int, int] | None:
+    """THE OWNERSHIP RULE of one element of a scatter task: `f` the
+    element's four functions `(a, b, c, d)`, `role` the task's
+    `task_role`; the target `(row, col)` of the lower triangle it writes,
+    or None when it is not the owner -- `m >= n`, `l >= s`, and on a
+    target block equal to its own transpose `pidx(m, n) >= pidx(l, s)`."""
+    m, n_, l_, s = (f[role[k]] for k in range(4))
+    if n_ > m or s > l_:
+        return None
+    pr, pc = pidx[m][n_], pidx[l_][s]
+    if role[4] and pc > pr:
+        return None
+    return max(pr, pc), min(pr, pc)
+
+
+def place_scatter(basis: Basis, term: str, value,
+                  rows: tuple[int, int] | None = None,
+                  spherical: bool = False) -> tuple[list, list[list[int]]]:
+    """The host's twin of one pass's scatter: `value(f)` of every element
+    `f = (a, b, c, d)` (its four functions) of every task's whole block
+    over `rows`, placed by `scatter_target` into the range's slab (None
+    where nothing is written), and how many writes each element got."""
+    sh = basis.shells
+    off, n = n_functions(basis, spherical)
+    pidx = pair_index(n)
+    r0, n_row, n_col = row_range(basis, rows, spherical)
+    out: list = [[None] * n_col for _ in range(n_row)]
+    count = [[0] * n_col for _ in range(n_row)]
+    for c in scatter_classes(basis, term, rows, spherical):
+        for tb, tk, role in zip(c.task_bra, c.task_ket, c.task_role,
+                                strict=True):
+            quartet = (*c.bra.pairs[tb], *c.ket.pairs[tk])
+            ranges = [range(off[q], off[q] + _width(sh[q], spherical))
+                      for q in quartet]
+            for f in itertools.product(*ranges):
+                at = scatter_target(f, role, pidx)
+                if at is None or not r0 <= at[0] < r0 + n_row:
+                    continue
+                out[at[0] - r0][at[1]] = value(f)
+                count[at[0] - r0][at[1]] += 1
+    return out, count

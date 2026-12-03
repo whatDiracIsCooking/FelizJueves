@@ -4,6 +4,9 @@
                      spherical=False)        -> Kernel
                                               one per class
     spherical_name(am)                        -> `seri_{la}{lb}{lc}{ld}`
+    build_scatter_kernel(cls, spherical=True) -> Kernel
+                                              one pass kernel per class
+    scatter_name(am, spherical=True)          -> `sxeri_{la}{lb}{lc}{ld}`
     eri_lowstack(cls)                         -> bool     the form's rule
     task_threads(cls, lowstack=None)          -> int      threads per task
     eri_spec(la, lb, lc, ld)                  -> Spec     the class's key
@@ -173,6 +176,28 @@ refuses `spherical` there. ROUND-OFF, not bitwise, against the Cartesian
 kernel transformed on the host; the bound adds the transform's roundings
 (test_kernel_eri_full, THE SPHERICAL OUTPUT).
 
+THE SCATTER PASSES (`build_scatter_kernel`; FreeBreakfast#2322). A slab
+of the conventional mode (`G = A - X / 2`, `X`) is a sequence of passes
+over one kernel per class, `sxeri_{la}{lb}{lc}{ld}` (`xeri_` Cartesian),
+each pass a term, a scale and a store or an add (`packed`, THE SCATTER
+PASSES: the staging, the roles and the ownership rule, decided there).
+The kernel is the low-stack form at every class (one thread per
+spherical bra row, THE SPHERICAL OUTPUT's transforms), with three
+changes:
+
+  - the WHOLE block: no diagonal-pair row guard, no ket lower triangle, no
+    self-paired skip; the task's roles `task_role[task]` place each
+    element `(a, b, c, d)` at `(pidx(m, n), pidx(l, s))`'s `(max, min)`,
+    `m .. s` selected from the four function indices by I32 selectors of
+    the roles, under `m >= n`, `l >= s`, `diag => pidx(m, n) >=
+    pidx(l, s)`, and the launch's row range (`packed.scatter_target`);
+  - `w = scale s_i s_k`, `scale` an F64 scalar;
+  - `add` (I32): 0 stores at the first record pair as the kernels above
+    do, nonzero adds every record pair onto the slab's earlier passes.
+
+Each element of a pass has one owner and plain stores: no atomics,
+bit-reproducible. The output form is the row range's slab, unchanged.
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor the interpreter
 nor `reference/`.
 """
@@ -223,11 +248,13 @@ __all__ = [
     "OUT",
     "RECORD_ARRAYS",
     "build_eri_kernel",
+    "build_scatter_kernel",
     "eri_lowstack",
     "eri_plan",
     "eri_spec",
     "launch_shape",
     "quartet_spec",
+    "scatter_name",
     "spherical_name",
     "task_threads",
 ]
@@ -664,7 +691,8 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
                   element: Element, row_decls: tuple[Stmt, ...] = (),
                   row_guard: Expr | None = None,
                   task_decls: tuple[Stmt, ...] = (),
-                  harmonics: _Harmonics | None = None) -> tuple[Stmt, ...]:
+                  harmonics: _Harmonics | None = None,
+                  scatter: bool = False) -> tuple[Stmt, ...]:
     """The low-stack form's per-thread statements, after `lowstack_launch`
     declared `task` and `chunk`: the task's indices, its owned elements
     zeroed, then the record loops accumulating each element's
@@ -884,14 +912,7 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
              "E^{cd}_q(-X) G[q]"),
         Inline(fket, _table_binds(fket, Var("et"), ik, "XQC", "XQD",
                                   KET_ARRAYS, True)),
-        Decl("w", Scalar.F64, init=_c(Fn.MUL, Var("sb"),
-                                      Index("s_cd", (ik,)))),
-        Note("the first record pair stores (+-) w v, every later one adds "
-             "it: the same value as a zeroed element's first add, bit for "
-             "bit"),
-        Decl("first", Scalar.I32, init=_c(Fn.MUL, _c(
-            Fn.LT, ib, _c(Fn.ADD, Var("b0"), Lit(1))), _c(
-            Fn.LT, ik, _c(Fn.ADD, Var("k0"), Lit(1))))),
+        *_weights(ib, ik, scatter),
         Note("the chunk's rows, serially"),
         _rows_loop(am, rows, per_row, row_decls, row_guard, "x",
                    harmonics is not None),
@@ -932,6 +953,30 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
            Decl(TL_ARRAY, Scalar.F64, (Lit(n_d),))) if sph_ket else ()),
         Note("the bra records of the task's bra shell pair, serially"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
+    )
+
+
+def _weights(ib: Var, ik: Var, scatter: bool) -> tuple[Stmt, ...]:
+    """`w = s_i s_k` (with `scatter`, `scale s_i s_k`) and `first`, the
+    first record pair (with `scatter`, only when the pass stores)."""
+    w: Expr = _c(Fn.MUL, Var("sb"), Index("s_cd", (ik,)))
+    first: Expr = _c(Fn.MUL, _c(Fn.LT, ib, _c(Fn.ADD, Var("b0"), Lit(1))),
+                     _c(Fn.LT, ik, _c(Fn.ADD, Var("k0"), Lit(1))))
+    if not scatter:
+        return (
+            Decl("w", Scalar.F64, init=w),
+            Note("the first record pair stores (+-) w v, every later one "
+                 "adds it: the same value as a zeroed element's first add, "
+                 "bit for bit"),
+            Decl("first", Scalar.I32, init=first),
+        )
+    return (
+        Decl("w", Scalar.F64, init=_c(Fn.MUL, Var("scale"), w)),
+        Note("a storing pass (add == 0): the first record pair stores "
+             "(+-) w v and every later one adds it; an adding pass adds "
+             "every one onto the slab's earlier passes"),
+        Decl("first", Scalar.I32, init=_c(Fn.MUL, first, _c(
+            Fn.LT, Var("add"), Lit(1)))),
     )
 
 
@@ -1120,3 +1165,109 @@ class _Harmonics:
 
     def consts(self) -> tuple[Const, ...]:
         return tuple(self.tables.values())
+
+
+# ---------------------------------------------------------------------------
+# The scatter passes (FreeBreakfast#2322)
+# ---------------------------------------------------------------------------
+
+SCATTER_SCALARS = (*SCALARS, "add")  # then `scale` (F64)
+ROLE = "task_role"  # [n_task, 5]: pos_m pos_n pos_l pos_s diag
+_ROLES = "mnls"
+
+
+def scatter_name(am: tuple[int, int, int, int],
+                 spherical: bool = True) -> str:
+    """The scatter kernel's name: `sxeri_{la}{lb}{lc}{ld}`, or `xeri_`
+    with Cartesian functions."""
+    return ("sxeri_" if spherical else "xeri_") + "".join(map(str, am))
+
+
+def _scatter_params() -> tuple[Param, ...]:
+    nao, ntask = Var("n_ao"), Var("n_task")
+    head = input_params(SCATTER_SCALARS)
+    n = len(SCATTER_SCALARS)
+    return (
+        *head[:n],
+        Param("scale", Scalar.F64),
+        *head[n:],
+        Param(ROLE, Scalar.I32, array=True, shape=(ntask, Lit(5))),
+        Param("pidx", Scalar.I32, array=True, shape=(nao, nao)),
+        Param(OUT, Scalar.F64, array=True, intent=Intent.OUT,
+              shape=(Var("n_row"), Var("n_col"))),
+    )
+
+
+def _is(v: Expr, j: int) -> Expr:
+    """I32 `v == j` for `v` in 0..3, by `LT` alone."""
+    if j == 0:
+        return _c(Fn.LT, v, Lit(1))
+    if j == 3:
+        return _c(Fn.LT, Lit(2), v)
+    return _c(Fn.MUL, _c(Fn.LT, Lit(j - 1), v), _c(Fn.LT, v, Lit(j + 1)))
+
+
+def build_scatter_kernel(cls: Spec | tuple[int, int, int, int], *,
+                         name: str | None = None,
+                         spherical: bool = True) -> Kernel:
+    """One pass's kernel of a class (module docstring, THE SCATTER
+    PASSES): the low-stack form over the task's WHOLE block, each element
+    placed by the task's roles, `scale` folded into `w`, stored (`add ==
+    0`) or added. `sxeri_`, every index in solid harmonics (THE SPHERICAL
+    OUTPUT); `xeri_` with `spherical=False`."""
+    spec = _spec(cls)
+    if spec.levers:
+        raise ValueError(f"{spec.key()}: the full ERI kernel takes no levers")
+    la, lb, lc, ld = spec.am
+    kname = name or scatter_name(spec.am, spherical)
+    harmonics = _Harmonics(kname) if spherical else None
+    task = Var(TASK)
+
+    def sel(r: str, j: int) -> Var:
+        return Var(f"s{r}{j}")
+
+    task_decls: list[Stmt] = [Note(
+        "the task's roles: the block position (0..3 = a, b, c, d) of the "
+        "target's m, n, l, s, as selectors s{role}{position}, and diag, "
+        "its target row block being its column block")]
+    for k, r in enumerate(_ROLES):
+        task_decls.append(Decl(f"p{r}", Scalar.I32,
+                               init=Index(ROLE, (task, Lit(k)))))
+        task_decls.extend(Decl(sel(r, j).name, Scalar.I32,
+                               init=_is(Var(f"p{r}"), j)) for j in range(4))
+    task_decls.append(Decl("diag", Scalar.I32, init=Index(ROLE, (task,
+                                                                Lit(4)))))
+    fa = _c(Fn.ADD, Var("oa"), Var("ra"))
+    fb = _c(Fn.ADD, Var("ob"), Var("rb"))
+    row_decls = tuple(
+        Decl(f"h{r}", Scalar.I32, init=_c(Fn.ADD, _c(Fn.MUL, sel(r, 0), fa),
+                                          _c(Fn.MUL, sel(r, 1), fb)))
+        for r in _ROLES)
+
+    def element(ci: Expr, di: Expr) -> tuple[Index, Expr | None]:
+        fc = _c(Fn.ADD, Var("oc"), ci)
+        fd = _c(Fn.ADD, Var("od"), di)
+        m, n, l_, s = (_c(Fn.ADD, Var(f"h{r}"), _c(Fn.ADD, _c(
+            Fn.MUL, sel(r, 2), fc), _c(Fn.MUL, sel(r, 3), fd)))
+            for r in _ROLES)
+        pr, pc = Index("pidx", (m, n)), Index("pidx", (l_, s))
+        at, in_range = _place(pr, pc, False)
+        owns = _c(Fn.MUL, _c(Fn.MUL, _c(Fn.LT, n, _c(Fn.ADD, m, Lit(1))),
+                             _c(Fn.LT, s, _c(Fn.ADD, l_, Lit(1)))),
+                  _c(Fn.ADD, _c(Fn.LT, Var("diag"), Lit(1)), _c(
+                      Fn.LT, pc, _c(Fn.ADD, pr, Lit(1)))))
+        return at, _c(Fn.MUL, owns, in_range)
+
+    body = lowstack_body(spec.am, 1, element, row_decls, None,
+                         tuple(task_decls), harmonics, scatter=True)
+    head = (Note(f"full ERI SCATTER PASS, class ({la},{lb}|{lc},{ld}) at L "
+                 f"= {la + lb + lc + ld}: the whole block of each task, "
+                 "element (a, b, c, d) to the target ((m n), (l s)) its "
+                 "roles name, scale w, store or add, rows [row0, row0 + "
+                 "n_row) of the lower triangle (eri/full_eri/packed.py, "
+                 "THE SCATTER PASSES)"),)
+    if spherical and max(spec.am) >= 2:
+        head = (*head, Note(SPHERICAL_NOTE))
+    kbody = lowstack_launch(head, spec.am, 1, body, spherical)
+    return Kernel(kname, _scatter_params(), kbody,
+                  harmonics.consts() if harmonics is not None else ())
