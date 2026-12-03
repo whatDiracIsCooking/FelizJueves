@@ -252,15 +252,18 @@ def _scatter_signature(kern: Kernel) -> None:
 
 def scatter_steps(basis, passes: Sequence[Pass], rows=None, *,
                   spherical: bool = True,
-                  threads: int = THREADS) -> list[Step]:
+                  threads: int = THREADS,
+                  skip_idle: bool = False) -> list[Step]:
     """Every pass's launches over `rows`, in order: one per class of its
-    `scatter_classes`, every argument but `eri`."""
+    `scatter_classes`, every argument but `eri` (`skip_idle`,
+    `build_scatter_kernel`'s)."""
     n = n_functions(basis, spherical)[1]
     span = row_range(basis, rows, spherical)
     steps = []
     for p in passes:
         for c in scatter_classes(basis, p.term, rows, spherical):
-            kern = kernel_eri.build_scatter_kernel(c.am, spherical=spherical)
+            kern = kernel_eri.build_scatter_kernel(c.am, spherical=spherical,
+                                                   skip_idle=skip_idle)
             _scatter_signature(kern)
             grid, block = kernel_eri.launch_shape(
                 c.n_task, threads,
@@ -273,11 +276,11 @@ def scatter_steps(basis, passes: Sequence[Pass], rows=None, *,
 
 def interpret_scatter(basis, passes: Sequence[Pass], *, init: np.ndarray,
                       rows=None, spherical: bool = True,
-                      threads: int = 3) -> np.ndarray:
+                      threads: int = 3, skip_idle: bool = False) -> np.ndarray:
     """The slab of `rows` after `passes`, interpreted, onto `init`."""
     eri = init
     for s in scatter_steps(basis, passes, rows, spherical=spherical,
-                           threads=threads):
+                           threads=threads, skip_idle=skip_idle):
         eri = Interpreter(s.kernel, launch=Launch(s.grid, s.block, 1),
                           boys=boys).run(**s.args, eri=eri)[kernel_eri.OUT]
     return eri

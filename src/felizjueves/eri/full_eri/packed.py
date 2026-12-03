@@ -165,6 +165,20 @@ one kernel a class whatever the pass, and one owner per element in each
 pass with no skip between the terms. Its price is evaluating a quartet
 twice where the two coincide at the shell level.
 
+ONE TASK FOR BOTH EXCHANGE TERMS where they coincide (#773): NOT DONE, by
+measurement of its ceiling. At a target `l > s` of an `L == S` block the
+two terms are elements `(m l|n s)` and `(m s|n l)` of the one quartet, in
+two bra rows (or, `M == N`, two rows `(n s)`, `(n l)`), so under the
+low-stack form's one row a thread they are two threads' writes to one
+element: one task writing both needs atomics or a thread holding every row
+of the shared index (the `n_b`-rows form, measured up to 5x slower on
+sparse launches; kernel_eri, THE LOW-STACK FORM). And what it could save is
+small: on hexane/cc-pVDZ (`measure/measure_scatter_cuts.py`, GH200) the
+second exchange pass's coinciding tasks are 4.1% of its tasks and 5.0% of
+its record-pair work; launched alone they take 35.5 of the pass's 165.2 ms,
+an upper bound inflated by their sparse launches. At most ~5% of one
+exchange pass -- ~2.5% of `X`, ~1.7% of `G` -- before the dearer mapping.
+
 `place_scatter` is the host's twin of one pass's scatter, the same rule
 over the same tasks; the numbers are held to `exchange_packed` of `A`'s
 whole triangle, which reads any element at `(max, min)` and gives a row
