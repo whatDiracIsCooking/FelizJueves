@@ -18,11 +18,12 @@ matrix like `ERI_pp`, and `kernel_gemv`'s `eri_jgemv` -- reading by column --
 is `K` over it unchanged. That is the point: `X_pp` is built ONCE per
 geometry from `ERI_pp`, and every SCF iteration's `J` and `K` are then one
 GEMV each. The price is a second `n_pp^2` matrix: about 2 GB of doubles for
-the pair at `N_AO_MAX = 150`.
+the pair at `n_ao = 150`. `ERI_pp` here is the whole symmetric matrix,
+`packed.mirror` of `kernel_eri`'s lower triangle.
 
 EXACTLY SYMMETRIC, as the GEMV needs. `X[j, i]` and `X[i, j]` read the same
-two elements of `ERI_pp` (one of them through its mirror, which `kernel_eri`
-stores with one value), add them in the two orders -- commutative, so one
+two elements of `ERI_pp` (one of them through its mirror, one value: the
+triangle's), add them in the two orders -- commutative, so one
 value -- and halve, which is exact. So `X == X.T` bit for bit, and `X` is
 bitwise the host's `0.5 * (a + b)` (`full_eri.packed.exchange_packed`).
 

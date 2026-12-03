@@ -79,6 +79,9 @@ TESTS = {
         Allow(MOLECULE),
     "test/test_eri_full_device.py::test_X_co_ccpvtz_j_and_k_low_stack_match_pyscf":
         Allow(MOLECULE),
+    # Row ranges of its lower triangle, every class through (ff|ff).
+    "test/test_eri_full_device.py::test_X_row_ranges_through_ff_ff_match_the_host":
+        Allow(PROGRAM),
     # The dense J- and K-layout ERI.
     "test/test_eri_dense_device.py::test_X_every_dense_class_through_l4_matches_the_host":
         _DENSE,

@@ -43,27 +43,38 @@ subtracted. No prefactor: the dressing is in `s`, `(2/sqrt(pi)) theta` in
 `[0]^(m)`. ROUND-OFF, NOT BITWISE, against `eri.eri` (the host's `[p|q]` is
 `reference.pq`'s recursion and it dresses each `E` entry).
 
-THE SCATTER, PLAIN STORES INTO THE PACKED MATRIX. With `pidx[m, n]` the
-host's packed pair index (`packed.pair_index`, symmetric), element `(r, c)` =
-`((a, b), (c, d))` goes to
+THE SCATTER, PLAIN STORES INTO A ROW RANGE OF THE LOWER TRIANGLE. With
+`pidx[m, n]` the host's packed pair index (`packed.pair_index`, symmetric),
+element `(r, c)` = `((a, b), (c, d))` has the packed pair indices
+`pr = pidx[oa + a, ob + b]` and `pc = pidx[oc + c, od + d]`, and goes to
 
-    eri[pidx[oa + a, ob + b], pidx[oc + c, od + d]]  and its mirror,
+    eri[hi - row0, lo],   hi = max(pr, pc),  lo = min(pr, pc),
 
-the mirror being the bra-ket symmetry. A DIAGONAL shell pair (`oa == ob`,
-possible only when `la == lb`) writes its lower triangle `a >= b` only, as
-`kernel_schwarz`'s does, so `(mn|..)` and `(nm|..)` are one store; the ket
-likewise. Every element of the packed matrix is owned by one task, so the
-result is bit-reproducible and, the mirror storing the same value, exactly
-symmetric -- which `kernel_gemv` relies on.
+when `row0 <= hi < row0 + n_row`, and nowhere otherwise: the LAUNCH'S ROW
+RANGE of the lower triangle (`packed`, THE ROW RANGE), indexed relative to
+it, so the flat index `(hi - row0) n_col + lo` is bounded by the slab's
+`n_row n_col` (the staging's int32 check), not `n_pp^2`. Nothing above the
+diagonal is written: the bra-ket symmetry is the triangle, no mirror store.
+A DIAGONAL shell pair (`oa == ob`, possible only when `la == lb`) writes
+its lower triangle `a >= b` only, as `kernel_schwarz`'s does, so `(mn|..)`
+and `(nm|..)` are one store; the ket likewise. A task that pairs a shell
+pair with itself (possible only when the bra's pair class is the ket's)
+holds `(pr, pc)` and `(pc, pr)`, one place: the element with `pc <= pr`
+stores it. So every element of the triangle has one owner and one plain
+store -- bit-reproducible, no atomics.
 
-    params  n_task n_brec n_krec n_bpair n_kpair n_ao n_pp (I32)
+    params  n_task n_brec n_krec n_bpair n_kpair n_ao row0 n_row n_col (I32)
             zeta_ab[n_brec] P[n_brec, 3] XPA XPB [n_brec, 3] s_ab[n_brec]
             zeta_cd[n_krec] Q[n_krec, 3] XQC XQD [n_krec, 3] s_cd[n_krec]
             brec0 brec1 off_a off_b [n_bpair]  krec0 krec1 off_c off_d
             [n_kpair]  task_bra task_ket [n_task]  pidx[n_ao, n_ao]  (I32)
-            eri[n_pp, n_pp]  (OUT, each owned element written once)
+            eri[n_row, n_col]  (OUT, each owned element written once)
 
-Elements of tasks not launched are untouched: the caller zeroes first.
+`n_col >= row0 + n_row` (`packed.row_range`'s is exactly that). Elements of
+tasks not launched, above the diagonal, and of rows outside the range are
+untouched: the caller zeroes first. The staging (`packed.eri_classes(basis,
+rows)`) lists the tasks with an element in the range; any other task's
+elements are all skipped, so launching one is waste, not error.
 
 THE LOW-STACK FORM (every class with a d or f shell, `eri_lowstack`; forced by
 `lowstack=True` at any class). The form above holds the whole `n_ab x
@@ -102,12 +113,12 @@ the warp. Per (bra, ket) record pair:
 so the frame is R, G, Er, the six tables and the Boys `F_m`: 1,251
 doubles at (ff|ff) (455 + 84 + 27 + 6 x 112 + 13), no accumulator.
 Ownership is the scatter's, element by element: a diagonal bra pair's rows
-`rb > ra` and a diagonal ket pair's columns `d > c` are skipped, and a task
-that pairs a shell pair with itself (possible only when the bra's pair
-class is the ket's) stores element `(pr, pc)` only from the row with
-`pc <= pr`; then each owned element's bra-ket mirror is copied from it.
-So every element still has one owner and one value: plain stores, no
-atomics, bit-reproducible and exactly symmetric. ROUND-OFF, not bitwise,
+`rb > ra` and a diagonal ket pair's columns `d > c` are skipped, a task
+that pairs a shell pair with itself stores element `(pr, pc)` only from the
+row with `pc <= pr`, and an element whose row `max(pr, pc)` is outside the
+launch's range is skipped; each owned one accumulates in place at
+`eri[hi - row0, lo]`. So every element still has one owner and one value:
+plain stores, no atomics, no mirror, bit-reproducible. ROUND-OFF, not bitwise,
 against the form above (the sums run in another order); the device bound's
 analysis (test_eri_full_device) covers both.
 
@@ -174,7 +185,8 @@ KET = "ik"
 OUT = "eri"
 
 # The parameter names, in order (the driver checks a kernel against them).
-SCALARS = ("n_task", "n_brec", "n_krec", "n_bpair", "n_kpair", "n_ao", "n_pp")
+SCALARS = ("n_task", "n_brec", "n_krec", "n_bpair", "n_kpair", "n_ao",
+           "row0", "n_row", "n_col")
 RECORD_ARRAYS = ("zeta_ab", "P", "XPA", "XPB", "s_ab",
                  "zeta_cd", "Q", "XQC", "XQD", "s_cd")
 INDEX_ARRAYS = ("brec0", "brec1", "off_a", "off_b",
@@ -419,13 +431,14 @@ def build_eri_kernel(cls: Spec | tuple[int, int, int, int], *,
     all_c = lower(len(ef.cartesians(lc)), nd, False)
     low_c = lower(len(ef.cartesians(lc)), nd, True)
 
+    same = (la, lb) == (lc, ld)  # a task may pair a shell pair with itself
+
     def stores(rs: list[int], cs: list[int]) -> tuple[Stmt, ...]:
         out: list[Stmt] = []
         for r in rs:
             for kc in cs:
-                v = Var(f"acc{r}_{kc}")
-                out += [Assign(Index(OUT, (Var(f"pr{r}"), Var(f"pc{kc}"))), v),
-                        Assign(Index(OUT, (Var(f"pc{kc}"), Var(f"pr{r}"))), v)]
+                at, guard = _place(Var(f"pr{r}"), Var(f"pc{kc}"), same)
+                out.append(If(guard, (Assign(at, Var(f"acc{r}_{kc}")),)))
         return tuple(out)
 
     def differ(x: str, y: str) -> Expr:
@@ -456,22 +469,18 @@ def build_eri_kernel(cls: Spec | tuple[int, int, int, int], *,
         Note("the packed pair index of every row and column"),
         *row_idx,
         *col_idx,
-        Note("scatter: one plain store per element and its bra-ket mirror, "
-             "no atomics -- each element belongs to one task"),
+        *(_other_decls() if same else ()),
+        Note("scatter: one plain store per owned element at (max, min) of "
+             "its pair indices, in the launch's row range, no mirror, no "
+             "atomics -- each element belongs to one task"),
         *scatter,
     )
     body = launch((Note(f"full ERI, class ({la},{lb}|{lc},{ld}) at L = "
-                        f"{la + lb + lc + ld}: eri[pidx(m,n), pidx(l,s)] = "
+                        f"{la + lb + lc + ld}: rows [row0, row0 + n_row) of "
+                        "the lower triangle of eri[pidx(m,n), pidx(l,s)] = "
                         "(mn|ls) (eri/full_eri/packed.py, eri/eri.py)"),),
                   per_task)
-    nao, npp = Var("n_ao"), Var("n_pp")
-    params = (
-        *input_params(SCALARS),
-        Param("pidx", Scalar.I32, array=True, shape=(nao, nao)),
-        Param(OUT, Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(npp, npp)),
-    )
-    return Kernel(name or f"eri_{la}{lb}{lc}{ld}", params, body)
+    return Kernel(name or f"eri_{la}{lb}{lc}{ld}", _params(), body)
 
 
 # ---------------------------------------------------------------------------
@@ -575,18 +584,6 @@ def _rows_loop(am: tuple[int, int, int, int], rows: int,
                                                      Lit(nb)))),
         *inner,
     ))
-
-
-def _cols_loop(am: tuple[int, int, int, int], element: Element,
-               value: Callable[[Index], Stmt]) -> For:
-    """Every column `(ci, di)` the thread owns, `value(element)` at each."""
-    nc, nd = len(ef.cartesians(am[2])), len(ef.cartesians(am[3]))
-    ci, di = Var("ci"), Var("di")
-    at, guard = element(ci, di)
-    st = value(at)
-    return For("ci", Lit(0), Lit(nc), Lit(1), (
-        For("di", Lit(0), Lit(nd), Lit(1), (
-            (If(guard, (st,)),) if guard is not None else (st,))),))
 
 
 def lowstack_body(am: tuple[int, int, int, int], rows: int,
@@ -798,13 +795,40 @@ def _both(x: Expr | None, y: Expr | None) -> Expr | None:
 
 
 def _params() -> tuple[Param, ...]:
-    nao, npp = Var("n_ao"), Var("n_pp")
+    nao = Var("n_ao")
     return (
         *input_params(SCALARS),
         Param("pidx", Scalar.I32, array=True, shape=(nao, nao)),
         Param(OUT, Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(npp, npp)),
+              shape=(Var("n_row"), Var("n_col"))),
     )
+
+
+def _other_decls() -> tuple[Stmt, ...]:
+    return (
+        Note("other: the task does not pair a shell pair with itself; when "
+             "it does, elements (pr, pc) and (pc, pr) are both the task's, "
+             "one place, and the one with pc <= pr stores it"),
+        Decl("other", Scalar.I32, init=_c(
+            Fn.ADD, _differ("oa", "oc"), _differ("ob", "od"))))
+
+
+def _place(pr: Expr, pc: Expr, same: bool) -> tuple[Index, Expr]:
+    """Where the element of pair indices `(pr, pc)` goes, `eri[hi - row0,
+    lo]`, and the I32 guard -- nonzero when its row `hi = max(pr, pc)` is
+    in `[row0, row0 + n_row)` and, when `same` (the class may pair a shell
+    pair with itself; `other` in scope), the task owns it (module
+    docstring, THE SCATTER)."""
+    lt = _c(Fn.LT, pr, pc)
+    gap = _c(Fn.MUL, lt, _c(Fn.SUB, pc, pr))
+    hi, lo = _c(Fn.ADD, pr, gap), _c(Fn.SUB, pc, gap)
+    row0 = Var("row0")
+    guard: Expr = _c(Fn.MUL, _c(Fn.LT, row0, _c(Fn.ADD, hi, Lit(1))),
+                     _c(Fn.LT, hi, _c(Fn.ADD, row0, Var("n_row"))))
+    if same:
+        guard = _c(Fn.MUL, guard, _c(Fn.ADD, Var("other"), _c(
+            Fn.LT, pc, _c(Fn.ADD, pr, Lit(1)))))
+    return Index(OUT, (_c(Fn.SUB, hi, row0), lo)), guard
 
 
 def _build_eri_lowstack(spec: Spec, name: str | None) -> Kernel:
@@ -821,10 +845,8 @@ def _build_eri_lowstack(spec: Spec, name: str | None) -> Kernel:
         if lc == ld:  # a diagonal ket pair: its lower triangle
             guard = _c(Fn.ADD, _differ("oc", "od"), _c(
                 Fn.LT, di, _c(Fn.ADD, ci, Lit(1))))
-        if same:  # the same pair: the larger packed index owns the two
-            guard = _both(guard, _c(Fn.ADD, Var("other"), _c(
-                Fn.LT, pc, _c(Fn.ADD, pr, Lit(1)))))
-        return Index(OUT, (pr, pc)), guard
+        at, owns = _place(pr, pc, same)  # the range, and (pr, pc) vs (pc, pr)
+        return at, _both(guard, owns)
 
     row_decls = (Decl("pr", Scalar.I32, init=Index("pidx", (
         _c(Fn.ADD, Var("oa"), Var("ra")), _c(Fn.ADD, Var("ob"),
@@ -833,26 +855,12 @@ def _build_eri_lowstack(spec: Spec, name: str | None) -> Kernel:
     if la == lb:  # a diagonal bra pair: rows rb <= ra
         row_guard = _c(Fn.ADD, _differ("oa", "ob"), _c(
             Fn.LT, Var("rb"), _c(Fn.ADD, Var("ra"), Lit(1))))
-    task_decls: tuple[Stmt, ...] = ()
-    if same:
-        task_decls = (
-            Note("other: the task does not pair a shell pair with itself; "
-                 "when it does, element (pr, pc) and its mirror are both "
-                 "the task's, and the larger packed index owns the two"),
-            Decl("other", Scalar.I32, init=_c(
-                Fn.ADD, _differ("oa", "oc"), _differ("ob", "od"))))
     body = lowstack_body(spec.am, 1, element, row_decls, row_guard,
-                         task_decls)
-
-    def mirror(at: Index) -> Stmt:
-        return Assign(Index(OUT, (at.at[1], at.at[0])), at)
-
-    body += (Note("the bra-ket mirror of every owned element"),
-             _rows_loop(spec.am, 1, (_cols_loop(spec.am, element, mirror),),
-                        row_decls, row_guard, "m"))
+                         _other_decls() if same else ())
     kbody = lowstack_launch(
         (Note(f"full ERI, class ({la},{lb}|{lc},{ld}) at L = "
-              f"{la + lb + lc + ld}, LOW-STACK: eri[pidx(m,n), pidx(l,s)] = "
-              "(mn|ls) (eri/full_eri/packed.py, eri/eri.py)"),),
+              f"{la + lb + lc + ld}, LOW-STACK: rows [row0, row0 + n_row) of "
+              "the lower triangle of eri[pidx(m,n), pidx(l,s)] = (mn|ls) "
+              "(eri/full_eri/packed.py, eri/eri.py)"),),
         spec.am, 1, body)
     return Kernel(name or f"eri_{la}{lb}{lc}{ld}", _params(), kbody)

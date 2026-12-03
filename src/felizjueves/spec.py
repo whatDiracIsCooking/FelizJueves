@@ -132,7 +132,8 @@ pairs (`la <= lb`, `lc <= ld`, the bra pair class not after the ket's), key
 never for this key (`kernel_eri.eri_plan`). So `total_am` is L of the quartet
 but indexes no [JEngine] table row. Unbatched by decision
 (`_ERI_BATCH_REFUSAL`). It is a small-system path by construction: memory is
-`n_pp^2` doubles, about 1 GB at `n_ao = 150`.
+`n_pp^2 / 2` doubles for its lower triangle, written a row range per launch
+(`eri/full_eri/packed.py`, THE ROW RANGE), about 0.5 GB at `n_ao = 150`.
 
 A DENSE-ERI CLASS IS AN ORDERED QUARTET WITH NO SYMMETRY. `Target.ERI_DENSE`
 is the same Cartesian AO tensor `(mn|ls)` written unpacked into one of two
@@ -536,8 +537,9 @@ class Target(StrEnum):
     JX = "jx"
     # The full Cartesian AO ERI tensor (ab|cd), packed by AO pair, a QUARTET
     # class in AO order (la, lb | lc, ld) whose kernel runs the Target.J
-    # quartet's recurrence and writes every element once; for small systems
-    # (n_ao <= 150), where J = (mn|ls) D_ls is one GEMV (eri/full_eri,
+    # quartet's recurrence and writes every element of a row range of the
+    # lower triangle once; for small systems, where J = (mn|ls) D_ls is one
+    # GEMV (eri/full_eri,
     # module docstring "A FULL-ERI CLASS").
     ERI = "eri"
     # The same tensor with no symmetry, written into a dense J- or K-ordered

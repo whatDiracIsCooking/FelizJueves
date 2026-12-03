@@ -227,7 +227,7 @@ def test_the_int32_bound_is_per_launch_and_there_is_no_n_ao_cap():
     def s_shells(n: int) -> Basis:
         return Basis(tuple(Shell(0, (float(i), 0.0, 0.0), (1.0,), (1.0,))
                            for i in range(n)))
-    big = s_shells(1000)  # past the packed path's N_AO_MAX = 150
+    big = s_shells(1000)  # n_ao^4 far past int32
     assert row_range(big, (0, 2)) == (0, 2000)  # 2000 * 10^6 < 2^31
     assert row_range(big, (998, 1000)) == (998, 2000)
     with pytest.raises(ValueError, match="int32"):

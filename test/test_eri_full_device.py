@@ -37,6 +37,14 @@ PART 3, `K`: the card's packed ERI, then `kernel_kperm` on the card into
 (two loads, one add, one exact halving) and bitwise symmetric -- then the GEMV
 over `X_pp`, `K` held to PySCF's `vk` at `J_TOL`.
 
+PART 5, ROW RANGES: the s-to-f basis, every class through (ff|ff), split
+into three row ranges of the lower triangle (boundaries inside shell
+pairs), each launched alone into a NaN-poisoned slab of its own: every
+owned element within Part 4's bound against the host's slab, every other
+element -- above the diagonal included -- still NaN. One range, the whole
+triangle, is Parts 1 to 4. The kernels write the lower triangle only, so
+the permute and the GEMV take its `packed.mirror`.
+
 THE RUN-TO-RUN WITNESS: plain stores, one owner per element, and a GEMV of one
 thread per row -- the runner fails unless every run is bit-identical.
 """
@@ -57,9 +65,10 @@ from eri_full_driver import (
     gemv_step,
     kperm_step,
 )
-from harness_driver import build_steps
+from harness_driver import build_steps, run_chain
 from oracle import basis as ob
 from oracle import manifest
+from plan_driver import RUNS
 from test_kernel_device import BACKEND, BOYS_REL, _toolchain
 from test_kernel_eri_full import (
     F_BASIS,
@@ -74,10 +83,12 @@ from tiers import split_by_l
 from felizjueves.eri.full_eri.packed import (
     eri_classes,
     exchange_packed,
+    mirror,
     n_packed,
     owned,
     packed_eri_and_scale,
     pair_index,
+    row_range,
 )
 from felizjueves.mmd.hermite import hermite_order
 from felizjueves.reference.pq import pq
@@ -143,7 +154,8 @@ def _bound(name: str) -> np.ndarray:
                     for x in range(sh[c_].n_cart) for y in range(sh[d_].n_cart)}
             for r in rows:
                 for q in cols:
-                    tol[r, q] = tol[q, r] = t * scale[r, q]
+                    # the triangle: scale is held at (max, min) only
+                    tol[r, q] = tol[q, r] = t * scale[max(r, q), min(r, q)]
     return tol
 
 
@@ -161,9 +173,8 @@ def _run(backend: str, name: str, request, tmp_path: Path) -> np.ndarray:
           f"{err[mine].max():.2e}, worst / bound {worst:.2e}; runs "
           "bit-identical (the runner's witness)")
     assert np.all(err[mine] <= tol[mine]), worst
-    assert np.all(eri[~mine] == 0.0)
-    assert np.array_equal(eri, eri.T)
-    return eri
+    assert np.all(eri[~mine] == 0.0)  # above the diagonal too
+    return np.array(mirror(eri.tolist()))
 
 
 # ---------------------------------------------------------------------------
@@ -316,10 +327,8 @@ CO = ("co_ccpvtz_j", "co_ccpvtz_k")
 def _low(backend: str, basis, classes, label: str, request,
          tmp_path: Path) -> np.ndarray:
     tc = _toolchain(backend, request)
-    eri = build_on_card(classes, basis.n_ao, backend, tc, tmp_path,
-                        lowstack=True)
-    assert np.array_equal(eri, eri.T)
-    return eri
+    return build_on_card(classes, basis.n_ao, backend, tc, tmp_path,
+                         lowstack=True)
 
 
 def _f_class(backend: str, cls, request, tmp_path: Path) -> None:
@@ -390,7 +399,8 @@ def _libcint(backend: str, request, tmp_path: Path) -> None:
     sh, off = basis.shells, basis.offsets
     classes = eri_classes(basis)
     assert len(classes) == 55
-    eri = _low(backend, basis, classes, "hf", request, tmp_path)
+    eri = np.array(mirror(_low(backend, basis, classes, "hf", request,
+                               tmp_path).tolist()))
     pidx = np.array(pair_index(basis.n_ao))
     n_blocks = 0
     for name, fx in fxs.items():
@@ -437,7 +447,8 @@ def _co(backend: str, request, tmp_path: Path) -> None:
     classes = eri_classes(basis)
     assert max(max(c.am) for c in classes) == 3
     tc = _toolchain(backend, request)
-    eri = _low(backend, basis, classes, "co", request, tmp_path)
+    eri = np.array(mirror(_low(backend, basis, classes, "co", request,
+                               tmp_path).tolist()))
     J = coulomb_on_card(eri, fj.density, backend, tc, tmp_path)
     X, K = exchange_on_card(eri, fj.density, backend, tc, tmp_path)
     assert np.array_equal(X, np.array(exchange_packed(eri.tolist())))
@@ -465,3 +476,42 @@ def test_cuda_co_ccpvtz_j_and_k_low_stack_match_pyscf(request, tmp_path):
 @pytest.mark.high_l
 def test_hip_co_ccpvtz_j_and_k_low_stack_match_pyscf(request, tmp_path):
     _co("hip", request, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Part 5: row ranges of the lower triangle, through (ff|ff)
+# ---------------------------------------------------------------------------
+
+F_SPLIT = ((0, 57), (57, 131), (131, 210))  # F_BASIS: n_pp = 210
+
+
+def _ranges(backend: str, request, tmp_path: Path) -> None:
+    tc = _toolchain(backend, request)
+    assert n_packed(F_BASIS.n_ao) == F_SPLIT[-1][1]
+    every = eri_classes(F_BASIS)
+    binaries = build_steps(tc, backend, eri_steps(every, F_BASIS.n_ao),
+                           tmp_path, jobs=8)
+    for rows in F_SPLIT:
+        span = row_range(F_BASIS, rows)
+        steps = eri_steps(eri_classes(F_BASIS, rows), F_BASIS.n_ao,
+                          span=span)
+        poison = np.full(span[1:], np.nan)
+        outs = run_chain(binaries, steps, "eri", poison,
+                         tmp_path / f"rows{rows[0]}", runs=RUNS)
+        assert all(np.array_equal(outs[0], x, equal_nan=True)
+                   for x in outs[1:]), "runs differ"
+        worst = check_bound(outs[0], "f", None, rows=rows)
+        print(f"\n{backend} rows {rows}: {len(steps)} of {len(every)} "
+              f"classes, worst / bound {worst:.2e}; the rest still NaN")
+
+
+@pytest.mark.cuda
+@pytest.mark.gpu
+def test_cuda_row_ranges_through_ff_ff_match_the_host(request, tmp_path):
+    _ranges("cuda", request, tmp_path)
+
+
+@pytest.mark.hip
+@pytest.mark.gpu
+def test_hip_row_ranges_through_ff_ff_match_the_host(request, tmp_path):
+    _ranges("hip", request, tmp_path)

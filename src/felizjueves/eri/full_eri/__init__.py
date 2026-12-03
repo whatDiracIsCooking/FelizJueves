@@ -1,7 +1,9 @@
 """The full Cartesian AO ERI tensor, packed by AO pair; `J` and `K` as GEMVs.
 
-    full_eri.packed       host: the staging, the packed reference, pack / unpack
-    full_eri.kernel_eri   `Target.ERI`: one thread per shell-pair quartet,
+    full_eri.packed       host: the staging, the row range, the packed
+                          reference, pack / unpack
+    full_eri.kernel_eri   `Target.ERI`: a row range of the packed matrix's
+                          lower triangle, one thread per shell-pair quartet,
                           or, from f, the low-stack form (`n_a` threads
                           per quartet, no accumulator block)
     full_eri.kernel_kperm `X_pp`, the exchange-ordered matrix, from `ERI_pp`
@@ -15,12 +17,14 @@
                           shell quartet (from f, the low-stack form), no
                           symmetry
 
-A small-system path (`n_ao <= N_AO_MAX = 150`): the packed tensor is
-`n_pp^2` doubles, `n_pp = n_ao (n_ao + 1) / 2`, about 1 GB at the cap,
-and `X_pp` as much again.
+A small-system path: the packed tensor's triangle is about `n_pp^2 / 2`
+doubles, `n_pp = n_ao (n_ao + 1) / 2`, about 0.5 GB at `n_ao = 150`; each
+`kernel_eri` launch writes a contiguous row range of it with its int32
+bound per launch, so there is no cap on `n_ao` (`packed`, THE ROW RANGE).
+`kernel_kperm` and `kernel_gemv` take the whole symmetric `n_pp x n_pp`
+matrix (`packed.mirror` of the triangle), `X_pp` as much again.
 
 The dense layouts are the multi-GPU path: no symmetry and no packing, so
 `J = M_J vec(D)` and `K = M_K vec(D)` for any `D`, and each launch writes
-only a contiguous row block (the shells of `m`), its int32 bound per launch;
-there is no `N_AO_MAX` on it.
+only a contiguous row block (the shells of `m`), its int32 bound per launch.
 """
