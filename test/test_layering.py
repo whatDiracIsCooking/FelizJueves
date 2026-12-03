@@ -5658,9 +5658,12 @@ RULES |= {
         "(`e_fragment`) and `kernel_schwarz`'s liveness pass -- the "
         "exchange-ordered gather from its output, and the GEMV over either; "
         "and kernel_dense.py, `Target.ERI_DENSE`, the same contraction "
-        "(`kernel_eri`'s) under a dense J- or K-layout scatter",
+        "(`kernel_eri`'s) under a dense J- or K-layout scatter. The "
+        "spherical output (`seri_`, FreeBreakfast#2320) reads "
+        "`kernel_eri3.aux_harmonics`, the one solid-harmonic convention",
         ("spec", "=ir", "mmd.e_fragment", "plan", "mmd.recurrence",
-         "eri.kernel_schwarz", "eri.full_eri.kernel_eri"),
+         "eri.kernel_schwarz", "eri.full_eri.kernel_eri",
+         "eri.density_fit.kernel_eri3"),
         ao="`eri.full_eri.packed` (through `eri.eri`) is the witness the "
            "kernel is interpreted against: importing it shares ancestry "
            "with it (#20)",
@@ -5689,7 +5692,8 @@ RULE_OF |= {
 EDGES |= {k: frozenset(v) for k, v in {
     "eri.full_eri": (),
     "eri.full_eri.packed": ("ao.shell", "eri.eri", "eri.schwarz"),
-    "eri.full_eri.kernel_eri": ("eri.kernel_schwarz", "ir", "mmd.e_fragment",
+    "eri.full_eri.kernel_eri": ("eri.density_fit.kernel_eri3",
+                                "eri.kernel_schwarz", "ir", "mmd.e_fragment",
                                 "mmd.recurrence", "plan.dag", "plan.pipeline",
                                 "plan.schedule", "plan.targets", "spec"),
     "eri.full_eri.kernel_gemv": ("ir",),

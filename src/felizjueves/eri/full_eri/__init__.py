@@ -5,7 +5,9 @@
     full_eri.kernel_eri   `Target.ERI`: a row range of the packed matrix's
                           lower triangle, one thread per shell-pair quartet,
                           or, from f, the low-stack form (`n_a` threads
-                          per quartet, no accumulator block)
+                          per quartet, no accumulator block); with
+                          `spherical=True` every index in real solid
+                          harmonics (`seri_`, the low-stack form from d)
     full_eri.kernel_kperm `X_pp`, the exchange-ordered matrix, from `ERI_pp`
     full_eri.kernel_gemv  `J_pp = ERI_pp Dp` and `K_pp = X_pp Dp`, one thread
                           per packed pair

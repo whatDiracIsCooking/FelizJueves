@@ -16,6 +16,10 @@ The records and tasks are `eri.full_eri.packed.eri_classes`', the kernels
 by `emit/cuda.py` / `emit/hip.py` unchanged into `workdir` -- harness, in
 `test/`, not a second emitter.
 
+`spherical` builds the `seri_` kernels (`kernel_eri`, THE SPHERICAL
+OUTPUT) over `packed.eri_classes(..., spherical=True)`, `n_ao` then the
+spherical function count.
+
 `span` is a launch's `(row0, n_row, n_col)` (`packed.row_range`; None is
 every row, `(0, n_pp, n_pp)`): the kernels write that slab of the lower
 triangle, and `packed.mirror` of the whole one is the `ERI_pp` the permute
@@ -90,15 +94,19 @@ def _args(c: EriClass, n_ao: int, span: Span | None) -> dict:
 
 def eri_steps(classes: Sequence[EriClass], n_ao: int, *,
               lowstack: bool | None = None,
-              span: Span | None = None) -> list[Step]:
+              span: Span | None = None,
+              spherical: bool = False) -> list[Step]:
     """One launch per class in `classes`, every argument but `eri`;
-    `lowstack` is `build_eri_kernel`'s (None: each class's rule)."""
+    `lowstack` and `spherical` are `build_eri_kernel`'s (None: each
+    class's rule)."""
     steps = []
     for c in classes:
-        kern = kernel_eri.build_eri_kernel(c.am, lowstack=lowstack)
+        kern = kernel_eri.build_eri_kernel(c.am, lowstack=lowstack,
+                                           spherical=spherical)
         _check_signature(kern)
         grid, block = kernel_eri.launch_shape(
-            c.n_task, THREADS, rows=kernel_eri.task_threads(c.am, lowstack))
+            c.n_task, THREADS,
+            rows=kernel_eri.task_threads(c.am, lowstack, spherical))
         steps.append(Step(kern, grid, block, _args(c, n_ao, span)))
     return steps
 
@@ -142,15 +150,18 @@ def interpret_kperm(eri: np.ndarray, *, threads: int = 5) -> np.ndarray:
 def interpret(classes: Sequence[EriClass], n_ao: int, *,
               init: np.ndarray, threads: int = 3,
               lowstack: bool | None = None,
-              span: Span | None = None) -> np.ndarray:
+              span: Span | None = None,
+              spherical: bool = False) -> np.ndarray:
     """The slab of `span` from the interpreted kernels of `classes`, onto
     `init` (its shape the slab's: every subscript is bounds-checked)."""
     eri = init
     for c in classes:
         grid, block = kernel_eri.launch_shape(
-            c.n_task, threads, rows=kernel_eri.task_threads(c.am, lowstack))
+            c.n_task, threads,
+            rows=kernel_eri.task_threads(c.am, lowstack, spherical))
         eri = Interpreter(kernel_eri.build_eri_kernel(c.am,
-                                                      lowstack=lowstack),
+                                                      lowstack=lowstack,
+                                                      spherical=spherical),
                           launch=Launch(grid, block, 1), boys=boys).run(
             **_args(c, n_ao, span), eri=eri)[kernel_eri.OUT]
     return eri
@@ -170,11 +181,13 @@ def interpret_gemv(eri: np.ndarray, D, *, threads: int = 7) -> np.ndarray:
 def build_on_card(classes: Sequence[EriClass], n_ao: int, backend: str,
                   tc: Toolchain, workdir: Path, *,
                   lowstack: bool | None = None, span: Span | None = None,
-                  init: np.ndarray | None = None) -> np.ndarray:
+                  init: np.ndarray | None = None,
+                  spherical: bool = False) -> np.ndarray:
     """The slab of `span` of `classes` built on the card onto `init` (zero
     when None), the chain run `RUNS` times bit-identically. The caller
     holds the card (its device fixture)."""
-    steps = eri_steps(classes, n_ao, lowstack=lowstack, span=span)
+    steps = eri_steps(classes, n_ao, lowstack=lowstack, span=span,
+                      spherical=spherical)
     binaries = build_steps(tc, backend, steps, workdir, jobs=JOBS)
     _, n_row, n_col = _span(n_ao, span)
     if init is None:

@@ -982,6 +982,7 @@
    "one_electron.potential"
   ],
   "eri.full_eri.kernel_dense": [
+   "eri.density_fit.kernel_eri3",
    "eri.full_eri.kernel_eri",
    "eri.kernel_schwarz",
    "ir",
@@ -1004,6 +1005,7 @@
    "spec"
   ],
   "eri.full_eri.kernel_eri": [
+   "eri.density_fit.kernel_eri3",
    "eri.kernel_schwarz",
    "ir",
    "mmd.e_fragment",
@@ -1025,6 +1027,7 @@
    "spec"
   ],
   "eri.full_eri.kernel_gemv": [
+   "eri.density_fit.kernel_eri3",
    "eri.full_eri.kernel_eri",
    "eri.kernel_schwarz",
    "ir",
@@ -1047,6 +1050,7 @@
    "spec"
   ],
   "eri.full_eri.kernel_kperm": [
+   "eri.density_fit.kernel_eri3",
    "eri.full_eri.kernel_eri",
    "eri.kernel_schwarz",
    "ir",
