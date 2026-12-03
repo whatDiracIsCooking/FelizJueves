@@ -70,6 +70,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -446,9 +447,50 @@ def _ancestors() -> set[int]:
     return seen
 
 
+def _fd_holders(path: Path, pids: Iterable[int]) -> list[int]:
+    """Those of `pids` holding a flock on `path` through a descriptor of
+    their own: an fd that is the same file (os.path.samefile through
+    /proc/<pid>/fd, which stats the open file exactly as `path.stat()` does)
+    and whose /proc/<pid>/fdinfo entry has a granted FLOCK `lock:` line. A
+    flock belongs to the open file description, and fdinfo lists the locks
+    of that description alone, so the line means this descriptor holds it.
+
+    /proc/locks cannot answer this for the shell idiom
+    `exec {fd}>>"$path"; flock -n "$fd"` (devtools/lib.sh's, and
+    FreeBreakfast's with_gpu_card, #780): the lock is recorded against the
+    `flock` utility's pid, which exits at once, and /proc/locks then omits
+    the entry (fdinfo shows its pid as 0) -- while the shell's descriptor
+    still holds the lock for the whole run. Unreadable processes (another
+    user's) are skipped."""
+    found = []
+    for pid in pids:
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if not os.path.samefile(f"/proc/{pid}/fd/{fd}", path):
+                    continue
+                info = Path(f"/proc/{pid}/fdinfo/{fd}").read_text()
+            except OSError:
+                continue
+            if any(line.startswith("lock:") and " FLOCK " in line
+                   and "->" not in line for line in info.splitlines()):
+                found.append(pid)
+                break
+    return found
+
+
+def _all_pids() -> list[int]:
+    return [int(d) for d in os.listdir("/proc") if d.isdigit()]
+
+
 def lock_holders(path: Path) -> list[int]:
-    """Pids holding a flock on `path`, from /proc/locks (0 or less: a process
-    outside this pid namespace). Waiters (`->` lines) are not holders."""
+    """Pids holding a flock on `path`: /proc/locks (0 or less: a process
+    outside this pid namespace; waiters, `->` lines, are not holders), and
+    when it names none, every visible process's descriptors (_fd_holders),
+    which see a lock whose locking process has exited."""
     try:
         st = path.stat()
         table = Path("/proc/locks").read_text()
@@ -460,7 +502,15 @@ def lock_holders(path: Path) -> list[int]:
         f = line.split()
         if len(f) >= 6 and f[1] == "FLOCK" and f[5] == want:
             pids.append(int(f[4]))
-    return pids
+    return pids or _fd_holders(path, _all_pids())
+
+
+def held_by_this_run(path: Path) -> bool:
+    """Is `path`'s flock held by this process or an ancestor (the xdist
+    controller, or a `flock` wrapped around the run)? Asked of the
+    ancestors' own descriptors (_fd_holders), not of /proc/locks, whose pid
+    is the process that called flock(2) -- not the one holding the lock."""
+    return bool(_fd_holders(path, [os.getpid(), *_ancestors()]))
 
 
 def describe_holders(path: Path) -> str:
@@ -501,10 +551,10 @@ def take_card_lock(config: pytest.Config, backend: str) -> int | None:
                 break
             except BlockingIOError:
                 pass
-            holders = lock_holders(path)
-            if set(holders) & _ancestors():
+            if held_by_this_run(path):
                 os.close(fd)
                 return None
+            holders = lock_holders(path)
             if os.environ.get("PYTEST_XDIST_WORKER") and any(
                     _ppid(h) == os.getppid() for h in holders):
                 pytest.fail(

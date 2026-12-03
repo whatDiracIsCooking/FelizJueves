@@ -21,6 +21,7 @@ import fcntl
 import fnmatch
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import conftest
@@ -237,3 +238,74 @@ def test_the_tiers_offer_device_selection(script) -> None:
     text = (REPO / "devtools" / script).read_text()
     assert "--device N|auto" in text  # in the usage header
     assert "--device)" in text        # and parsed
+
+
+# --- an ancestor's hold (#780) ------------------------------------------------
+#
+# FreeBreakfast's with_gpu_card (and lib.sh's own gpu_take_card) holds the
+# card through `exec {fd}>>"$path"; flock -n "$fd"`: the shell keeps the
+# descriptor, but the lock was taken by the `flock` utility, which exits at
+# once. /proc/locks then omits the entry (its pid maps to 0), so matching it
+# against the ancestors found nothing and a wrapped pytest waited forever.
+# Here a bash parent holds the lock that way and runs a Python child, which
+# must see the hold as its run's; and a non-ancestor holding it the same way
+# must still be named as the holder, not as "no holder visible".
+
+_ASK = (
+    "import sys; sys.path[:0] = [{test!r}, {src!r}]; import conftest; "
+    "from pathlib import Path; p = Path({path!r}); "
+    "print(conftest.held_by_this_run(p), conftest.lock_holders(p))"
+)
+
+
+def _under_shell(path: Path, lock: bool) -> str:
+    """Run _ASK in Python under a bash that opens `path` the way
+    with_gpu_card does, and flocks it when `lock`. The child gets the
+    descriptor closed (`{fd}>&-`), as a closing launcher would, so only the
+    ancestor's own descriptor is left to find; `; exit $?` keeps bash from
+    exec-ing the child in its place, which would leave no ancestor."""
+    ask = _ASK.format(test=str(REPO / "test"), src=str(REPO / "src"),
+                      path=str(path))
+    py = subprocess.list2cmdline([sys.executable, "-c", ask])
+    take = ' && flock -n "$fd"' if lock else ""
+    done = subprocess.run(
+        ["bash", "-c", f'exec {{fd}}>>"{path}"{take} && {py} {{fd}}>&-; exit $?'],
+        capture_output=True, text=True, check=True, cwd=REPO)
+    return done.stdout
+
+
+def test_an_ancestor_shells_flock_is_this_runs(tmp_path) -> None:
+    lock = tmp_path / "card.lock"
+    out = _under_shell(lock, True)
+    held, holders = out.split(" ", 1)
+    assert held == "True", out
+    assert holders.strip() != "[]", "the shell's hold is named as a holder"
+
+
+def test_a_non_ancestors_flock_is_not_this_runs(tmp_path) -> None:
+    lock = tmp_path / "card.lock"
+    holder = subprocess.Popen(
+        ["bash", "-c", f'exec {{fd}}>>"{lock}" && flock -n "$fd" && '
+         'echo held && exec sleep 30'], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert not conftest.held_by_this_run(lock)
+        assert holder.pid in conftest.lock_holders(lock)
+        fd = os.open(lock, os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert conftest.lock_holders(lock) == []
+
+
+def test_an_unlocked_open_descriptor_is_no_hold(tmp_path) -> None:
+    """An ancestor that merely has the file open (a waiter's descriptor, or
+    a released one) does not hold it."""
+    lock = tmp_path / "card.lock"
+    out = _under_shell(lock, False)
+    assert out.split(" ", 1)[0] == "False", out
