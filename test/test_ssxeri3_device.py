@@ -14,6 +14,11 @@ THE BOUND, the issue's and test_kernel_ssxeri3.py's: `|X_dev - X_interp|
 by ulps (test_xeri3_device.py's `1e-13`), well inside it. Every slot the
 cells do not own keeps the sentinel; the stores are plain and each slot is
 one thread's, so the `RUNS` runs are BIT-IDENTICAL.
+
+THE BLOCK-SHARED TOWER (#779, `shared`): the same case in that form over
+compact tables, the whole block of `THREADS` on the cell, each slot still
+one item's (`kernel_xeri3.slot_classes`): the same bound, sentinel and
+bit-identical runs.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ SENTINEL = 7.25
 COMPILE_BUDGET_S = 300.0  # the user's per-compile budget (#613)
 
 
-def _run(backend: str, request, tmp_path: Path) -> None:
+def _run(backend: str, request, tmp_path: Path, shared: bool) -> None:
     tc = _toolchain(backend, request)
     basis, aux = _ladder_bases(CLS)
     n_ao, n_blk = n_spherical(basis), n_spherical(aux)
@@ -55,7 +60,8 @@ def _run(backend: str, request, tmp_path: Path) -> None:
     grid, block = launch_shape(len(keep), THREADS)
     arrs = to_spherical(xeri3_arrays(cls, basis, aux, NUCLEI, keep),
                         basis, aux)
-    steps = [Step(build_xeri3_kernel(CLS, spherical=True), grid, block,
+    steps = [Step(build_xeri3_kernel(CLS, spherical=True, compact=shared,
+                                     shared=shared), grid, block,
                   {**arrs, "n_cell": len(keep), "n_bra_rec": cls.n_bra_rec,
                    "n_aux_rec": cls.n_aux_rec, "n_ao": n_ao,
                    "n_blk": n_blk, "aux0": 0})]
@@ -64,13 +70,16 @@ def _run(backend: str, request, tmp_path: Path) -> None:
                        timeout=COMPILE_BUDGET_S)
     got = run_chain(bins, steps, "X", X0, tmp_path / "runs", runs=RUNS)
     want, ran = run_xeri3(basis, aux, NUCLEI, boys=boys, classes={CLS},
-                          spherical=True, X=X0.copy())
+                          spherical=True, X=X0.copy(), compact=shared,
+                          shared=shared, threads=THREADS,
+                          lanes=THREADS if shared else 1)
     assert ran == (CLS,)
     mask = owned(basis, aux, CLS)
     scale = float(np.abs(want[:, mask]).max())
     errs = [float(np.abs(x[:, mask] - want[:, mask]).max() / scale)
             for x in got]
-    print(f"\n{backend} {xeri3_name(CLS, spherical=True)}: |X_dev - "
+    print(f"\n{backend} {xeri3_name(CLS, spherical=True)} shared={shared}"
+          ": |X_dev - "
           f"X_interp| / max|X| per run {errs}; bit-identical "
           f"{all(np.array_equal(got[0], x) for x in got)}")
     assert scale > 0
@@ -81,6 +90,9 @@ def _run(backend: str, request, tmp_path: Path) -> None:
 
 
 _PARAM = [by_l(CLS, sum(CLS) + 1, id=xeri3_name(CLS, spherical=True))]
+# the per-thread form, and THE BLOCK-SHARED TOWER (#779) over compact tables
+FORMS = pytest.mark.parametrize("shared", [False, True],
+                                ids=["per_thread", "shared"])
 
 
 def test_the_case_is_a_scripted_pick() -> None:
@@ -90,12 +102,16 @@ def test_the_case_is_a_scripted_pick() -> None:
 @pytest.mark.cuda
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", _PARAM)
-def test_cuda_ssxeri3_matches_the_interpreter(cls, request, tmp_path) -> None:
-    _run("cuda", request, tmp_path)
+@FORMS
+def test_cuda_ssxeri3_matches_the_interpreter(cls, shared, request,
+                                            tmp_path) -> None:
+    _run("cuda", request, tmp_path, shared)
 
 
 @pytest.mark.hip
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", _PARAM)
-def test_hip_ssxeri3_matches_the_interpreter(cls, request, tmp_path) -> None:
-    _run("hip", request, tmp_path)
+@FORMS
+def test_hip_ssxeri3_matches_the_interpreter(cls, shared, request,
+                                            tmp_path) -> None:
+    _run("hip", request, tmp_path, shared)

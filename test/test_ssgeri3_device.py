@@ -17,6 +17,11 @@ THE BOUND, test_grad_df_device.py's `DEV_TOL`: `|G_dev - G_interp| <=
 no reassociation) with its own `exp` and Boys, which differ by ulps, and
 its atomics reorder the adds. The `RUNS` runs are compared with the
 witness each.
+
+THE BLOCK-SHARED TOWER (#779, `shared`): the same case in that form over
+compact tables, the whole block of `THREADS` on the cell, against its own
+interpretation at that block and warp width (its sums' order), the same
+bound.
 """
 
 from __future__ import annotations
@@ -44,11 +49,12 @@ SEED = 766
 COMPILE_BUDGET_S = 300.0  # the user's per-compile budget (#613)
 
 
-def _kernel():
-    return build_geri3_kernel(CLS, lowstack=True, spherical=True)
+def _kernel(shared: bool = False):
+    return build_geri3_kernel(CLS, lowstack=True, spherical=True,
+                              compact=shared, shared=shared)
 
 
-def _run(backend: str, request, tmp_path: Path) -> None:
+def _run(backend: str, request, tmp_path: Path, shared: bool) -> None:
     tc = _toolchain(backend, request)
     basis, aux = _ladder_bases(CLS)
     n_ao, n_aux = n_spherical(basis), n_spherical(aux)
@@ -58,7 +64,7 @@ def _run(backend: str, request, tmp_path: Path) -> None:
                                               (n_ao, n_ao, n_aux))
     grid, block = launch_shape(cls.n_cell, THREADS)
     arrs = to_spherical(eri3_arrays(cls, basis, aux, NUCLEI), basis, aux)
-    steps = [Step(_kernel(), grid, block,
+    steps = [Step(_kernel(shared), grid, block,
                   {**arrs, "M": gam, "n_cell": cls.n_cell,
                    "n_bra_rec": cls.n_bra_rec, "n_aux_rec": cls.n_aux_rec,
                    "n_ao": n_ao, "n_aux": n_aux, "n_atom": len(NUCLEI)})]
@@ -67,17 +73,24 @@ def _run(backend: str, request, tmp_path: Path) -> None:
                        timeout=COMPILE_BUDGET_S)
     got = run_chain(bins, steps, "G", G0, tmp_path / "runs", runs=RUNS)
     want, ran = run_eri3(basis, aux, NUCLEI, gam, boys=boys, classes={CLS},
-                         lowstack=True, spherical=True)
+                         lowstack=True, spherical=True, compact=shared,
+                         shared=shared, threads=THREADS,
+                         lanes=THREADS if shared else 1)
     assert ran == (CLS,)
     scale = float(np.abs(want).max())
     errs = [float(np.abs(g - want).max() / scale) for g in got]
-    print(f"\n{backend} {geri3_name(CLS, spherical=True)}: |G_dev - "
+    print(f"\n{backend} {geri3_name(CLS, spherical=True)} shared={shared}"
+          ": |G_dev - "
           f"G_interp| / max|G| per run {errs}")
     assert scale > 0
     assert max(errs) <= DEV_TOL
 
 
 _PARAM = [by_l(CLS, sum(CLS) + 1, id=geri3_name(CLS, spherical=True))]
+# the low-stack form, and THE BLOCK-SHARED TOWER (#779) over compact tables
+# against its own interpretation at the same block and warp
+FORMS = pytest.mark.parametrize("shared", [False, True],
+                                ids=["lowstack", "shared"])
 
 
 def test_the_case_reads_global_tables() -> None:
@@ -89,12 +102,16 @@ def test_the_case_reads_global_tables() -> None:
 @pytest.mark.cuda
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", _PARAM)
-def test_cuda_ssgeri3_matches_the_interpreter(cls, request, tmp_path) -> None:
-    _run("cuda", request, tmp_path)
+@FORMS
+def test_cuda_ssgeri3_matches_the_interpreter(cls, shared, request,
+                                            tmp_path) -> None:
+    _run("cuda", request, tmp_path, shared)
 
 
 @pytest.mark.hip
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", _PARAM)
-def test_hip_ssgeri3_matches_the_interpreter(cls, request, tmp_path) -> None:
-    _run("hip", request, tmp_path)
+@FORMS
+def test_hip_ssgeri3_matches_the_interpreter(cls, shared, request,
+                                            tmp_path) -> None:
+    _run("hip", request, tmp_path, shared)

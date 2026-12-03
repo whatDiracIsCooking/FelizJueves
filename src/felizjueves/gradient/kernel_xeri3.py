@@ -96,6 +96,27 @@ within 0.78 eps of `|c| |X| |c|ᵀ |c|ᵀ` (gate 16), only the cells' slots
 written, and over a strict aux block
 (test/test_kernel_eri3_deriv_spherical.py).
 
+THE BLOCK-SHARED TOWER (#779), opt-in (`shared=True`, over compact tables
+only): `kernel_geri3`'s, the launch and `X` contract unchanged. The block
+takes its cells one at a time: it zeroes the cell's slots (strided, then a
+`Barrier`), and per record pair one thread forms the tower and the aux
+tables and another, on a bra record's first pair, the compact bra tables,
+into SHARED memory (`kernel_geri3.block_pairs`); the pair's elements are
+split into ITEMS that own disjoint slots -- per (aux-row class, bra-row
+class, ket-row class) of `slot_classes`, the classes no harmonic slot spans
+(each Cartesian row its own class, the ket rows one class, in the Cartesian
+output; the parity classes of the solid harmonics, at most four an `l`, in
+the spherical one) -- each walking its rows in the per-thread order. Every
+slot so takes the same updates in the same order, pair after pair across
+the barriers: BITWISE the per-thread form
+(test/test_kernel_eri3_block_shared.py). A class's rows are read from I32
+tables `{kernel}_cls{q,a,b}_off/idx` in global memory where a class holds
+more than one row. Standalone nvcc 13.0 `sm_86`, device-linked:
+`ssxeri3_448` 23,536 -> 7,632 B of stack (16,248 B shared),
+`ssxeri3_447` 21,120 -> 5,664 B, `ssxeri3_348` 17,896 -> 4,680 B; hipcc
+7.2.4 `gfx1200` scratch 20,384 -> 4,528 B at (gg|8). At (gg|8) a pair has
+64 items (4 x 4 x 4 classes) in the spherical output.
+
 ROUND-OFF, NOT BITWISE, against `host_df.eri3_ip1` (the same rule on the AO
 side, the plan's MILD DAG against `reference.pq`).
 
@@ -118,16 +139,23 @@ from __future__ import annotations
 from felizjueves.eri.density_fit.kernel_metric import S_AUX
 from felizjueves.gradient.kernel_geri3 import (
     AUX_TABLES,
+    BLOCK_NOTE,
     R_ARRAY,
     U_ARRAY,
     ToSpherical,
+    block_cells,
+    block_pairs,
     bra_tables,
+    cartesian_of,
     geri3_plan,
+    slot_classes,
 )
 from felizjueves.gradient.kernel_gmetric import center_cols, launch_shape, tower
 from felizjueves.ir import (
     Assign,
+    Barrier,
     Call,
+    Const,
     Decl,
     Expr,
     Factor,
@@ -142,6 +170,7 @@ from felizjueves.ir import (
     Note,
     Param,
     Scalar,
+    Space,
     Stmt,
     Var,
 )
@@ -157,6 +186,7 @@ from felizjueves.spec import Operator, Spec, Target, lever_provenance
 
 __all__ = [
     "build_xeri3_kernel",
+    "slot_classes",
     "launch_shape",
     "xeri3_name",
     "xeri3_spec",
@@ -240,14 +270,20 @@ def _csr(tabs: ToSpherical, l: int, row: Expr, tag: str,  # noqa: E741
 def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
                        name: str | None = None,
                        compact: bool = False,
+                       shared: bool = False,
                        spherical: bool = False) -> Kernel:
     """The uncontracted three-center d1 kernel of one class (module
     docstring). `cls` is an uncontracted d1 `Target.ERI3` `Spec` or `(la,
     lb, lP)`. `compact=True` stores the bra tables COMPACT, `t <= i + j`
     only (`kernel_geri3.bra_tables`, #1265): bitwise the same values.
+    `shared=True` is THE BLOCK-SHARED TOWER (#779, module docstring),
+    over compact tables only: bitwise the per-thread form.
     `spherical=True` writes `X` in real solid harmonics on all three
     indices (module docstring, THE SPHERICAL OUTPUT, `ssxeri3_`)."""
     la, lb, lP = _class(cls)
+    if shared and not compact:
+        raise ValueError(f"{xeri3_name((la, lb, lP))}: the block-shared "
+                         "tower is over compact tables")
     name = name or xeri3_name((la, lb, lP), spherical=spherical)
     tabs = ToSpherical(name)
     Lab = la + lb
@@ -307,7 +343,8 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         return (Decl(value, Scalar.F64, init=v),
                 *_csr(tabs, la, Var("ra"), f"sa{side}{k}", over_a))
 
-    def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+    def u_rows(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+        """`rq` and `U` of the aux row `q`."""
         def u_of(t: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
             def r_at(tau: tuple[Expr, Expr, Expr]) -> Expr:
                 return Index(R_ARRAY, (ef.hermite_index(tuple(
@@ -315,45 +352,6 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
             return (*ef.rolled_center_sum(lP, q, r_at, "u", tag="c",
                                           arrays=AUX_TABLES),
                     Assign(Index(U_ARRAY, (ef.hermite_index(t),)), Var("u")))
-
-        def row(a: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
-            def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
-                out: list[Stmt] = [
-                    Decl("rb", Scalar.I32, init=ef.cartesian_index("b"))]
-                for side, ab, two in (("A", a, "ea2"), ("B", b, "eb2")):
-                    side_out: list[Stmt] = []
-                    for k in range(3):
-                        def moved(by: int, ab=ab, k=k) -> tuple[Expr, ...]:
-                            step = (_iadd(ab[k], Lit(1)) if by > 0
-                                    else _c(Fn.SUB, ab[k], Lit(1)))
-                            return tuple(step if d == k else ab[d]
-                                         for d in range(3))
-                        up, lo = moved(1), moved(-1)
-                        ra_, rb_ = (up, b) if side == "A" else (a, up)
-                        la_, lb_ = (lo, b) if side == "A" else (a, lo)
-                        hi, dn = f"h{side}{k}", f"l{side}{k}"
-                        side_out += [
-                            *e_sum(la + 1, lb + 1, ra_, rb_,
-                                             u_read, hi, tag=f"p{side}{k}"),
-                            Decl(dn, Scalar.F64, init=Lit(0.0)),
-                            If(_c(Fn.LT, Lit(0), ab[k]), (
-                                *e_sum(la + 1, lb + 1, la_, lb_,
-                                                 u_read, f"m{side}{k}",
-                                                 tag=f"q{side}{k}"),
-                                Assign(Var(dn), _mul(ab[k],
-                                                     Var(f"m{side}{k}"))),
-                            )),
-                            *store(k, side, _mul(Var("w"), _c(
-                                Fn.SUB, _mul(Var(two), Var(hi)),
-                                Var(dn)))),
-                        ]
-                    if side == "B" and la == lb:
-                        out.append(If(Var("differ"), tuple(side_out)))
-                    else:
-                        out += side_out
-                return tuple(out)
-            return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
-                    ef.cartesian_loops(lb, ("bx", "by", "bz"), elem, tag="b"))
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
@@ -365,14 +363,59 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
                  "2 alpha E^{a+1_k,b} - a_k E^{a-1_k,b}), X[k, n, m] likewise "
                  "on b; X = -dA (nabla), (-1)^|tau| = "
                  f"(-1)^{lP} on every live tau"),
-            ef.cartesian_loops(la, ("ax", "ay", "az"), row, tag="a"),
         )
+
+    def row(a: tuple[Expr, Expr, Expr], b_loop=None) -> tuple[Stmt, ...]:
+        def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+            out: list[Stmt] = [
+                Decl("rb", Scalar.I32, init=ef.cartesian_index("b"))]
+            for side, ab, two in (("A", a, "ea2"), ("B", b, "eb2")):
+                side_out: list[Stmt] = []
+                for k in range(3):
+                    def moved(by: int, ab=ab, k=k) -> tuple[Expr, ...]:
+                        step = (_iadd(ab[k], Lit(1)) if by > 0
+                                else _c(Fn.SUB, ab[k], Lit(1)))
+                        return tuple(step if d == k else ab[d]
+                                     for d in range(3))
+                    up, lo = moved(1), moved(-1)
+                    ra_, rb_ = (up, b) if side == "A" else (a, up)
+                    la_, lb_ = (lo, b) if side == "A" else (a, lo)
+                    hi, dn = f"h{side}{k}", f"l{side}{k}"
+                    side_out += [
+                        *e_sum(la + 1, lb + 1, ra_, rb_,
+                               u_read, hi, tag=f"p{side}{k}"),
+                        Decl(dn, Scalar.F64, init=Lit(0.0)),
+                        If(_c(Fn.LT, Lit(0), ab[k]), (
+                            *e_sum(la + 1, lb + 1, la_, lb_,
+                                   u_read, f"m{side}{k}",
+                                   tag=f"q{side}{k}"),
+                            Assign(Var(dn), _mul(ab[k],
+                                                 Var(f"m{side}{k}"))),
+                        )),
+                        *store(k, side, _mul(Var("w"), _c(
+                            Fn.SUB, _mul(Var(two), Var(hi)),
+                            Var(dn)))),
+                    ]
+                if side == "B" and la == lb:
+                    out.append(If(Var("differ"), tuple(side_out)))
+                else:
+                    out += side_out
+            return tuple(out)
+        loop = ((ef.cartesian_loops(lb, ("bx", "by", "bz"), elem, tag="b"),)
+                if b_loop is None else b_loop(elem))
+        return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
+                *loop)
+
+    def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+        return (*u_rows(q),
+                ef.cartesian_loops(la, ("ax", "ay", "az"), row, tag="a"))
 
     aux_binds: dict[str, Expr] = {n: Var(n) for n in AUX_TABLES}
     if ef.HALF_INV_ZETA in fP.binds:
         aux_binds[ef.HALF_INV_ZETA] = _c(Fn.DIV, Lit(0.5), Var("aq"))
-    ket_body: tuple[Stmt, ...] = (
-        Decl("aq", Scalar.F64, init=Index("alpha", (ik,))),
+    aq = Decl("aq", Scalar.F64, init=Index("alpha", (ik,)))
+    w_decl = Decl("w", Scalar.F64, init=_mul(Var("sb"), Index(S_AUX, (ik,))))
+    pair_tower: tuple[Stmt, ...] = (
         *(Decl(nm, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
                                        Index("A", (ik, Lit(d)))))
           for d, nm in enumerate(PQ_PARAMS)),
@@ -383,12 +426,15 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
              f"{lP},0) at L + 1 = {L1}, the targets no U reads dropped, each "
              "live one stored into R as it forms"),
         *tw,
-        Note("the aux record's single-center E, per axis: "
-             "e_fragment.center_tables_fragment, inlined"),
+    )
+    aux_note = Note("the aux record's single-center E, per axis: "
+                    "e_fragment.center_tables_fragment, inlined")
+    ket_body: tuple[Stmt, ...] = (
+        aq, *pair_tower, aux_note,
         *(Decl(n, Scalar.F64, (Lit(ef.center_table_extent(lP)),))
           for n in AUX_TABLES),
         Inline(fP, aux_binds),
-        Decl("w", Scalar.F64, init=_mul(Var("sb"), Index(S_AUX, (ik,)))),
+        w_decl,
         ef.cartesian_loops(lP, ("qx", "qy", "qz"), per_q, tag="q"),
     )
     bra_binds: dict[str, Expr] = {ef.ZETA: Var("ze"),
@@ -398,16 +444,20 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
     for d in range(3):
         bra_binds[Factor.pa(d).name_in_kernel] = Index("XPA", (ib, Lit(d)))
         bra_binds[Factor.pb(d).name_in_kernel] = Index("XPB", (ib, Lit(d)))
-    bra_body: tuple[Stmt, ...] = (
+    bra_head: tuple[Stmt, ...] = (
         Decl("ze", Scalar.F64, init=Index("zeta_ab", (ib,))),
         *(Decl(f"P{d}", Scalar.F64, init=Index("P", (ib, Lit(d))))
           for d in range(3)),
         Decl("sb", Scalar.F64, init=Index("s_ab", (ib,))),
         Decl("ea2", Scalar.F64, init=_mul(Lit(2.0), Index("ea_bra", (ib,)))),
         Decl("eb2", Scalar.F64, init=_mul(Lit(2.0), Index("eb_ket", (ib,)))),
-        Note(f"the undressed per-axis E^{{ij}}_t, i <= {la + 1}, j <= "
-             f"{lb + 1}: one index above the class on each side, for the "
-             "derivative rule (e_fragment.axis_tables_fragment)"),
+    )
+    tables_note = Note(f"the undressed per-axis E^{{ij}}_t, i <= {la + 1}, "
+                       f"j <= {lb + 1}: one index above the class on each "
+                       "side, for the derivative rule "
+                       "(e_fragment.axis_tables_fragment)")
+    bra_body: tuple[Stmt, ...] = (
+        *bra_head, tables_note,
         *(Decl(n, Scalar.F64, (Lit(n_tab),)) for n in ef.AXIS_ARRAYS),
         Inline(fB, bra_binds),
         Note("the aux records of the cell"),
@@ -428,7 +478,7 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         differ = (Note(DIAGONAL), Decl("differ", Scalar.I32, init=_c(
             Fn.ADD, _c(Fn.LT, Var("oa"), Var("ob")),
             _c(Fn.LT, Var("ob"), Var("oa")))),)
-    per_cell: tuple[Stmt, ...] = (
+    cell_head: tuple[Stmt, ...] = (
         Decl("b0", Scalar.I32, init=Index("ab_rec0", (cell,))),
         Decl("b1", Scalar.I32, init=Index("ab_rec1", (cell,))),
         Decl("p0", Scalar.I32, init=Index("p_rec0", (cell,))),
@@ -438,6 +488,9 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         Note("the aux shell's first column in the block: off_p - aux0"),
         Decl("pc", Scalar.I32, init=_c(Fn.SUB, Index("off_p", (cell,)),
                                        Var("aux0"))),
+    )
+    per_cell: tuple[Stmt, ...] = (
+        *cell_head,
         *differ,
         Note(OWNED),
         zero,
@@ -446,6 +499,14 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         Note("the bra records of the cell's shell pair, serially"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
     )
+    if shared:
+        return _shared_kernel(
+            name, (la, lb, lP), spherical, tabs, n_tab, nA, nB, nP,
+            bra_head=bra_head, tables=(tables_note, Inline(fB, bra_binds)),
+            pair_head=(aq, w_decl),
+            pair=(*pair_tower, aux_note, Inline(fP, aux_binds)),
+            u_rows=u_rows, row=row, x_at=x_at, differ=differ,
+            cell_head=cell_head)
     body: tuple[Stmt, ...] = (
         Note(f"the uncontracted d1 three-center integrals, class (la, lb, "
              f"lP) = ({la}, {lb}, {lP}): X[k, m, n, P - aux0] = (nabla_k m n"
@@ -496,3 +557,126 @@ def _params() -> tuple[Param, ...]:
         Param("X", Scalar.F64, array=True, intent=Intent.OUT,
               shape=(Lit(3), nao, nao, nblk)),
     )
+
+
+def _members(tag: str, l: int, classes: tuple[tuple[int, ...], ...],  # noqa: E741
+             cls: Expr, names: tuple[str, str, str], kernel: str,
+             consts: list[Const], body) -> tuple[Stmt, ...]:
+    """`body(row)` for each Cartesian row of `cartesians(l)` in the class
+    `cls` of `classes` (`slot_classes`), ascending: one row (`cls` itself)
+    when every class is one row, the whole `cartesian_loops` nest when there
+    is one class, else a loop over the class's rows read from the I32 tables
+    `{kernel}_cls{tag}_off` / `_idx` (global memory, #766), appended to
+    `consts`. Each row's components are the I32 locals `names`, its index
+    `e_fragment.cartesian_index(tag)`."""
+    comps = tuple(Var(n) for n in names)
+    if all(len(c) == 1 for c in classes):
+        return (*cartesian_of(tag, l, cls, names), *body(comps))
+    if len(classes) == 1:
+        return (ef.cartesian_loops(l, names, body, tag=tag),)
+    off, idx = [0], []
+    for c in classes:
+        idx += c
+        off.append(len(idx))
+    t_off = Const(f"{kernel}_cls{tag}_off", Scalar.I32, tuple(off),
+                  global_memory=True)
+    t_idx = Const(f"{kernel}_cls{tag}_idx", Scalar.I32, tuple(idx),
+                  global_memory=True)
+    consts += [t_off, t_idx]
+    m = Var(f"{tag}_m")
+    return (For(m.name, Index(t_off.name, (cls,)),
+                Index(t_off.name, (_iadd(cls, Lit(1)),)), Lit(1), (
+                    Decl(f"{tag}_r", Scalar.I32, init=Index(t_idx.name, (m,))),
+                    *cartesian_of(tag, l, Var(f"{tag}_r"), names),
+                    *body(comps))),)
+
+
+def _shared_kernel(name: str, am: tuple[int, int, int], spherical: bool,
+                   tabs: ToSpherical, n_tab: int, nA: int, nB: int, nP: int,
+                   *, bra_head, tables, pair_head, pair, u_rows, row, x_at,
+                   differ, cell_head) -> Kernel:
+    """THE BLOCK-SHARED TOWER (#779, module docstring): the per-thread
+    form's statements, its bra tables, tower and aux tables in shared memory
+    (`kernel_geri3.block_pairs`), its cells taken by the whole block in turn
+    (`kernel_geri3.block_cells`), and each pair's elements split into items
+    that own disjoint slots (`slot_classes` of the aux row, the bra row and,
+    spherical, the ket row), so every slot takes the same updates in the
+    same order: bitwise the per-thread form."""
+    la, lb, lP = am
+    Lab = la + lb
+    L1 = Lab + lP + 1
+    consts: list[Const] = []
+    cq, ca = slot_classes(lP, spherical), slot_classes(la, spherical)
+    cb = (slot_classes(lb, True) if spherical
+          else (tuple(range(len(ef.cartesians(lb)))),))
+    n_inner = len(ca) * len(cb)
+    split = (Decl("it_a", Scalar.I32, init=_c(Fn.DIV, Var("it_i"),
+                                               Lit(len(cb)))),
+             Decl("it_b", Scalar.I32, init=_c(Fn.SUB, Var("it_i"), _mul(
+                 Var("it_a"), Lit(len(cb))))))
+
+    def b_loop(elem) -> tuple[Stmt, ...]:
+        return _members("b", lb, cb, Var("it_b"), ("bx", "by", "bz"), name,
+                        consts, elem)
+
+    def per_q(q):
+        return (*u_rows(q),
+                *_members("a", la, ca, Var("it_a"), ("ax", "ay", "az"), name,
+                          consts, lambda a: row(a, b_loop)))
+
+    item = (
+        Note("the item (aux-row class, bra-row class[, ket-row class]) = "
+             "(it_o, it_a[, it_b]): every element of its rows, whose slots "
+             "no other item reaches (slot_classes), in the per-thread "
+             "form's order"),
+        *split,
+        *_members("q", lP, cq, Var("it_o"), ("qx", "qy", "qz"), name, consts,
+                  per_q),
+    )
+    lane, width = Call(Fn.THREAD_X), Call(Fn.BLOCK_DIM_X)
+    if spherical:
+        nA, nB, nP = 2 * la + 1, 2 * lb + 1, 2 * lP + 1
+    zm, zn = _iadd(Var("oa"), Var("za")), _iadd(Var("ob"), Var("zb"))
+    zcol = _iadd(Var("pc"), Var("zq"))
+    zero = (
+        For("zt", lane, Lit(nA * nB * nP), width, (
+            Decl("za", Scalar.I32, init=_c(Fn.DIV, Var("zt"), Lit(nB * nP))),
+            Decl("zr", Scalar.I32, init=_c(Fn.SUB, Var("zt"), _mul(
+                Var("za"), Lit(nB * nP)))),
+            Decl("zb", Scalar.I32, init=_c(Fn.DIV, Var("zr"), Lit(nP))),
+            Decl("zq", Scalar.I32, init=_c(Fn.SUB, Var("zr"), _mul(
+                Var("zb"), Lit(nP)))),
+            *(Assign(x_at(k, m_, n_, zcol), Lit(0.0))
+              for k in range(3) for m_, n_ in ((zm, zn), (zn, zm))),
+        )),
+        Barrier(),
+    )
+    per_cell = (
+        *cell_head, *differ, Note(OWNED),
+        Note("the cell's slots zeroed by the block, then a barrier"),
+        *zero,
+        *block_pairs(Lit(len(cq) * n_inner), n_inner, bra_head, pair_head,
+                     tables, pair, item),
+    )
+    shared = tuple(Decl(n, Scalar.F64, (Lit(k),), Space.SHARED)
+                   for n, k in ((*((a, n_tab) for a in ef.AXIS_ARRAYS),
+                                 *((a, ef.center_table_extent(lP))
+                                   for a in AUX_TABLES),
+                                 (R_ARRAY, len(hermite_targets(L1))))))
+    body: tuple[Stmt, ...] = (
+        Note(f"the uncontracted d1 three-center integrals, class (la, lb, "
+             f"lP) = ({la}, {lb}, {lP}): X[k, m, n, P - aux0] = (nabla_k m n"
+             "|P), libcint's int3c2e_ip1, over the cells of one aux block "
+             "(felizjueves.gradient.kernel_xeri3)"),
+        Note(lever_provenance(UNCONTRACTED)),
+        *((Note(SPHERICAL),) if spherical else ()),
+        Note("the aux centre is the caller's: (mn|nabla_k P) = -X[k, m, n, "
+             "P] - X[k, n, m, P] (translational invariance)"),
+        Note(BLOCK_NOTE),
+        Note("launch: one thread per (AO shell pair, aux shell) cell, as "
+             "the per-thread form; the block takes its cells in turn"),
+        *shared,
+        Decl(U_ARRAY, Scalar.F64, (Lit(len(hermite_targets(Lab + 1))),)),
+        *block_cells(per_cell),
+    )
+    return Kernel(name, _params(), body, (*tabs.consts(), *consts))

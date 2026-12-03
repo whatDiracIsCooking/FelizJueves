@@ -357,6 +357,18 @@ and (g|i), (h|h) 15,968 / 18,200 B. Every low-stack unit is at most
 interpreted through (ff|i); nvcc- and hipcc-compiled at (ff|i); stand-alone
 `sm_86` (ff|i) `geri3` 13,792 -> 11,600 B, `xeri3` 13,536 -> 11,280 B;
 timed on the RX 9060 XT only, 0.87-1.01x the dense form.
+**BLOCK-SHARED TOWER, opt-in** (#779, `shared=True` over compact tables,
+the low-stack `geri3` and any `xeri3`, either Gamma / output): the
+per-thread launch, the block taking its cells in turn with the tower, aux
+and bra tables in shared memory (`gradient.md`); `xeri3` **bitwise** the
+per-thread form, `geri3` round-off (at most 10.1 eps of the split-centre
+scale through (ff|i)), interpreted to L = 4 on the contracted bases and at
+(df|g), (ff|i) on the ladder (`test_kernel_eri3_block_shared.py`);
+`sm_86` stack at (gg|8) `ssgeri3` 24,496 -> 8,816 B, `ssxeri3` 23,536 ->
+7,632 B (`gfx1200` 21,264 -> 5,280 / 20,384 -> 4,528 B); **on both
+cards** (RTX 3080, RX 9060 XT) at `ssgeri3_123` / `ssxeri3_033` against
+the interpreter; timed once at (gg|8), slower than compact except
+`ssgeri3` at 16 cells (`gradient.md`).
 **SPHERICAL-GAMMA INPUT** (`spherical=True`, `ssgeri3_`, either form):
 `M` in solid harmonics on all three indices, each cell carrying its block
 to the Cartesian weights by `aux_harmonics` (docs/implementation/
