@@ -113,8 +113,13 @@ def test_f0_is_the_error_function() -> None:
 
 
 def test_fm_at_zero_is_the_closed_form() -> None:
-    for m in range(0, 40):
-        assert boys(m, 0.0) == pytest.approx(1.0 / (2 * m + 1), rel=1e-14)
+    # `boys` returns the definition itself at T = 0, bit for bit on every
+    # platform (module docstring, "T = 0: THE DEFINITION", #769); the
+    # quadrature is still held to it at the converged bar.
+    for m in range(0, M_MAX + 1):
+        assert boys(m, 0.0) == 1.0 / (2 * m + 1)
+        assert quadrature(m, 0.0) == pytest.approx(1.0 / (2 * m + 1),
+                                                   rel=1e-14)
 
 
 def test_kummer_series_agrees_with_the_other_closed_forms() -> None:
