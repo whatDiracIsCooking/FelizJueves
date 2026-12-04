@@ -115,11 +115,13 @@ def test_the_vendors_differ_only_in_the_prologue() -> None:
     assert h.split("\n")[2] == "#include <hip/hip_runtime.h>"
 
 
-def test_the_stores_are_plain_into_x_with_no_atomic_or_shared() -> None:
+def test_the_stores_add_into_x_atomically_with_no_shared() -> None:
+    """#2535: every store into `X` is an `atomicAdd` (the caller zeroes
+    `X`, so a cell may be launched as sub-cells); no `X[...] =`."""
     for backend in BACKEND:
         text = _text((1, 1, 1), backend)
-        assert "X[" in text
-        assert "atomicAdd" not in text and "__shared__" not in text
+        assert "atomicAdd(&X[" in text and "__shared__" not in text
+        assert not re.search(r"^\s*X\[[^;]*\]\s*=", text, re.MULTILINE)
 
 
 # --- the CLI path -------------------------------------------------------------

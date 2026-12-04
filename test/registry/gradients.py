@@ -165,6 +165,10 @@ TESTS = {
     # ssxeri3_033 on the ladder bases against the interpreter (#762).
     "test/test_ssxeri3_device.py::test_X_ssxeri3_matches_the_interpreter":
         Classes("mmd", "eri3", 1),
+    # ssxeri3_010 on the geri3 bases, each cell as its sub-cells (#2535),
+    # against the interpreter over the whole cells.
+    "test/test_ssxeri3_device.py::test_X_ssxeri3_sub_cells_match_the_whole_cells":
+        Classes("mmd", "eri3", 1),
     # ssgeri3_123 low-stack, its tables in global memory (#766), against
     # the interpreter.
     "test/test_ssgeri3_device.py::test_X_ssgeri3_matches_the_interpreter":

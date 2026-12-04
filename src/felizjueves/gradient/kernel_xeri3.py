@@ -46,8 +46,16 @@ n_blk < 2^31`.
 
 THE SCATTER. A cell is an AO shell pair `i <= j` crossed with one aux
 shell. It owns the slots `(m, n)` and `(n, m)` for `m` in shell `i`, `n` in
-shell `j`, every aux function of its shell, and no other cell writes them,
-so the stores are plain (no atomic). Per element `(a, b, q)` of a staged
+shell `j`, every aux function of its shell. It ADDS into them with
+`AtomicAdd` (#2535), into an `X` the CALLER ZEROES first, so a cell may be
+launched as several SUB-CELLS, each a sub-range of its bra records
+(`ab_rec0 .. ab_rec1`) and of its aux records (`p_rec0 .. p_rec1`) with
+every other field copied: the record sums are linear, and each sub-cell
+adds its share (`gpu_layer.md`'s "Deep contractions" in the workspace,
+the split that cuts a deep contraction across threads). Launched whole,
+each slot is one thread's and its adds run in that thread's order, so a
+run is still deterministic; split, the order of a slot's adds is the
+card's. Per element `(a, b, q)` of a staged
 cell it writes `(m, n)` = `(oa + a, ob + b)` with the `dA` rule and `(n,
 m)` with the `dB` rule; a cell staged SWAPPED needs no flag, the rows
 follow the staged order. A DIAGONAL shell pair (`oa == ob`, `la == lb`)
@@ -64,7 +72,6 @@ rolled sums over them, `[t + tau]^(0)` by the plan's tower for the quartet
 no density is held, so the stack is `kernel_geri3`'s low-stack one less the
 weights. Per cell:
 
-    X slots of the cell = 0
     per bra record:   Ex Ey Ez = axis_tables_fragment(la + 1, lb + 1)
       per aux record: R = the tower; Cx Cy Cz = center_tables_fragment(lP)
         per aux row q:  U[t] = SUM_tau R[t + tau] E^q_tau
@@ -73,8 +80,8 @@ weights. Per cell:
                         X[k, n, m, q] likewise on b (not on a diagonal pair)
 
 `w = s_ab s_aux`, the sign `(-1)^{lP}` of every live `tau` then the `-` of
-`nabla`. The slots accumulate in global memory over the records (each is one
-thread's own), so the kernel ZEROES THEM ITSELF first; the caller need not.
+`nabla`, folded into `w`. The slots accumulate in global memory over the
+records by `AtomicAdd`; the kernel never zeroes them, the caller does.
 
 THE SPHERICAL OUTPUT (`spherical=True`, `ssxeri3_{la}{lb}{lP}`): `X` in
 real solid harmonics on all three indices, `X[k, mu, nu, m - aux0]`, with
@@ -88,7 +95,7 @@ c^lP[m][q] x`, `c^l` `kernel_eri3.aux_harmonics(l)` (the `ssperi3_`
 convention), each sum rolled over `kernel_geri3.ToSpherical`'s CSR tables
 (`{kernel}_sc{l}_*`, named after the kernel) and read straight at s and p,
 where the table is the identity. The slots are still the cell's own (the
-harmonics of its shells), zeroed first, plain stores; a diagonal pair's dA
+harmonics of its shells), added into atomically; a diagonal pair's dA
 slots alone are every Cartesian slot of the block, so carried they are
 every harmonic slot. Interpreted against this kernel's Cartesian `X`
 carried on the host, `c X cᵀ cᵀ`, every class at `la + lb + lP <= 4`
@@ -98,24 +105,27 @@ written, and over a strict aux block
 
 THE BLOCK-SHARED TOWER (#779), opt-in (`shared=True`, over compact tables
 only): `kernel_geri3`'s, the launch and `X` contract unchanged. The block
-takes its cells one at a time: it zeroes the cell's slots (strided, then a
-`Barrier`), and per record pair one thread forms the tower and the aux
-tables and another, on a bra record's first pair, the compact bra tables,
-into SHARED memory (`kernel_geri3.block_pairs`); the pair's elements are
-split into ITEMS that own disjoint slots -- per (aux-row class, bra-row
-class, ket-row class) of `slot_classes`, the classes no harmonic slot spans
-(each Cartesian row its own class, the ket rows one class, in the Cartesian
-output; the parity classes of the solid harmonics, at most four an `l`, in
-the spherical one) -- each walking its rows in the per-thread order. Every
-slot so takes the same updates in the same order, pair after pair across
-the barriers: BITWISE the per-thread form
-(test/test_kernel_eri3_block_shared.py). A class's rows are read from I32
-tables `{kernel}_cls{q,a,b}_off/idx` in global memory where a class holds
-more than one row. Standalone nvcc 13.0 `sm_86`, device-linked:
-`ssxeri3_448` 23,536 -> 7,632 B of stack (16,248 B shared),
+takes its cells one at a time, and per record pair one thread forms the
+tower and the aux tables and another, on a bra record's first pair, the
+compact bra tables, into SHARED memory (`kernel_geri3.block_pairs`); the
+pair's elements are split into ITEMS that own disjoint slots -- per
+(aux-row class, bra-row class, ket-row class) of `slot_classes`, the
+classes no harmonic slot spans (each Cartesian row its own class, the ket
+rows one class, in the Cartesian output; the parity classes of the solid
+harmonics, at most four an `l`, in the spherical one) -- each walking its
+rows in the per-thread order. Every slot so takes the same updates in the
+same order, pair after pair across the barriers: BITWISE the per-thread
+form over whole cells (test/test_kernel_eri3_block_shared.py). A class's
+rows are read from I32 tables `{kernel}_cls{q,a,b}_off/idx` in global
+memory where a class holds more than one row. Standalone nvcc 13.0 `sm_86`,
+device-linked: `ssxeri3_448` 23,536 -> 7,632 B of stack (16,248 B shared),
 `ssxeri3_447` 21,120 -> 5,664 B, `ssxeri3_348` 17,896 -> 4,680 B; hipcc
 7.2.4 `gfx1200` scratch 20,384 -> 4,528 B at (gg|8). At (gg|8) a pair has
 64 items (4 x 4 x 4 classes) in the spherical output.
+With the `AtomicAdd` stores (#2535), each unit compiled alone (`-c`):
+`ssxeri3_448` 23,232 B compact, 7,392 B shared, `ssxeri3_447` 21,040 /
+6,880 B (nvcc 13.0 `sm_86`); hipcc 7.2.4 `gfx1200` scratch 20,400 /
+4,512 B at (gg|8): no form's stack grew.
 
 ROUND-OFF, NOT BITWISE, against `host_df.eri3_ip1` (the same rule on the AO
 side, the plan's MILD DAG against `reference.pq`).
@@ -124,7 +134,8 @@ side, the plan's MILD DAG against `reference.pq`).
             zeta_ab[n_bra_rec]  P XPA XPB[n_bra_rec, 3]  s_ab  ea_bra  eb_ket
             A[n_aux_rec, 3]  alpha[n_aux_rec]  s_aux[n_aux_rec]
             ab_rec0 ab_rec1 p_rec0 p_rec1 off_a off_b off_p [n_cell]  (I32)
-            X[3, n_ao, n_ao, n_blk]  (OUT, the cells' slots overwritten)
+            X[3, n_ao, n_ao, n_blk]  (OUT, the cells' slots AtomicAdd-ed
+                                      into; the caller zeroes them)
 
 The arrays are `Eri3Class.arrays()`' (`s` as `s_aux`) plus
 `host_df.eri3_records`' exponents; `kernel_geri3`'s, less `M`, `G`, the
@@ -153,7 +164,7 @@ from felizjueves.gradient.kernel_geri3 import (
 from felizjueves.gradient.kernel_gmetric import center_cols, launch_shape, tower
 from felizjueves.ir import (
     Assign,
-    Barrier,
+    AtomicAdd,
     Call,
     Const,
     Decl,
@@ -197,9 +208,10 @@ CELL = "cell"  # one thread per (AO shell pair, aux shell) of the block
 BRA = "ib"  # the bra record, serial
 KET = "ik"  # the aux record, serial inside the bra
 
-OWNED = ("a cell owns its (m, n) and (n, m) slots over its aux shell's "
-         "columns and no other cell writes them: plain stores, no atomic; "
-         "they accumulate over the records in X itself, zeroed here first")
+OWNED = ("AtomicAdd: a cell's (m, n) and (n, m) slots over its aux shell's "
+         "columns accumulate over its records in X itself, which the caller "
+         "zeroes; a cell launched as sub-cells (sub-ranges of its bra and aux "
+         "records) adds each sub-cell's share into the same slots")
 SPHERICAL = (
     "SPHERICAL OUTPUT: X is in real solid harmonics on all three indices, "
     "at spherical off_a, off_b, off_p, aux0, n_ao and n_blk; each Cartesian "
@@ -293,8 +305,9 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
     fP = ef.center_tables_fragment(lP)
     nA, nB, nP = (len(ef.cartesians(x)) for x in (la, lb, lP))
     # X = -dA, and dA carries (-1)^{lP}: an odd class adds, an even one
-    # subtracts.
-    acc = Fn.ADD if lP % 2 == 1 else Fn.SUB
+    # subtracts, by a negated weight `w` (exact, so the values are the
+    # plain stores' bit for bit).
+    negate = lP % 2 == 0
     cell, ib, ik = Var(CELL), Var(BRA), Var(KET)
     targets = frozenset(_plus(t, tau) for t in hermite_targets(Lab + 1)
                         for q in ef.cartesians(lP)
@@ -317,7 +330,7 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
             m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
             col = _iadd(Var("pc"), Var("rq"))
             dst = x_at(k, m, n, col) if side == "A" else x_at(k, n, m, col)
-            return (Assign(dst, _c(acc, dst, v)),)
+            return (AtomicAdd(dst, v),)
         value = f"x{side}{k}"
 
         def times(c: Expr | None, v: Expr) -> Expr:
@@ -338,7 +351,7 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
             m, n = _iadd(Var("oa"), mu), _iadd(Var("ob"), nu)
             col = _iadd(Var("pc"), mp)
             dst = x_at(k, m, n, col) if side == "A" else x_at(k, n, m, col)
-            yield Assign(dst, _c(acc, dst, times(cq, Var(f"xb{side}{k}"))))
+            yield AtomicAdd(dst, times(cq, Var(f"xb{side}{k}")))
 
         return (Decl(value, Scalar.F64, init=v),
                 *_csr(tabs, la, Var("ra"), f"sa{side}{k}", over_a))
@@ -358,11 +371,11 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
             Note("U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  "this aux row, for every |t| <= la + lb + 1: once per (t, q)"),
             ef.hermite_loops(Lab + 1, u_of, tag="h"),
-            Note(f"per element (a, b, q): X[k, m, n] {'+' if lP % 2 else '-'}"
-                 "= w SUM_t (dA_k E^{ab})_t U[t] (the Cartesian rule, "
+            Note("per element (a, b, q): X[k, m, n] += w SUM_t "
+                 "(dA_k E^{ab})_t U[t] (the Cartesian rule, "
                  "2 alpha E^{a+1_k,b} - a_k E^{a-1_k,b}), X[k, n, m] likewise "
-                 "on b; X = -dA (nabla), (-1)^|tau| = "
-                 f"(-1)^{lP} on every live tau"),
+                 "on b, by AtomicAdd; X = -dA (nabla), (-1)^|tau| = "
+                 f"(-1)^{lP} on every live tau, in w"),
         )
 
     def row(a: tuple[Expr, Expr, Expr], b_loop=None) -> tuple[Stmt, ...]:
@@ -414,7 +427,9 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
     if ef.HALF_INV_ZETA in fP.binds:
         aux_binds[ef.HALF_INV_ZETA] = _c(Fn.DIV, Lit(0.5), Var("aq"))
     aq = Decl("aq", Scalar.F64, init=Index("alpha", (ik,)))
-    w_decl = Decl("w", Scalar.F64, init=_mul(Var("sb"), Index(S_AUX, (ik,))))
+    w_abs = _mul(Var("sb"), Index(S_AUX, (ik,)))
+    w_decl = Decl("w", Scalar.F64,
+                  init=_c(Fn.SUB, Lit(0.0), w_abs) if negate else w_abs)
     pair_tower: tuple[Stmt, ...] = (
         *(Decl(nm, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
                                        Index("A", (ik, Lit(d)))))
@@ -463,16 +478,6 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         Note("the aux records of the cell"),
         For(KET, Var("p0"), Var("p1"), Lit(1), ket_body),
     )
-    zi, zj, zq = Var("za"), Var("zb"), Var("zq")
-    zm, zn = _iadd(Var("oa"), zi), _iadd(Var("ob"), zj)
-    zcol = _iadd(Var("pc"), zq)
-    if spherical:  # the cell's harmonic slots
-        nA, nB, nP = 2 * la + 1, 2 * lb + 1, 2 * lP + 1
-    zero = For("za", Lit(0), Lit(nA), Lit(1), (
-        For("zb", Lit(0), Lit(nB), Lit(1), (
-            For("zq", Lit(0), Lit(nP), Lit(1), tuple(
-                Assign(x_at(k, m_, n_, zcol), Lit(0.0))
-                for k in range(3) for m_, n_ in ((zm, zn), (zn, zm)))),)),))
     differ: tuple[Stmt, ...] = ()
     if la == lb:
         differ = (Note(DIAGONAL), Decl("differ", Scalar.I32, init=_c(
@@ -493,7 +498,6 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         *cell_head,
         *differ,
         Note(OWNED),
-        zero,
         *(Decl(n, Scalar.F64, (Lit(len(hermite_targets(x))),))
           for n, x in ((R_ARRAY, L1), (U_ARRAY, Lab + 1))),
         Note("the bra records of the cell's shell pair, serially"),
@@ -501,11 +505,11 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
     )
     if shared:
         return _shared_kernel(
-            name, (la, lb, lP), spherical, tabs, n_tab, nA, nB, nP,
+            name, (la, lb, lP), spherical, tabs, n_tab,
             bra_head=bra_head, tables=(tables_note, Inline(fB, bra_binds)),
             pair_head=(aq, w_decl),
             pair=(*pair_tower, aux_note, Inline(fP, aux_binds)),
-            u_rows=u_rows, row=row, x_at=x_at, differ=differ,
+            u_rows=u_rows, row=row, differ=differ,
             cell_head=cell_head)
     body: tuple[Stmt, ...] = (
         Note(f"the uncontracted d1 three-center integrals, class (la, lb, "
@@ -592,9 +596,9 @@ def _members(tag: str, l: int, classes: tuple[tuple[int, ...], ...],  # noqa: E7
 
 
 def _shared_kernel(name: str, am: tuple[int, int, int], spherical: bool,
-                   tabs: ToSpherical, n_tab: int, nA: int, nB: int, nP: int,
-                   *, bra_head, tables, pair_head, pair, u_rows, row, x_at,
-                   differ, cell_head) -> Kernel:
+                   tabs: ToSpherical, n_tab: int, *, bra_head, tables,
+                   pair_head, pair, u_rows, row, differ,
+                   cell_head) -> Kernel:
     """THE BLOCK-SHARED TOWER (#779, module docstring): the per-thread
     form's statements, its bra tables, tower and aux tables in shared memory
     (`kernel_geri3.block_pairs`), its cells taken by the whole block in turn
@@ -633,28 +637,8 @@ def _shared_kernel(name: str, am: tuple[int, int, int], spherical: bool,
         *_members("q", lP, cq, Var("it_o"), ("qx", "qy", "qz"), name, consts,
                   per_q),
     )
-    lane, width = Call(Fn.THREAD_X), Call(Fn.BLOCK_DIM_X)
-    if spherical:
-        nA, nB, nP = 2 * la + 1, 2 * lb + 1, 2 * lP + 1
-    zm, zn = _iadd(Var("oa"), Var("za")), _iadd(Var("ob"), Var("zb"))
-    zcol = _iadd(Var("pc"), Var("zq"))
-    zero = (
-        For("zt", lane, Lit(nA * nB * nP), width, (
-            Decl("za", Scalar.I32, init=_c(Fn.DIV, Var("zt"), Lit(nB * nP))),
-            Decl("zr", Scalar.I32, init=_c(Fn.SUB, Var("zt"), _mul(
-                Var("za"), Lit(nB * nP)))),
-            Decl("zb", Scalar.I32, init=_c(Fn.DIV, Var("zr"), Lit(nP))),
-            Decl("zq", Scalar.I32, init=_c(Fn.SUB, Var("zr"), _mul(
-                Var("zb"), Lit(nP)))),
-            *(Assign(x_at(k, m_, n_, zcol), Lit(0.0))
-              for k in range(3) for m_, n_ in ((zm, zn), (zn, zm))),
-        )),
-        Barrier(),
-    )
     per_cell = (
         *cell_head, *differ, Note(OWNED),
-        Note("the cell's slots zeroed by the block, then a barrier"),
-        *zero,
         *block_pairs(Lit(len(cq) * n_inner), n_inner, bra_head, pair_head,
                      tables, pair, item),
     )

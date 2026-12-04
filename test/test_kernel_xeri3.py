@@ -30,8 +30,13 @@ THE WITNESSES, three:
   the host contracted per class (`slow`, ~1 min).
 
 THE BLOCK. A launch over a strict subset of the cells of a strict subset of
-the aux shells writes those cells' slots of the block's columns and leaves
-every other entry of `X` as it was passed in.
+the aux shells adds into those cells' slots of the block's columns, which
+the caller zeroes, and leaves every other entry of `X` as it was passed in.
+
+THE SUB-CELLS (#2535). Every store is an `AtomicAdd`, so a cell launched
+as sub-cells, sub-ranges of its bra and of its aux records, sums to the
+whole cell's `X` within `TOL` of `max|X|`: the same record terms, added in
+another order.
 
 `L` for the tier cut is `la + lb + lP + 1`, the Hermite order the
 derivative reaches: up to 3 fast, 4 and above `slow`.
@@ -60,7 +65,7 @@ from felizjueves.gradient.kernel_xeri3 import (
     xeri3_name,
     xeri3_spec,
 )
-from felizjueves.ir import AtomicAdd, Intent, Raw, walk
+from felizjueves.ir import Assign, AtomicAdd, Index, Intent, Raw, walk
 from felizjueves.reference.boys import boys
 from felizjueves.reference.pq import pq
 from felizjueves.spec import Engine, Operator, Spec, Target
@@ -162,12 +167,7 @@ def test_an_aux_block_over_a_subset_of_its_cells_writes_those_alone() -> None:
     aux0 = AUX.offsets[block.start]
     n_blk = sum(AUX.shells[n].n_cart for n in block)
     sentinel = 7.25
-    X0 = np.full((3, BASIS.n_ao, BASIS.n_ao, n_blk), sentinel)
-    X, ran = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes=classes,
-                       aux_shells=block, cells=cells, X=X0.copy())
-    assert ran
-    want = _host(BASIS, AUX, cells)[..., aux0:aux0 + n_blk]
-    owned = np.zeros(X.shape, dtype=bool)
+    owned = np.zeros((3, BASIS.n_ao, BASIS.n_ao, n_blk), dtype=bool)
     off, aoff = BASIS.offsets, AUX.offsets
     for i, j, n in cells:
         si, sj, sn = BASIS.shells[i], BASIS.shells[j], AUX.shells[n]
@@ -175,6 +175,11 @@ def test_an_aux_block_over_a_subset_of_its_cells_writes_those_alone() -> None:
         q = slice(off[j], off[j] + sj.n_cart)
         p = slice(aoff[n] - aux0, aoff[n] - aux0 + sn.n_cart)
         owned[:, m, q, p] = owned[:, q, m, p] = True
+    X0 = np.where(owned, 0.0, sentinel)  # the caller zeroes the cells' slots
+    X, ran = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes=classes,
+                       aux_shells=block, cells=cells, X=X0)
+    assert ran
+    want = _host(BASIS, AUX, cells)[..., aux0:aux0 + n_blk]
     assert np.all(X[~owned] == sentinel)
     _close(X[owned], want[owned], float(np.abs(want).max()), "the block")
 
@@ -350,10 +355,48 @@ def test_the_parameters_and_the_one_output() -> None:
     assert [q.name for q in k.params if q.intent is Intent.OUT] == ["X"]
 
 
-def test_no_atomic_and_no_raw_escape_hatch() -> None:
-    for cls in ((0, 0, 0), (1, 1, 1), (1, 2, 3)):
-        nodes = list(walk(build_xeri3_kernel(cls).body))
-        assert not any(isinstance(s, (AtomicAdd, Raw)) for s in nodes)
+def test_every_store_into_x_is_an_atomic_add_and_no_raw_escape_hatch(
+        ) -> None:
+    """#2535: the kernel adds into `X` and never zeroes or assigns it, in
+    every form, so a cell may be launched as sub-cells."""
+    for cls in ((0, 0, 0), (1, 1, 1), (1, 2, 3), (2, 2, 4)):
+        for kw in ({}, {"compact": True}, {"compact": True, "shared": True},
+                   {"spherical": True},
+                   {"compact": True, "shared": True, "spherical": True}):
+            nodes = list(walk(build_xeri3_kernel(cls, **kw).body))
+            assert not any(isinstance(s, Raw) for s in nodes)
+            assert not any(isinstance(s, Assign) and isinstance(s.dst, Index)
+                           and s.dst.array == "X" for s in nodes), (cls, kw)
+            assert any(isinstance(s, AtomicAdd) and s.dst.array == "X"
+                       for s in nodes), (cls, kw)
+
+
+# AUX's s shell has two records, so lP = 0 splits both ranges
+SPLIT_CASES = [(0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 2, 0), (2, 2, 0)]
+
+
+@pytest.mark.parametrize("spherical", [False, True], ids=["cart", "sph"])
+@pytest.mark.parametrize("form", ["thread", "shared"])
+@pytest.mark.parametrize("cls", SPLIT_CASES, ids=_id)
+def test_a_cell_split_into_sub_cells_sums_to_the_whole_cell(
+        cls, form, spherical) -> None:
+    """THE SUB-CELLS: every cell's bra and aux records cut in two (up to
+    four sub-cells a cell) against the cells launched whole."""
+    kw = {"compact": True, "shared": True, "threads": 8, "lanes": 4} \
+        if form == "shared" else {}
+    whole, ran = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
+                           spherical=spherical, **kw)
+    assert ran == (cls,)
+    by = {(c.la, c.lb, c.lP): c for c in eri3_classes(BASIS, AUX)}
+    k = by[cls]
+    nb = np.subtract(k.ab_rec1, k.ab_rec0)
+    na = np.subtract(k.p_rec1, k.p_rec0)
+    assert (nb > 1).any() and (na > 1).any(), "nothing to split"
+    got, _ = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
+                       spherical=spherical, split=2, **kw)
+    scale = float(np.abs(whole).max())
+    assert scale > 0
+    _close(got, whole, scale, f"{_id(cls)} {form} sph={spherical} split")
 
 
 def test_the_staging_reaches_swapped_and_diagonal_cells() -> None:

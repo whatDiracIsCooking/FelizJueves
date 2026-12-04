@@ -9,8 +9,9 @@ per backend:
 
 - `whole`: one block of every aux shell, every cell;
 - `block`: a STRICT SUBSET, the aux shells 1..n-2 and every other cell of
-  them, into an `X` filled with a sentinel -- the cells' slots must be the
-  host's and every other entry the sentinel, untouched.
+  them, into an `X` whose cells' slots the caller zeroes (#2535: the
+  kernel adds into them) and every other entry a sentinel -- the cells'
+  slots must be the host's and every other entry the sentinel, untouched.
 
 PART 2 (`slow` + `high_l`), THE LADDER THROUGH (ff|i): the aux-i
 witness's system (`manifest.df_gradient`, `prim_spd_f` with l = 0..6 aux
@@ -21,8 +22,8 @@ one program per aux `l`, each compile under the user's 300 s budget
 THE BOUND, stated before any run: `|X_dev - X_host| <= DEV_TOL max|X|`,
 `DEV_TOL = 1e-13`, test_grad_df_device.py's: the interpreted kernel is
 within 16 eps of the host (test_kernel_xeri3.py), and the card's `exp` and
-Boys differ by ulps. The stores are plain and each slot is one thread's, so
-the `RUNS` runs must be BIT-IDENTICAL (no atomic reorders an add).
+Boys differ by ulps. Each slot is one thread's, its `AtomicAdd`s in that
+thread's order, so the `RUNS` runs must be BIT-IDENTICAL.
 
 NOT RUN ON A CARD: the session that wrote this file had none. Its compile
 twins (`test_*_xeri3_program_compiles`: Part 1's block runners built, no
@@ -126,10 +127,10 @@ def _run(backend: str, request, tmp_path: Path, system: str, shells: range,
     basis, aux, nuclei = _h2o() if system == "h2o" else _auxi()
     steps, cells, aux0, n_blk = _launch(basis, aux, nuclei, shells,
                                         every=every, lP=lP)
-    X0 = np.full((3, basis.n_ao, basis.n_ao, n_blk), SENTINEL)
+    owned = _owned(basis, aux, cells, aux0, n_blk)
+    X0 = np.where(owned, 0.0, SENTINEL)  # the caller zeroes the cells' slots
     bins = build_steps(tc, backend, steps, tmp_path, timeout=timeout)
     got = run_chain(bins, steps, "X", X0, tmp_path / "runs", runs=RUNS)
-    owned = _owned(basis, aux, cells, aux0, n_blk)
     want = _host(system)[..., aux0:aux0 + n_blk]
     scale = float(np.abs(want[owned]).max())
     errs = [float(np.abs(x[owned] - want[owned]).max() / scale) for x in got]
