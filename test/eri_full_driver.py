@@ -1,6 +1,7 @@
 """The packed full ERI, and `J` and `K` by GEMV over it, built ON A CARD.
 
-    eri_steps(classes, n_ao, span=None)               -> [Step]
+    eri_steps(classes, n_ao, span=None, split=None)   -> [Step]
+    split_pairs(args, size)                           -> args, sub-pairs
     gemv_step(n_pp, eri, Dp)                          -> Step
     kperm_step(eri)                                   -> Step
     interpret(classes, n_ao, *, init, span=None)      -> the slab, interpreted
@@ -12,13 +13,21 @@
     scatter_steps(basis, passes, rows=None, spherical=True) -> [Step]
     interpret_scatter(basis, passes, *, init, rows=None, spherical=True)
                                                       -> the slab, interpreted
+    zeroed(basis, keep=None, rows=None, spherical=False) -> the slab handed in
+    lower(basis, rows)                                -> the scatter's slab
+
+THE SLAB HANDED IN. The kernels add into `eri` (`kernel_eri`, THE
+ACCUMULATION), so a caller zeroes what they write: `zeroed` is the slab
+with the elements the classes in `keep` own zero and every other one NaN,
+`lower` the scatter's, every element of the range's lower triangle zero
+and the rest NaN. An element written without being owned, or above the
+diagonal, comes back NaN.
 
 THE SCATTER PASSES (FreeBreakfast#2322): a slab's passes (`packed.Pass`,
 `G_PASSES`, `X_PASSES`) are one launch per class of each pass's
 `packed.scatter_classes`, in order, the slab carried from launch to launch
 and from pass to pass; the kernels are `kernel_eri.build_scatter_kernel`'s,
-one per class whatever the pass (term, scale and store or add are its
-arguments).
+one per class whatever the pass (term and scale are its arguments).
 
 The records and tasks are `eri.full_eri.packed.eri_classes`', the kernels
 `kernel_eri.build_eri_kernel`'s, `kernel_kperm.build_kperm_kernel`'s and
@@ -37,9 +46,9 @@ and the GEMV take.
 
 ON THE SHARED RUNNER (#649): one runner per class's unit, one launch per
 class, one thread per task, the slab carried from class to class. Every
-element is owned by one task and written by a plain store, so the chain
-runs `RUNS` times and every run must be bit-identical to the
-first; the permute and the GEMV are one thread per column and
+element is owned by one task and added into by one thread in its own
+order, so the chain runs `RUNS` times and every run must be bit-identical
+to the first; the permute and the GEMV are one thread per column and
 bit-reproducible too. `K` is the same GEMV kernel over `X_pp`.
 """
 
@@ -60,6 +69,7 @@ from felizjueves.eri.full_eri.packed import (
     Pass,
     n_functions,
     n_packed,
+    owned,
     pack_density,
     pair_index,
     pair_of,
@@ -106,22 +116,63 @@ def _args(c: EriClass, n_ao: int, span: Span | None) -> dict:
             "pidx": np.asarray(pair_index(n_ao), dtype=np.int32)}
 
 
+def split_pairs(args: dict, size: int) -> dict:
+    """`args` (`_args`') with every shell pair launched as SUB-PAIRS
+    (FreeBreakfast#2538): its record range cut into near-equal ranges of at
+    most `size` records, each a pair-table row with the pair's offsets, and
+    each task named once per sub-pair of its bra and of its ket, its roles
+    copied (`kernel_eri`, THE ACCUMULATION)."""
+    out = dict(args)
+    first = {}
+    for side, (r0, r1, o0, o1) in (("b", ("brec0", "brec1", "off_a", "off_b")),
+                                   ("k", ("krec0", "krec1", "off_c", "off_d"))):
+        rows, starts = [], []
+        for p in range(len(args[r0])):
+            a, b = int(args[r0][p]), int(args[r1][p])
+            starts.append(len(rows))
+            for part in np.array_split(np.arange(a, b), -(-(b - a) // size)):
+                rows.append((int(part[0]), int(part[-1]) + 1,
+                             int(args[o0][p]), int(args[o1][p])))
+        starts.append(len(rows))
+        first[side] = starts
+        for j, k in enumerate((r0, r1, o0, o1)):
+            out[k] = np.array([r[j] for r in rows], dtype=np.int32)
+        out[f"n_{side}pair"] = len(rows)
+    sub = [(t, i, j) for t in range(len(args["task_bra"]))
+           for i in range(first["b"][args["task_bra"][t]],
+                          first["b"][args["task_bra"][t] + 1])
+           for j in range(first["k"][args["task_ket"][t]],
+                          first["k"][args["task_ket"][t] + 1])]
+    out["task_bra"] = np.array([i for _, i, _ in sub], dtype=np.int32)
+    out["task_ket"] = np.array([j for _, _, j in sub], dtype=np.int32)
+    if "task_role" in args:
+        out["task_role"] = np.asarray(args["task_role"])[
+            [t for t, _, _ in sub]].astype(np.int32)
+    out["n_task"] = len(sub)
+    return out
+
+
 def eri_steps(classes: Sequence[EriClass], n_ao: int, *,
               lowstack: bool | None = None,
               span: Span | None = None,
-              spherical: bool = False) -> list[Step]:
+              spherical: bool = False,
+              split: int | None = None) -> list[Step]:
     """One launch per class in `classes`, every argument but `eri`;
     `lowstack` and `spherical` are `build_eri_kernel`'s (None: each
-    class's rule)."""
+    class's rule); `split`, sub-pairs of at most that many records
+    (`split_pairs`)."""
     steps = []
     for c in classes:
         kern = kernel_eri.build_eri_kernel(c.am, lowstack=lowstack,
                                            spherical=spherical)
         _check_signature(kern)
+        args = _args(c, n_ao, span)
+        if split is not None:
+            args = split_pairs(args, split)
         grid, block = kernel_eri.launch_shape(
-            c.n_task, THREADS,
+            args["n_task"], THREADS,
             rows=kernel_eri.task_threads(c.am, lowstack, spherical))
-        steps.append(Step(kern, grid, block, _args(c, n_ao, span)))
+        steps.append(Step(kern, grid, block, args))
     return steps
 
 
@@ -165,19 +216,24 @@ def interpret(classes: Sequence[EriClass], n_ao: int, *,
               init: np.ndarray, threads: int = 3,
               lowstack: bool | None = None,
               span: Span | None = None,
-              spherical: bool = False) -> np.ndarray:
+              spherical: bool = False,
+              split: int | None = None) -> np.ndarray:
     """The slab of `span` from the interpreted kernels of `classes`, onto
-    `init` (its shape the slab's: every subscript is bounds-checked)."""
+    `init` (its shape the slab's: every subscript is bounds-checked);
+    `split`, `eri_steps`'."""
     eri = init
     for c in classes:
+        args = _args(c, n_ao, span)
+        if split is not None:
+            args = split_pairs(args, split)
         grid, block = kernel_eri.launch_shape(
-            c.n_task, threads,
+            args["n_task"], threads,
             rows=kernel_eri.task_threads(c.am, lowstack, spherical))
         eri = Interpreter(kernel_eri.build_eri_kernel(c.am,
                                                       lowstack=lowstack,
                                                       spherical=spherical),
                           launch=Launch(grid, block, 1), boys=boys).run(
-            **_args(c, n_ao, span), eri=eri)[kernel_eri.OUT]
+            **args, eri=eri)[kernel_eri.OUT]
     return eri
 
 
@@ -253,10 +309,11 @@ def _scatter_signature(kern: Kernel) -> None:
 def scatter_steps(basis, passes: Sequence[Pass], rows=None, *,
                   spherical: bool = True,
                   threads: int = THREADS,
-                  skip_idle: bool = False) -> list[Step]:
+                  skip_idle: bool = False,
+                  split: int | None = None) -> list[Step]:
     """Every pass's launches over `rows`, in order: one per class of its
     `scatter_classes`, every argument but `eri` (`skip_idle`,
-    `build_scatter_kernel`'s)."""
+    `build_scatter_kernel`'s; `split`, `eri_steps`')."""
     n = n_functions(basis, spherical)[1]
     span = row_range(basis, rows, spherical)
     steps = []
@@ -265,22 +322,41 @@ def scatter_steps(basis, passes: Sequence[Pass], rows=None, *,
             kern = kernel_eri.build_scatter_kernel(c.am, spherical=spherical,
                                                    skip_idle=skip_idle)
             _scatter_signature(kern)
+            args = _args(c, n, span)
+            if split is not None:
+                args = split_pairs(args, split)
             grid, block = kernel_eri.launch_shape(
-                c.n_task, threads,
+                args["n_task"], threads,
                 rows=kernel_eri.task_threads(c.am, True, spherical))
-            steps.append(Step(kern, grid, block, {
-                **_args(c, n, span), "add": int(p.add),
-                "scale": float(p.scale)}))
+            steps.append(Step(kern, grid, block,
+                              {**args, "scale": float(p.scale)}))
     return steps
 
 
 def interpret_scatter(basis, passes: Sequence[Pass], *, init: np.ndarray,
                       rows=None, spherical: bool = True,
-                      threads: int = 3, skip_idle: bool = False) -> np.ndarray:
+                      threads: int = 3, skip_idle: bool = False,
+                      split: int | None = None) -> np.ndarray:
     """The slab of `rows` after `passes`, interpreted, onto `init`."""
     eri = init
     for s in scatter_steps(basis, passes, rows, spherical=spherical,
-                           threads=threads, skip_idle=skip_idle):
+                           threads=threads, skip_idle=skip_idle,
+                           split=split):
         eri = Interpreter(s.kernel, launch=Launch(s.grid, s.block, 1),
                           boys=boys).run(**s.args, eri=eri)[kernel_eri.OUT]
     return eri
+
+
+def zeroed(basis, keep=None, rows=None, spherical: bool = False) -> np.ndarray:
+    """The slab over `rows` the kernels of the classes in `keep` (every
+    class when None) add into: their owned elements zero, every other one
+    NaN (module docstring, THE SLAB HANDED IN)."""
+    return np.where(np.array(owned(basis, keep, rows, spherical)), 0.0, np.nan)
+
+
+def lower(basis, rows) -> np.ndarray:
+    """The spherical slab over `rows` a slab's scatter passes add into:
+    its lower triangle zero, the rest NaN."""
+    r0, n_row, n_col = row_range(basis, rows, True)
+    return np.where(np.tril(np.ones((n_row, n_col), dtype=bool), r0), 0.0,
+                    np.nan)

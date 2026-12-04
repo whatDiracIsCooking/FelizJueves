@@ -60,7 +60,7 @@ owns: every (bra pair, ket pair) when `X != Y`, and `bra >= ket` when
 eight-fold symmetry, with the four-fold one inside a pair handled by the
 scatter (a diagonal shell pair writes its lower triangle only, as
 `kernel_schwarz`'s does) and the bra-ket one by the LOWER TRIANGLE: element
-`(pr, pc)` of a task is stored once, at `(max(pr, pc), min(pr, pc))`, and
+`(pr, pc)` of a task is added once, at `(max(pr, pc), min(pr, pc))`, and
 nothing above the diagonal is written. A task that pairs a shell pair with
 itself holds both `(pr, pc)` and `(pc, pr)`: the one with `pc <= pr` owns
 the place.
@@ -112,11 +112,12 @@ build"). The slabs the conventional mode stores are not `ERI_pp` but
 
 `A = ERI_pp`, each a symmetric `n_pp x n_pp` matrix kept as THE ROW RANGE's
 lower triangle, and each is built as a sequence of PASSES over the same
-class kernels (`kernel_eri.build_scatter_kernel`), a pass being a TERM, a
-scale and a store or an add (`Pass`):
+class kernels (`kernel_eri.build_scatter_kernel`), a pass being a TERM
+and a scale (`Pass`), each added onto the batch the caller zeroed before
+the first (`kernel_eri`, THE ACCUMULATION):
 
-    G <- (mn|ls),  G += -0.25 (ml|ns),  G += -0.25 (ms|nl)      G_PASSES
-    X <- 0.5 (ml|ns),  X += 0.5 (ms|nl)                          X_PASSES
+    G += (mn|ls),  G += -0.25 (ml|ns),  G += -0.25 (ms|nl)      G_PASSES
+    X += 0.5 (ml|ns),  X += 0.5 (ms|nl)                          X_PASSES
 
 A TERM names the integral a target element `((m n), (l s))` -- ORIENTED,
 `m >= n`, `l >= s` -- receives: `(mn|ls)`, `(ml|ns)` or `(ms|nl)`, so its
@@ -135,8 +136,9 @@ ROLES `task_role = (pos_m, pos_n, pos_l, pos_s, diag)` say which block
 position (0..3 = a, b, c, d) holds each target index, and `diag` whether
 the target row block is its column block. Every target element lies in
 one target block, so EVERY TARGET BLOCK HAS ONE OWNER IN EACH PASS, and a
-pass's launches write disjoint elements: plain stores and adds, no
-atomics, and the passes of a slab run in order.
+pass's launches write disjoint elements, each added into atomically
+(`kernel_eri`, THE ACCUMULATION, so a task's sub-tasks add their shares),
+and the passes of a slab add in order onto the zeroed batch.
 
 THE OWNERSHIP RULE (`scatter_target`, the kernel's guard). A task
 evaluates its WHOLE block -- every `(a, b, c, d)`, the canonical
@@ -572,19 +574,18 @@ _TERM_PAIRS = {COULOMB: ((0, 1), (2, 3)), EXCHANGE_L: ((0, 2), (1, 3)),
 
 @dataclass(frozen=True)
 class Pass:
-    """One scatter pass: `slab <- scale term` (`add` False) or `slab +=
-    scale term` (`add` True), over every target element of a row batch."""
+    """One scatter pass: `slab += scale term` over every target element of
+    a row batch, the slab zeroed before its first pass."""
 
     term: str
     scale: float
-    add: bool
 
 
 # The slabs of the milestone's design (FreeBreakfast docs/conventional_eri.md,
 # "The build"): G = A - X / 2 and X, each a sequence of passes.
-G_PASSES = (Pass(COULOMB, 1.0, False), Pass(EXCHANGE_L, -0.25, True),
-            Pass(EXCHANGE_S, -0.25, True))
-X_PASSES = (Pass(EXCHANGE_L, 0.5, False), Pass(EXCHANGE_S, 0.5, True))
+G_PASSES = (Pass(COULOMB, 1.0), Pass(EXCHANGE_L, -0.25),
+            Pass(EXCHANGE_S, -0.25))
+X_PASSES = (Pass(EXCHANGE_L, 0.5), Pass(EXCHANGE_S, 0.5))
 
 
 @dataclass(frozen=True)
