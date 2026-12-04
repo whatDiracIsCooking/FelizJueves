@@ -106,7 +106,8 @@ def test_the_low_stack_arrays_at_the_top_of_each_ladder():
     # the Boys array 15: 2,357 doubles, 18.9 KB
     i6 = ef.center_table_extent(6)
     assert i6 == 49 and ef.axis_table_extent(5, 5) == 396
-    assert _array_doubles(ke.build_d2eri3_kernel((3, 3, 6))) == (
+    assert _array_doubles(ke.build_d2eri3_kernel((3, 3, 6),
+                                                 pair_lane=False)) == (
         680 + 165 + 6 * 27 + 3 * 396 + 3 * i6 + 15) == 2357
     # d2metric (i|i): R, U, both records' tables 3 x 49, the Boys array
     assert _array_doubles(km.build_d2metric_kernel((6, 6))) == (
@@ -121,8 +122,8 @@ def test_the_compact_tables_and_their_refusal():
     from felizjueves.gradient.kernel_gk import compact_extent
 
     assert compact_extent(5, 5) == 216
-    dense = ke.build_d2eri3_kernel((3, 3, 6))
-    packed = ke.build_d2eri3_kernel((3, 3, 6), compact=True)
+    dense = ke.build_d2eri3_kernel((3, 3, 6), pair_lane=False)
+    packed = ke.build_d2eri3_kernel((3, 3, 6), compact=True, pair_lane=False)
     assert packed.name == dense.name and packed.params == dense.params
     assert _array_doubles(dense) - _array_doubles(packed) == 3 * (396 - 216)
     with pytest.raises(ValueError, match="low-stack form's alone"):
@@ -167,7 +168,7 @@ def test_the_warp_shared_tower_and_its_refusal():
     1,320 + 1,296 + 1,176 + 120 B; the name and parameters unchanged. The
     unrolled form refuses it."""
     i6 = ef.center_table_extent(6)
-    packed = ke.build_d2eri3_kernel((3, 3, 6), compact=True)
+    packed = ke.build_d2eri3_kernel((3, 3, 6), compact=True, pair_lane=False)
     warp = ke.build_d2eri3_kernel((3, 3, 6), compact=True, shared=True)
     assert warp.name == packed.name and warp.params == packed.params
     assert _array_doubles(warp) == _array_doubles(packed)
@@ -200,7 +201,8 @@ def _bitwise_shared(cls, bases, lanes: int = 4):
     Gam = np.random.default_rng(5).standard_normal(
         (basis.n_ao, basis.n_ao, aux.n_ao))
     packed, _ = run_d2eri3(basis, aux, NUCLEI, Gam, boys=boys, classes={cls},
-                           lowstack=True, compact=True, lanes=lanes)
+                           lowstack=True, compact=True, lanes=lanes,
+                           pair_lane=False)
     warp, ran = run_d2eri3(basis, aux, NUCLEI, Gam, boys=boys, classes={cls},
                            lowstack=True, compact=True, shared=True,
                            lanes=lanes)
@@ -253,7 +255,9 @@ def test_the_spanning_windows_and_their_refusals():
              "compact tables and not"),
             (dict(compact=True, window=32), "spanning windows' alone"),
             (dict(compact=True, span=True, window=0), "positive int"),
-            (dict(compact=True, span=True, bra_slots=0), "positive int")):
+            (dict(compact=True, span=True, bra_slots=0), "positive int"),
+            (dict(compact=True, span=True, pair_lane=True),
+             "per-item low-stack form's alone")):
         with pytest.raises(ValueError, match=match):
             ke.build_d2eri3_kernel((0, 1, 2), **kw)
 
@@ -263,7 +267,8 @@ def _bitwise_span(cls, bases, lanes: int = 4, **kw):
     Gam = np.random.default_rng(5).standard_normal(
         (basis.n_ao, basis.n_ao, aux.n_ao))
     packed, _ = run_d2eri3(basis, aux, NUCLEI, Gam, boys=boys, classes={cls},
-                           lowstack=True, compact=True, lanes=lanes)
+                           lowstack=True, compact=True, lanes=lanes,
+                           pair_lane=False)
     span, ran = run_d2eri3(basis, aux, NUCLEI, Gam, boys=boys, classes={cls},
                            lowstack=True, compact=True, span=True,
                            lanes=lanes, **kw)

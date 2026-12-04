@@ -39,6 +39,7 @@ from functools import cache
 import numpy as np
 import pytest
 from df_grad_launch import (
+    eri3_arrays,
     n_spherical,
     run_d2eri3,
     run_dneri3,
@@ -48,6 +49,7 @@ from df_grad_launch import (
 from test_kernel_geri3 import AUX, BASIS, CLASSES, NUCLEI, _cells, _id, _scale
 from tiers import by_l
 
+from felizjueves.eri.density_fit.eri3 import eri3_classes
 from felizjueves.eri.density_fit.kernel_eri3 import aux_harmonics
 from felizjueves.gradient.kernel_geri3 import build_geri3_kernel, geri3_name
 from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel, xeri3_name
@@ -55,6 +57,7 @@ from felizjueves.hessian import host_dneri3, host_eri3
 from felizjueves.hessian.kernel_d2eri3 import (
     build_d2eri3_kernel,
     d2eri3_name,
+    d2eri3_pair_lane,
 )
 from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel, dneri3_name
 from felizjueves.reference.boys import boys
@@ -223,6 +226,40 @@ def test_ssd2eri3_variants_take_the_same_weights(variant) -> None:
     got, _ = run_d2eri3(BASIS, AUX, NUCLEI, gs, boys=boys, classes={cls},
                         spherical=True, **variant)
     _close(got, plain, _d2_scale(gs, cls), f"ssd2eri3 {cls} {variant}")
+
+
+@pytest.mark.parametrize(("cls", "lanes"), [
+    ((1, 1, 0), 4), ((1, 1, 1), 2), ((1, 2, 1), 2)],
+    ids=["pp|s", "pp|p", "pd|p"])
+def test_ssd2eri3_pair_a_lane_takes_the_same_terms(cls, lanes) -> None:
+    """A RECORD PAIR A LANE (kernel_d2eri3): at `lanes` a warp the cells
+    of that many pairs or more give a lane whole pairs and the rest take
+    the per-item items, against the per-item form at the same width. The
+    same terms in another order, so the two agree to rounding."""
+    assert d2eri3_pair_lane(cls)
+    pairs = [(c1 - c0) * (p1 - p0) for c0, c1, p0, p1 in _cell_records(cls)]
+    assert min(pairs) < lanes <= max(pairs)
+    gs = _gam_sph()
+    paired, _ = run_d2eri3(BASIS, AUX, NUCLEI, gs, boys=boys, classes={cls},
+                           spherical=True, lanes=lanes)
+    items, _ = run_d2eri3(BASIS, AUX, NUCLEI, gs, boys=boys, classes={cls},
+                          spherical=True, lanes=lanes, pair_lane=False)
+    _close(paired, items, _d2_scale(gs, cls), f"ssd2eri3 {cls} pair a lane")
+
+
+def test_the_pair_lane_classes() -> None:
+    """Every class but `la = 0 < lb` takes a record pair a lane."""
+    assert [c for c in CLASSES if not d2eri3_pair_lane(c)] == [
+        c for c in CLASSES if c[0] == 0 < c[1]]
+
+
+def _cell_records(cls) -> list[tuple[int, int, int, int]]:
+    """Each cell of `cls`: its bra and aux record ranges."""
+    (c,) = [c for c in eri3_classes(BASIS, AUX) if (c.la, c.lb, c.lP) == cls]
+    a = eri3_arrays(c, BASIS, AUX, NUCLEI)
+    return [(int(a["ab_rec0"][i]), int(a["ab_rec1"][i]),
+             int(a["p_rec0"][i]), int(a["p_rec1"][i]))
+            for i in range(c.n_cell)]
 
 
 # --- d3, d4: ssd3eri3_ / ssd4eri3_ ---------------------------------------------

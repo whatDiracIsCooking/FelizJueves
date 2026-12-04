@@ -186,6 +186,31 @@ warp-shared tower it is faster at (sf|h,i), (pd|i), (pf|i), (dd|i),
 (dd|f,g,h), (df|h). The caller picks the classes (FreeBreakfast's
 tools/emit/lowstack.py).
 
+A RECORD PAIR A LANE (FreeBreakfast#2541), the per-item form's own, by
+class (`d2eri3_pair_lane`: `la >= 1` or `lb = 0`): a cell of at least a
+warp's worth of (bra record, aux record) pairs, `BLOCK_DIM_Y` at run time,
+gives each lane whole pairs, strided, and the lane forms the pair's bra
+tables, tower and aux tables ONCE, then loops its `n_q` aux rows (each its
+`U`) and `n_a` bra rows; the per-item form repeats them in each of the
+pair's `n_q n_a` items. A cell of fewer pairs takes the per-item items, so
+no lane idles where the cells are shallow. The same terms in another
+order: the per-item form to rounding (test/test_kernel_eri3_deriv_spherical.py).
+ITS SPEED, on the RTX 3080 (FreeBreakfast#2541, its `deep_contractions`
+probe, every launch whole and split at 3,125 cells, one run a system): the
+split pass 25.7 -> 18.1 s on ZnH2 cc-pVDZ / cc-pVDZ-acCD-6-6, 152.7 ->
+103.1 s on Zn(gly)2, 17.7 -> 17.1 s on gly5 cc-pVDZ / cc-pVDZ-JKFIT; deep
+classes halve ((pd|f) 1.79 -> 0.82 s, Zn(gly)2's (pp|d) 13.3 -> 6.5 s),
+(ss|.) gains (gly5's (ss|d) 0.76 -> 0.50 s). THE RULE's other side, `la =
+0 < lb`, keeps the per-item form: with every per-item class paired it ran
+1.20-1.25x at gly5's (sp|p..f) and 1.16-1.33x at ZnH2's (sf|p), (sf|d),
+(sf|i), where a pair has only `n_q` items to save, and gly5's pass was
+18.0 s; the Zn systems' (sp|.) gained there (Zn(gly)2's (sp|d) 9.1 -> 7.6
+s, its pass 93.3 s), which the rule gives up. Both forms sit in one
+kernel: 1.3-1.7x the per-item stack (`sm_86`, (pd|d) 7,680 -> 13,120 B,
+the largest of FreeBreakfast's 135 units 16,208 -> 16,816 B). A register
+cap instead (`-maxrregcount` 192, 168, 128 against 255) was 1-14% slower
+split: the kernel already spills at 255.
+
 THE SPHERICAL-GAMMA INPUT (`spherical=True`, `ssd2eri3_{la}{lb}{lP}`, the
 low-stack form only, at every class, with any of `compact`, `shared`,
 `span`): `M` in real solid harmonics on all three indices at spherical
@@ -284,6 +309,7 @@ __all__ = [
     "shared_slots",
     "span_slots",
     "d2eri3_lowstack",
+    "d2eri3_pair_lane",
     "d2eri3_name",
     "d2eri3_plan",
     "d2eri3_spec",
@@ -384,7 +410,8 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
                         span: bool = False,
                         window: int | None = None,
                         bra_slots: int | None = None,
-                        spherical: bool = False) -> Kernel:
+                        spherical: bool = False,
+                        pair_lane: bool | None = None) -> Kernel:
     """The three-center Hessian kernel of one class (module docstring).
 
     `cls` is a d2 `Target.ERI3` `Spec` or `(la, lb, lP)`. `lowstack` picks
@@ -402,7 +429,11 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
     `shared`. `spherical=True` reads `M` in real solid harmonics on all
     three indices (module docstring, THE SPHERICAL-GAMMA INPUT,
     `ssd2eri3_`), in the low-stack form only, at every class: `lowstack`
-    `None` means it, `False` is refused."""
+    `None` means it, `False` is refused. `pair_lane` gives a lane a record
+    pair in a cell of a warp's worth of pairs (module docstring, A RECORD
+    PAIR A LANE): `None` (the default) is `d2eri3_pair_lane(cls)`, `True` /
+    `False` force it; the per-item low-stack form's alone, so `shared`,
+    `span` and the unrolled form take it only as `None` or `False`."""
     la, lb, lP = _class(cls)
     if spherical:
         if lowstack is False:
@@ -424,9 +455,15 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
     if not span and (window is not None or bra_slots is not None):
         raise ValueError(f"{d2eri3_name((la, lb, lP))}: `window` and "
                          "`bra_slots` are the spanning windows' alone")
+    if pair_lane and (shared or span or not lowstack):
+        raise ValueError(f"{d2eri3_name((la, lb, lP))}: a record pair a "
+                         "lane is the per-item low-stack form's alone")
+    if pair_lane is None:
+        pair_lane = d2eri3_pair_lane((la, lb, lP)) and not (shared or span)
     if lowstack:
         return _build_lowstack((la, lb, lP), name, compact, shared,
-                               span, window, bra_slots, spherical)
+                               span, window, bra_slots, spherical,
+                               pair_lane)
     Lab = la + lb
     dag, order = d2eri3_plan((la, lb, lP))
     fP = ef.center_fragment(lP)
@@ -661,6 +698,14 @@ LOWSTACK_NOTE = (
     "against U[t + up] as loops (the low-stack d2v's, kernel_h1e)")
 
 
+def d2eri3_pair_lane(cls: Spec | tuple[int, int, int]) -> bool:
+    """Whether the per-item form of `cls` gives a lane a record pair in a
+    cell of a warp's worth of pairs (module docstring, A RECORD PAIR A
+    LANE): `la >= 1` or `lb = 0`, where it was measured to pay."""
+    la, lb, _ = _class(cls)
+    return la >= 1 or lb == 0
+
+
 def d2eri3_lowstack(cls: Spec | tuple[int, int, int]) -> bool:
     """THE SELECTION RULE (#694): True when `la + lb + lP >=
     LOWSTACK_MIN_L`; there `build_d2eri3_kernel` emits the low-stack form
@@ -686,7 +731,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                     compact: bool = False, shared: bool = False,
                     span: bool = False, window: int | None = None,
                     bra_slots: int | None = None,
-                    spherical: bool = False) -> Kernel:
+                    spherical: bool = False,
+                    pair_lane: bool = False) -> Kernel:
     """`build_d2eri3_kernel`'s kernel with no density and no weight held
     (module docstring, THE LOW-STACK FORM): the same parameters, launch and
     `H` contract. `compact` stores the bra tables compact (#1263); `shared`
@@ -735,7 +781,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     def m_at(i: Expr, j: Expr) -> Index:
         return Index("M", (i, j, _iadd(Var("op"), Var("rq"))))
 
-    def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
+    def per_q(q: tuple[Expr, Expr, Expr],
+              a_loop: bool = False) -> tuple[Stmt, ...]:
         def u_of(t: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
             def r_at(tau: tuple[Expr, Expr, Expr]) -> Expr:
                 h = ef.hermite_index(tuple(_iadd(t[d], tau[d])
@@ -792,8 +839,12 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             Note("U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  "this aux row, for every |t| <= la + lb + 2"),
             ef.hermite_loops(Lab + 2, u_of, tag="h"),
-            *_cartesian_of("a", la, Var(ITEM_A), ("ax", "ay", "az")),
-            *row((Var("ax"), Var("ay"), Var("az"))),
+            *((For(ITEM_A, Lit(0), Lit(len(ef.cartesians(la))), Lit(1), (
+                *_cartesian_of("a", la, Var(ITEM_A), ("ax", "ay", "az")),
+                *row((Var("ax"), Var("ay"), Var("az"))))),)
+              if a_loop else
+              (*_cartesian_of("a", la, Var(ITEM_A), ("ax", "ay", "az")),
+               *row((Var("ax"), Var("ay"), Var("az"))))),
         )
 
     aux_binds: dict[str, Expr] = {n: Var(n) for n in AUX_TABLES}
@@ -825,6 +876,10 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         *per_q((Var("qx"), Var("qy"), Var("qz"))),
     )
     ket_body = (aq, *pair_tower, *aux_tables, *item)
+    pair_item: tuple[Stmt, ...] = (
+        For(ITEM_Q, Lit(0), Lit(len(ef.cartesians(lP))), Lit(1), (
+            *_cartesian_of("q", lP, Var(ITEM_Q), ("qx", "qy", "qz")),
+            *per_q((Var("qx"), Var("qy"), Var("qz")), a_loop=True))),)
     bra_binds: dict[str, Expr] = {ef.ZETA: Var("ze"),
                                   **{n: Var(n) for n in ef.AXIS_ARRAYS}}
     if ef.HALF_INV_ZETA in fB.binds:
@@ -926,7 +981,16 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
           if span else
           (Note(ITEM_NOTE),
            *_items(len(ef.cartesians(lP)), len(ef.cartesians(la)),
-                   (*bra_body, *ket_body)))),
+                   (*bra_body, *ket_body)))
+          if not pair_lane else
+          (Note(PAIR_NOTE),
+           If(_c(Fn.LT, _mul(_c(Fn.SUB, Var("b1"), Var("b0")),
+                             _c(Fn.SUB, Var("p1"), Var("p0"))),
+                 Call(Fn.BLOCK_DIM_Y)),
+              _items(len(ef.cartesians(lP)), len(ef.cartesians(la)),
+                     (*bra_body, *ket_body)),
+              _items(1, 1, (*bra_body, aq, *pair_tower, *aux_tables,
+                            *pair_item), pairs=True)))),
         *_reduced([q for _, ups in contracted for _, q in ups]),
         *signed,
         If(_c(Fn.LT, Call(Fn.THREAD_Y), Lit(1)), tuple(scatter)),
@@ -957,6 +1021,11 @@ ITEM_A = "it_a"  # the item's bra row a, cartesians(la) order
 LAUNCH_NOTE = ("launch: blockDim = (1, warp width), one warp per (AO shell "
                "pair, aux shell) cell; the lanes stride over the cell's "
                "items (#632)")
+PAIR_NOTE = (
+    "a record pair a lane (FreeBreakfast#2541): a cell of at least a warp's "
+    "worth of (bra record, aux record) pairs gives each lane whole pairs, "
+    "its bra tables and tower formed once and its aux rows q and bra rows a "
+    "looped in the lane; a cell of fewer takes the per-item items below")
 ITEM_NOTE = (
     "#632: the cell's items, (bra record, aux record, aux row q, bra row a) "
     "with a fastest, strided over the warp's lanes; each item forms its own "
@@ -986,12 +1055,15 @@ def _cartesian_of(tag: str, l: int, i: Expr,  # noqa: E741
     )
 
 
-def _items(n_q: int, n_a: int, body: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+def _items(n_q: int, n_a: int, body: tuple[Stmt, ...],
+           pairs: bool = False) -> tuple[Stmt, ...]:
     """The cell's `n_bra n_aux n_q n_a` items, `a` fastest, strided over the
     warp's lanes (`THREAD_Y`, stride `BLOCK_DIM_Y`): each declares its bra
     record `ib`, aux record `ik`, aux row `it_q` and bra row `it_a`, then
     runs `body`. The bounds are warp-uniform; the lanes past the last item
-    idle to the reduction."""
+    idle to the reduction. `pairs` makes an item a whole (bra record, aux
+    record) pair (A RECORD PAIR A LANE): `ib` and `ik` alone are declared,
+    the rows left to `body`'s loops."""
     it = Var(ITEM)
 
     def mod(x: Expr, n: Expr, quo: str) -> Expr:
@@ -1009,6 +1081,19 @@ def _items(n_q: int, n_a: int, body: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
         Decl(KET, Scalar.I32, init=_iadd(Var("p0"), mod(
             Var("it_s"), Var("n_p"), "it_b"))),
     )
+    if pairs:
+        decode = (
+            Decl("it_b", Scalar.I32, init=_c(Fn.DIV, it, Var("n_p"))),
+            Decl(BRA, Scalar.I32, init=_iadd(Var("b0"), Var("it_b"))),
+            Decl(KET, Scalar.I32, init=_iadd(Var("p0"), mod(
+                it, Var("n_p"), "it_b"))),
+        )
+        return (
+            Decl("n_p", Scalar.I32, init=n_p),
+            Decl("n_it", Scalar.I32, init=_mul(n_b, Var("n_p"))),
+            For(ITEM, Call(Fn.THREAD_Y), Var("n_it"), Call(Fn.BLOCK_DIM_Y),
+                (*decode, *body)),
+        )
     return (
         Decl("n_p", Scalar.I32, init=n_p),
         Decl("n_it", Scalar.I32, init=_mul(_mul(n_b, Var("n_p")),

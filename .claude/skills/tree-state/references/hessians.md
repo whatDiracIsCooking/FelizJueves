@@ -439,6 +439,23 @@ with straddling and cut windows, interpreted; nvcc- and hipcc-compiled at
 0.75-0.99x the per-item form at (sf|h,i), (ff|*) and most of
 lP >= 3, 1.09-1.65x at lP <= 2 of (pf), (dd), (df) with contracted aux;
 FreeBreakfast takes it at 15 classes; RTX 3080 not timed.
+**A RECORD PAIR A LANE, by class** (FreeBreakfast#2541,
+`d2eri3_pair_lane`: `la >= 1` or `lb = 0`, the per-item form only;
+`pair_lane=` forces either): a cell of at least `blockDim.y` (bra record,
+aux record) pairs gives each lane whole pairs, the bra tables and tower
+formed once and `q`, `a` looped in the lane; a cell of fewer takes the
+per-item items; both in one kernel. The per-item form **to rounding**
+(not bitwise: another order), interpreted at (pp|s), (pp|p), (pd|p) on
+cells on both sides of the threshold
+(`test_kernel_eri3_deriv_spherical.py`); the d2eri3 and ssd2eri3 digests
+of those classes moved, the goldens did not. **Timed on the RTX 3080
+only** (FreeBreakfast#2541, `ssd2eri3_`, the split pass): ZnH2 25.7 ->
+18.1 s, Zn(gly)2 152.7 -> 103.1 s, gly5 17.7 -> 17.1 s; `la = 0 < lb`
+lost 1.20-1.25x on gly5 paired, so it keeps the per-item form. Stack
+1.3-1.7x the per-item form's. nvcc 13.0 (`sm_86`) and hipcc
+(`gfx1200`) compiled `ssd2eri3_` (ss|s), (pp|s), (pp|d), (pd|d), (pd|g),
+(dd|d), (df|i), (ff|i) warning-free (2026-12-04), the rest of the ladder
+not recompiled here; not run on a card from this tree.
 **Its third and fourth nuclear derivatives too, `d3eri3_` / `d4eri3_`,
 low-stack only, any class: interpreted at low L, nvcc- and
 hipcc-compiled through (ff|i), on no card** (`hessian.md`, "The three-center DF
