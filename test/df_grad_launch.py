@@ -213,11 +213,35 @@ def xeri3_arrays(cls: Eri3Class, basis, aux, nuclei,
     return arrs
 
 
+def split_cells(arrs: dict[str, np.ndarray], split: int
+                ) -> dict[str, np.ndarray]:
+    """`arrs` with each cell launched as SUB-CELLS (#2535): its bra record
+    range `ab_rec0 .. ab_rec1` and its aux record range `p_rec0 .. p_rec1`
+    each cut into `min(split, n)` near-equal ranges, every other per-cell
+    field copied, so a cell becomes up to `split^2` sub-cells adding into
+    its slots."""
+    rows = []
+    for c in range(len(arrs["ab_rec0"])):
+        b0, b1 = int(arrs["ab_rec0"][c]), int(arrs["ab_rec1"][c])
+        p0, p1 = int(arrs["p_rec0"][c]), int(arrs["p_rec1"][c])
+        for bs in np.array_split(np.arange(b0, b1), min(split, b1 - b0)):
+            for ps in np.array_split(np.arange(p0, p1), min(split, p1 - p0)):
+                rows.append((c, int(bs[0]), int(bs[-1]) + 1, int(ps[0]),
+                             int(ps[-1]) + 1))
+    out = dict(arrs)
+    idx = np.array([r[0] for r in rows], dtype=np.int64)
+    for k in Eri3Class.CELL_ARRAYS:
+        out[k] = arrs[k][idx]
+    for j, k in enumerate(("ab_rec0", "ab_rec1", "p_rec0", "p_rec1"), 1):
+        out[k] = np.array([r[j] for r in rows], dtype=np.int32)
+    return out
+
+
 def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
               aux_shells: range | None = None, cells: Iterable | None = None,
               threads: int = 7, X: np.ndarray | None = None,
               compact: bool = False, shared: bool = False, lanes: int = 1,
-              spherical: bool = False):
+              spherical: bool = False, split: int = 1):
     """The uncontracted `xeri3` kernels over ONE AUX BLOCK: the aux shells
     `aux_shells` (a contiguous range, default all), so `X` is `[3, n_ao,
     n_ao, n_blk]` from `aux0 = aux.offsets[aux_shells.start]`. `cells`, if
@@ -226,7 +250,8 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
     `compact` and `shared` are `build_xeri3_kernel`'s, `lanes` the
     emulated warp width. `spherical=True` runs `ssxeri3_`:
     `X` in real solid harmonics on all three indices, `aux0` and `n_blk`
-    spherical too (THE SPHERICAL OUTPUT)."""
+    spherical too (THE SPHERICAL OUTPUT). `split > 1` launches each cell
+    as its sub-cells (`split_cells`)."""
     sh = range(len(aux.shells)) if aux_shells is None else aux_shells
     if spherical:
         sph = spherical_offsets(aux)[0]
@@ -249,14 +274,17 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
             only is None or (min(a, b), max(a, b), n) in only)]
         if not keep:
             continue
-        grid, block = launch_shape(len(keep), threads)
         arrs = xeri3_arrays(cls, basis, aux, nuclei, keep)
+        if split > 1:
+            arrs = split_cells(arrs, split)
+        n_cell = len(arrs["ab_rec0"])
+        grid, block = launch_shape(n_cell, threads)
         if spherical:
             arrs = to_spherical(arrs, basis, aux)
         X = Interpreter(build_xeri3_kernel(c, compact=compact, shared=shared,
                                            spherical=spherical),
                         launch=Launch(grid, block, lanes), boys=boys).run(
-            n_cell=len(keep), n_bra_rec=cls.n_bra_rec,
+            n_cell=n_cell, n_bra_rec=cls.n_bra_rec,
             n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_blk=n_blk,
             aux0=aux0, X=X, **arrs)["X"]
         ran.append(c)

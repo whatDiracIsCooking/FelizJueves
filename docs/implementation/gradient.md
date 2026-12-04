@@ -1088,9 +1088,16 @@ outermost, `[3, n_ao, n_ao, n_blk]`, over the aux functions `aux0 ..
 aux0 + n_blk - 1`. A cell (shell pair `i <= j` x aux shell) writes its
 `(m, n)` slot by the `dA` rule and its `(n, m)` slot by the `dB` rule; a
 diagonal shell pair writes the `dA` slot alone, which over every `(a, b)`
-of the shell is every slot. Each slot is one cell's, so the stores are
-plain. They accumulate over the records in `X` itself, and the kernel
-zeroes its own slots first.
+of the shell is every slot. The kernel adds into its slots with
+`AtomicAdd` over the records, in `X` itself, and never zeroes them: the
+caller zeroes `X` first (FreeBreakfast#2535). So a cell may be launched as
+SUB-CELLS, sub-ranges of its bra records and of its aux records with every
+other field copied, each adding its share: what lets the caller cut a deep
+contraction (a Zn cc-pVDZ s-s pair's 400 bra records against an acCD aux
+shell's 33) across threads. Launched whole, each slot is one thread's and
+its adds run in that thread's order, so a run is deterministic; split, a
+slot's adds come in the card's order (`test_kernel_xeri3.py`'s sub-cell
+case: within 16 eps of the whole cells).
 
 **No second kernel for the aux centre.** Each integral is translationally
 invariant, and `nabla = -d/dR` on every centre, so
@@ -1117,7 +1124,7 @@ the bra's per-axis `E` tables one index up, the tower of the quartet `(la
 + 1, lb | lP, 0)` at `L + 1` stored into `R`, `U[t] = SUM_tau [t +
 tau]^(0) E^q_tau` per aux row, then per element `X[k, m, n] -+= w (2 alpha
 SUM E^{a+1_k,b} U - a_k SUM E^{a-1_k,b} U)` (`w = s_ab s_aux`, the sign
-`(-1)^{lP}` then nabla's `-`), and `X[k, n, m]` likewise on `b`. At
+`(-1)^{lP}` then nabla's `-`, folded into `w`), and `X[k, n, m]` likewise on `b`. At
 (ff|i) nvcc's frame is 13,536 B of `sm_86` stack (1,564 B spill stores)
 and hipcc's 12,672 B of `gfx1200` scratch, inside #606's 14,000 B line
 (one compile each, read from ptxas `-v` and hipcc's resource remarks; not
@@ -1155,8 +1162,8 @@ Cartesian: each element's value, per side and axis, carried to every
 harmonic slot it reaches by `c^la[mu][a] c^lb[nu][b] c^lP[m][q]`
 (`aux_harmonics`, the `ssperi3_` convention), rolled over CSR `ir.Const`
 tables named after the kernel (`kernel_geri3.ToSpherical`) and read
-straight at s and p. Still the cell's own slots, zeroed first, plain
-stores. Interpreted (`test_kernel_eri3_deriv_spherical.py`) against the
+straight at s and p. Still the cell's own slots, added into
+atomically, zeroed by the caller. Interpreted (`test_kernel_eri3_deriv_spherical.py`) against the
 Cartesian kernel's `X` carried on the host: every class at `la + lb + lP
 <= 4` within 0.78 eps of `|c| |X| |c|ᵀ |c|ᵀ` (gate 16), exactly the cells'
 slots written (the rest NaN), and over a strict aux block equal to the

@@ -135,15 +135,15 @@ def _x_sph(xc: np.ndarray, absolute: bool = False) -> np.ndarray:
 @pytest.mark.parametrize("cls", [_case(1, c) for c in CLASSES])
 def test_ssxeri3_is_xeri3_carried_to_the_harmonics(cls) -> None:
     """Every slot of the class's cells within the bound, and only those
-    written (`X` starts NaN; the kernel zeroes its own slots)."""
-    nan = np.full((3, n_spherical(BASIS), n_spherical(BASIS),
-                   n_spherical(AUX)), np.nan)
+    written (`X` starts NaN but on the cells' slots, which the caller
+    zeroes, #2535)."""
+    owned = _owned(cls)
+    nan = np.where(owned, 0.0, np.nan)[None].repeat(3, axis=0)
     got, ran = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
                          spherical=True, X=nan)
     assert ran == (cls,)
     xc, _ = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls})
     want, bound = _x_sph(xc), _x_sph(xc, absolute=True)
-    owned = _owned(cls)
     assert np.isnan(got[:, ~owned]).all()
     assert not np.isnan(got[:, owned]).any()
     _close(got[:, owned], want[:, owned], float(bound.max()),
@@ -174,12 +174,13 @@ def test_ssxeri3_over_a_strict_aux_block() -> None:
     cls, block = (1, 2, 3), range(3, 4)
     sp = np.cumsum([0] + [2 * s.l + 1 for s in AUX.shells])
     n_blk = int(sp[block.stop] - sp[block.start])
-    nan = np.full((3, n_spherical(BASIS), n_spherical(BASIS), n_blk), np.nan)
+    owned = _owned(cls, block)
+    assert owned.shape[-1] == n_blk
+    nan = np.where(owned, 0.0, np.nan)[None].repeat(3, axis=0)
     got, _ = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
                        aux_shells=block, spherical=True, X=nan)
     full, _ = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
                         spherical=True)
-    owned = _owned(cls, block)
     assert np.isnan(got[:, ~owned]).all()
     cols = slice(int(sp[block.start]), int(sp[block.stop]))
     assert np.array_equal(got[:, owned], full[..., cols][:, owned])

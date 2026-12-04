@@ -94,21 +94,10 @@ extern "C" __global__ void xeri3_012(
         int ob = off_b[cell];
         // the aux shell's first column in the block: off_p - aux0
         int pc = (off_p[cell] - aux0);
-        // a cell owns its (m, n) and (n, m) slots over its aux shell's columns and no
-        // other cell writes them: plain stores, no atomic; they accumulate over the
-        // records in X itself, zeroed here first
-        for (int za = 0; za < 1; za += 1) {
-            for (int zb = 0; zb < 3; zb += 1) {
-                for (int zq = 0; zq < 6; zq += 1) {
-                    X[(((0 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((0 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((1 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (oa + za)) * n_ao + (ob + zb)) * n_blk + (pc + zq))] = 0.0;
-                    X[(((2 * n_ao + (ob + zb)) * n_ao + (oa + za)) * n_blk + (pc + zq))] = 0.0;
-                }
-            }
-        }
+        // AtomicAdd: a cell's (m, n) and (n, m) slots over its aux shell's columns
+        // accumulate over its records in X itself, which the caller zeroes; a cell
+        // launched as sub-cells (sub-ranges of its bra and aux records) adds each sub-
+        // cell's share into the same slots
         double R[35];
         double U[10];
         // the bra records of the cell's shell pair, serially
@@ -387,7 +376,7 @@ extern "C" __global__ void xeri3_012(
                     Cz[6] = Cz_2_0;
                     Cz[8] = Cz_2_2;
                 }
-                double w = (sb * s_aux[ik]);
+                double w = (0.0 - (sb * s_aux[ik]));
                 for (int q_u = 0; q_u < 3; q_u += 1) {
                     for (int q_w = 0; q_w < (q_u + 1); q_w += 1) {
                         int qx = (2 - q_u);
@@ -415,9 +404,10 @@ extern "C" __global__ void xeri3_012(
                                 }
                             }
                         }
-                        // per element (a, b, q): X[k, m, n] -= w SUM_t (dA_k E^{ab})_t U[t] (the
+                        // per element (a, b, q): X[k, m, n] += w SUM_t (dA_k E^{ab})_t U[t] (the
                         // Cartesian rule, 2 alpha E^{a+1_k,b} - a_k E^{a-1_k,b}), X[k, n, m] likewise
-                        // on b; X = -dA (nabla), (-1)^|tau| = (-1)^2 on every live tau
+                        // on b, by AtomicAdd; X = -dA (nabla), (-1)^|tau| = (-1)^2 on every live tau,
+                        // in w
                         for (int a_u = 0; a_u < 1; a_u += 1) {
                             for (int a_w = 0; a_w < (a_u + 1); a_w += 1) {
                                 int ax = (0 - a_u);
@@ -464,7 +454,7 @@ extern "C" __global__ void xeri3_012(
                                             }
                                             lA0 = (ax * mA0);
                                         }
-                                        X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] = (X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] - (w * ((ea2 * hA0) - lA0)));
+                                        atomicAdd(&X[(((0 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))], (w * ((ea2 * hA0) - lA0)));
                                         int pA1_bx = (((ax * 3) + bx) * 4);
                                         int pA1_by = ((((ay + 1) * 3) + by) * 4);
                                         int pA1_bz = (((az * 3) + bz) * 4);
@@ -499,7 +489,7 @@ extern "C" __global__ void xeri3_012(
                                             }
                                             lA1 = (ay * mA1);
                                         }
-                                        X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] = (X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] - (w * ((ea2 * hA1) - lA1)));
+                                        atomicAdd(&X[(((1 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))], (w * ((ea2 * hA1) - lA1)));
                                         int pA2_bx = (((ax * 3) + bx) * 4);
                                         int pA2_by = (((ay * 3) + by) * 4);
                                         int pA2_bz = ((((az + 1) * 3) + bz) * 4);
@@ -534,7 +524,7 @@ extern "C" __global__ void xeri3_012(
                                             }
                                             lA2 = (az * mA2);
                                         }
-                                        X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] = (X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))] - (w * ((ea2 * hA2) - lA2)));
+                                        atomicAdd(&X[(((2 * n_ao + (oa + ra)) * n_ao + (ob + rb)) * n_blk + (pc + rq))], (w * ((ea2 * hA2) - lA2)));
                                         int pB0_bx = (((ax * 3) + (bx + 1)) * 4);
                                         int pB0_by = (((ay * 3) + by) * 4);
                                         int pB0_bz = (((az * 3) + bz) * 4);
@@ -569,7 +559,7 @@ extern "C" __global__ void xeri3_012(
                                             }
                                             lB0 = (bx * mB0);
                                         }
-                                        X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] = (X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] - (w * ((eb2 * hB0) - lB0)));
+                                        atomicAdd(&X[(((0 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], (w * ((eb2 * hB0) - lB0)));
                                         int pB1_bx = (((ax * 3) + bx) * 4);
                                         int pB1_by = (((ay * 3) + (by + 1)) * 4);
                                         int pB1_bz = (((az * 3) + bz) * 4);
@@ -604,7 +594,7 @@ extern "C" __global__ void xeri3_012(
                                             }
                                             lB1 = (by * mB1);
                                         }
-                                        X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] = (X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] - (w * ((eb2 * hB1) - lB1)));
+                                        atomicAdd(&X[(((1 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], (w * ((eb2 * hB1) - lB1)));
                                         int pB2_bx = (((ax * 3) + bx) * 4);
                                         int pB2_by = (((ay * 3) + by) * 4);
                                         int pB2_bz = (((az * 3) + (bz + 1)) * 4);
@@ -639,7 +629,7 @@ extern "C" __global__ void xeri3_012(
                                             }
                                             lB2 = (bz * mB2);
                                         }
-                                        X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] = (X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))] - (w * ((eb2 * hB2) - lB2)));
+                                        atomicAdd(&X[(((2 * n_ao + (ob + rb)) * n_ao + (oa + ra)) * n_blk + (pc + rq))], (w * ((eb2 * hB2) - lB2)));
                                     }
                                 }
                             }

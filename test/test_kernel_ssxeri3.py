@@ -92,14 +92,14 @@ def test_the_pick_holds_ffi_and_classes_above_l4() -> None:
                                  for c in picked()])
 def test_ssxeri3_is_xeri3_carried_to_the_harmonics(cls) -> None:
     basis, aux = _ladder_bases(cls)
-    nan = np.full((3, n_spherical(basis), n_spherical(basis),
-                   n_spherical(aux)), np.nan)
+    mask = owned(basis, aux, cls)
+    # the caller zeroes the cells' slots (#2535); every other entry NaN
+    nan = np.where(mask, 0.0, np.nan)[None].repeat(3, axis=0)
     got, ran = run_xeri3(basis, aux, NUCLEI, boys=boys, classes={cls},
                          spherical=True, X=nan)
     assert ran == (cls,)
     xc, _ = run_xeri3(basis, aux, NUCLEI, boys=boys, classes={cls})
     want = to_harmonics(xc, basis, aux)
-    mask = owned(basis, aux, cls)
     assert np.isnan(got[:, ~mask]).all()
     assert not np.isnan(got[:, mask]).any()
     scale = float(np.abs(want[:, mask]).max())
