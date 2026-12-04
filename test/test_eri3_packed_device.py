@@ -1,6 +1,7 @@
 """The packed three-center kernel on the card (FreeBreakfast#1680): every
 class's packed block equals the square kernel's block for the same cell,
-BITWISE.
+BITWISE in the unrolled form, within the FMA bound below in the low-stack
+form.
 
 THE CONTRACT is `eri.density_fit.eri3`'s THE PACKED OUTPUT: each cell's
 whole staged block at its table's destination offset `dst`, element `(a,
@@ -11,11 +12,28 @@ THE WITNESS is the square kernel (`build_eri3_kernel(cls)`, held to the
 host and libcint by test_eri3_device.py) of the same class and form, built
 and run on the same card: `eri3_driver.gather_packed` reads each cell's
 block `T[off_a + a, off_b + b, off_p + q]` out of its tensor, and the
-packed output must equal it with `np.array_equal` -- no tolerance. Both
-kernels do the same arithmetic in the same order and every store is plain,
-so there is no rounding to bound. The packed output starts NaN, so an
-element no cell stores fails the comparison too, and each runner repeats
-its sequence `RUNS` times bit-identically (the runner's witness).
+packed output must equal it with `np.array_equal` -- no tolerance -- where
+both kernels do the same arithmetic in the same order: the unrolled form,
+whose packed kernel adds each register accumulator once onto zero
+(`kernel_eri3`'s THE PACKED ACCUMULATION).
+
+THE FMA BOUND, the low-stack form. Both kernels add `w v` into the element
+once per record pair, the same `v` by the same code; the square kernel's
+`x + w v` is contracted into one fused multiply-add on the card (nvcc's
+`-fmad=true`, hipcc's `-ffp-contract=fast-honor-pragmas`,
+test_kernel_device.py), the packed kernel's `AtomicAdd(x, w v)` rounds the
+product first. Each of the two sums of `n` record pairs is within `n u
+SUM |w v|` of the exact sum and the product adds `u |w v|` a term (`u =
+eps / 2`), so they differ by at most `(n + 1) eps S`, `S` the cell's
+staged scale (`test_kernel_eri3._scale`, the |.| sum over the tower twin,
+which bounds `SUM |w v|`) and `n` the cell's bra records times its aux
+records. The interpreter, which never contracts, is bitwise
+(test_kernel_eri3_packed.py).
+
+The packed output starts NaN but for the launched cells' slots, zeroed, so
+an element no cell owns but one is written fails the comparison too, and
+each runner repeats its sequence `RUNS` times bit-identically (the
+runner's witness).
 
 PART 1 (fast, a card): every class `la + lb + lP <= 4` on
 `test_kernel_eri3`'s synthetic bases (swapped, diagonal and off-diagonal
@@ -53,7 +71,7 @@ from harness_driver import build_runner, run_sequence
 from plan_driver import RUNS, compile_checked
 from test_kernel_device import BACKEND, _toolchain
 from test_kernel_df_lowstack import ERI3_LADDER, auxi_3c
-from test_kernel_eri3 import CLASSES, SYNTHETIC, SYNTHETIC_AUX
+from test_kernel_eri3 import CLASSES, SYNTHETIC, SYNTHETIC_AUX, _scale
 
 from felizjueves.eri.density_fit.eri3 import eri3_classes
 from felizjueves.eri.density_fit.kernel_eri3 import OUT, eri3_lowstack
@@ -85,12 +103,39 @@ def _packed(classes, cells, n_col, n_aux, binary, workdir, lowstack):
     return B.reshape(n_col, n_aux)
 
 
-def _compare(got, want, label):
+def _fma_bound(classes, cells, n_col, n_aux, basis, aux) -> np.ndarray:
+    """The module docstring's FMA bound per packed element, `(n + 1) eps
+    S`, NaN where no cell of `classes` owns."""
+    eps = 2.0 ** -52
+    out = np.full(n_col * n_aux, np.nan)
+    sh, ash = basis.shells, aux.shells
+    for cls, cl in zip(classes, cells, strict=True):
+        for k, (a, b, p) in enumerate(cls.cells):
+            n = ((cls.ab_rec1[k] - cls.ab_rec0[k])
+                 * (cls.p_rec1[k] - cls.p_rec0[k]))
+            blk = np.array(_scale(sh[a], sh[b], ash[p]))  # [a][b][q]
+            nab, n_q = blk.shape[0] * blk.shape[1], blk.shape[2]
+            idx = (cl["dst"][k] + n_aux * np.arange(nab)[:, None]
+                   + np.arange(n_q)[None, :])
+            out[idx] = (n + 1) * eps * blk.reshape(nab, n_q)
+    return out.reshape(n_col, n_aux)
+
+
+def _compare(got, want, label, bound=None):
+    """Bitwise, or with `bound` within it (the FMA bound) and NaN where
+    `want` is."""
     stored = ~np.isnan(want)
     print(f"\n{label}: {int(stored.sum())} packed elements, "
           f"{int(np.isnan(got[stored]).sum())} unstored, bitwise "
           f"{np.array_equal(got, want, equal_nan=True)}")
-    assert np.array_equal(got, want, equal_nan=True), label
+    if bound is None:
+        assert np.array_equal(got, want, equal_nan=True), label
+        return
+    assert np.array_equal(np.isnan(got), np.isnan(want)), label
+    err, cap = np.abs(got[stored] - want[stored]), bound[stored]
+    worst = float(np.max(err[cap > 0] / cap[cap > 0], initial=0.0))
+    print(f"{label}: worst {worst:.3f} of the FMA bound")
+    assert np.all(err <= cap), label
 
 
 # ---------------------------------------------------------------------------
@@ -113,9 +158,11 @@ def _part1(backend: str, request, tmp_path: Path) -> None:
                                  wd / "pk", lowstack=low)
         # the bases also reach classes above L = 4, which nothing launches:
         # NaN in both, so the comparison also says which elements stored
+        bound = (_fma_bound(classes, cells, n_col, n_aux, SYNTHETIC,
+                            SYNTHETIC_AUX) if low else None)
         _compare(B, gather_packed(T, classes, cells, n_col, n_aux),
                  f"{backend} {BACKEND[backend][1].name} {form}: "
-                 f"{len(classes)} classes")
+                 f"{len(classes)} classes", bound)
 
 
 @pytest.mark.cuda
@@ -186,9 +233,19 @@ def _part2(backend: str, request, tmp_path: Path) -> None:
                              n_col, n_aux)
         if form == "default":
             assert not np.isnan(B).any()  # every pair, every aux shell
+        # low-stack wherever the form or the default makes it: the FMA
+        # bound there, bitwise elsewhere
+        low_part = [c for c in part
+                    if low or eri3_lowstack((c.la, c.lb, c.lP))]
+        bound = _fma_bound(low_part,
+                           [cells[classes.index(c)] for c in low_part],
+                           n_col, n_aux, basis, aux)
+        exact = np.isnan(bound) & ~np.isnan(want)
+        assert np.array_equal(B[exact], want[exact]), form
+        bound[exact] = 0.0
         _compare(B, want, f"{backend} {BACKEND[backend][1].name} aux-i "
                  f"{form}: {len(part)} classes, "
-                 f"{sum(c.n_cell for c in part)} cells")
+                 f"{sum(c.n_cell for c in part)} cells", bound)
 
 
 @pytest.mark.slow

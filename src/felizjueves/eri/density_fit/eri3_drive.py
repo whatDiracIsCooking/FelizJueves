@@ -10,7 +10,8 @@
     cell_bounds(cls, basis, aux, *, pq, spherical_bra=True) -> per-cell bound
     precision_split(bounds, *, tau_screen, tau32)  -> {screened, fp32, fp64}
     subset_cells(cells, idx)                       -> those cells' arrays
-    screened_slots(cls, cells, idx, n_aux, *, spherical_bra=True) -> flat slots
+    screened_slots(cls, cells, idx, n_aux, *, spherical_bra=True,
+                   spherical_aux=True)               -> flat slots
     launch_dynamic(cls, cells, out, bins, *, boys, ...) -> out (#754)
 
 DYNAMIC PRECISION WITH SCREENING (#754; Luehr, Ufimtsev and Martinez, JCTC
@@ -189,7 +190,9 @@ def launch_packed(cls: Eri3Class, cells: dict[str, Sequence[int]],
                   mixed: bool = False) -> np.ndarray:
     """One interpreted launch of `cls`'s packed kernel over the cells
     `cells` names (`PACKED_CELL_ARRAYS`, `packed_cells`' arrays), writing
-    into (a copy of) `out`, `(n_col, n_aux)`, which is returned;
+    into (a copy of) `out`, `(n_col, n_aux)`, which is returned. The
+    kernel ADDS into the cells' slots (`kernel_eri3`'s THE PACKED
+    ACCUMULATION), so the caller zeroes them first (`screened_slots`);
     `spherical_aux` launches the solid-harmonic aux mode, `n_aux` and `dst`
     in spherical aux columns; `spherical_bra` (with it) the fully spherical
     mode, `n_col` in spherical bra functions (#745); `rolled` the rolled
@@ -299,12 +302,17 @@ def subset_cells(cells: dict[str, Sequence[int]], idx: Sequence[int]
 
 def screened_slots(cls: Eri3Class, cells: dict[str, Sequence[int]],
                    idx: Sequence[int], n_aux: int, *,
-                   spherical_bra: bool = True) -> np.ndarray:
-    """The flat output indices every slot of the cells `idx` owns."""
+                   spherical_bra: bool = True,
+                   spherical_aux: bool = True) -> np.ndarray:
+    """The flat output indices every slot of the cells `idx` owns: the
+    slots a screen sets to 0.0, and the slots a caller zeroes before the
+    packed kernels add into them (`kernel_eri3`'s THE PACKED
+    ACCUMULATION)."""
     nA, nB = ((2 * cls.la + 1, 2 * cls.lb + 1) if spherical_bra else
               (len(cartesians(cls.la)), len(cartesians(cls.lb))))
+    nP = 2 * cls.lP + 1 if spherical_aux else len(cartesians(cls.lP))
     block = (n_aux * np.arange(nA * nB)[:, None]
-             + np.arange(2 * cls.lP + 1)[None, :]).reshape(-1)
+             + np.arange(nP)[None, :]).reshape(-1)
     return np.array([cells["dst"][i] + x for i in idx for x in block],
                     dtype=np.int64)
 
@@ -314,14 +322,15 @@ def launch_dynamic(cls: Eri3Class, cells: dict[str, Sequence[int]],
                    boys: Boys, threads: int = 32,
                    spherical_bra: bool = True) -> np.ndarray:
     """`cls`'s spherical output by bins (`precision_split` over `cells`,
-    every cell of `cls` laid out, in cell order): the FP64 kernel over
-    `fp64`, the mixed one over `fp32`, `screened` slots set to 0.0, into a
-    copy of `out`, `(n_col, n_aux)`, which is returned."""
+    every cell of `cls` laid out, in cell order): every cell's slots set to
+    0.0, which leaves `screened` there, then the FP64 kernel over `fp64` and
+    the mixed one over `fp32` adding into theirs (THE PACKED ACCUMULATION),
+    into a copy of `out`, `(n_col, n_aux)`, which is returned."""
     if len(cells["dst"]) != cls.n_cell:
         raise ValueError("launch_dynamic takes every cell of the class")
     n_aux = out.shape[1]
     out = out.copy()
-    out.reshape(-1)[screened_slots(cls, cells, bins["screened"], n_aux,
+    out.reshape(-1)[screened_slots(cls, cells, range(cls.n_cell), n_aux,
                                    spherical_bra=spherical_bra)] = 0.0
     for b, mixed in (("fp64", False), ("fp32", True)):
         if bins[b]:

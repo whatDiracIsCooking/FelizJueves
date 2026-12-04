@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from eri3_driver import zeroed
 
 from felizjueves.ao.shell import Basis, Shell
 from felizjueves.emit import cuda, hip
@@ -75,7 +76,9 @@ def _run(am, spherical_bra, rolled):
     cls, offs, n_aux = layout(am)
     cols, n_col = packed_columns([cls], spherical_bra=spherical_bra)
     cells = packed_cells(cls, cols, n_aux, offs)
-    return launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    return launch_packed(cls, cells,
+                         zeroed(cls, cells, n_col, n_aux, spherical_aux=True,
+                                spherical_bra=spherical_bra),
                          boys=boys, threads=5, spherical_aux=True,
                          spherical_bra=spherical_bra, rolled=rolled)
 

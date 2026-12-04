@@ -28,9 +28,11 @@ aux fastest). Every array a launch reads is a buffer of its class
 call cannot drift from the signature; the record array `s` is the kernel's
 `s_aux` (`kernel_eri3.PARAM_OF`).
 
-THE RUN-TO-RUN WITNESS: each element is owned by one cell and written by a
-plain store (mirrored in `(m, n)`), so the sequence runs `RUNS` times and
-the runner fails unless every run is bit-identical.
+THE RUN-TO-RUN WITNESS: each element is owned by one cell and written by
+one thread (the square kernel's plain stores, mirrored in `(m, n)`; the
+packed kernels' `AtomicAdd`s, one cell's in its thread's order), so the
+sequence runs `RUNS` times, the output restored before each, and the
+runner fails unless every run is bit-identical.
 
 THE FORM (#606): `lowstack=` reaches `build_eri3_kernel` unchanged (None,
 the default, is the gate's choice); `timeout=` bounds the runner's compile.
@@ -39,9 +41,11 @@ THE PACKED OUTPUT (FreeBreakfast#1680, `build_eri3_kernel(..., packed=
 True)`): `build_packed_on_card` runs the packed units of `classes` over
 `packed_layout`'s cells (`eri.density_fit.eri3.packed_columns` /
 `packed_cells`: every pair once, class order, from column 0) into one
-`n_col x n_aux` output, flat, that starts NaN, so an element no cell
-stores is seen; `gather_packed` reads the same blocks out of the square
-kernels' `T` for the bitwise comparison.
+`n_col x n_aux` output, flat, that starts NaN but for the launched cells'
+slots, zeroed (the kernels add into them, `kernel_eri3`'s THE PACKED
+ACCUMULATION), so an element no cell owns but one is written is seen;
+`gather_packed` reads the same blocks out of the square kernels' `T` for
+the bitwise comparison.
 
 TIMED (#606, measure/measure_df_lowstack.py): one class, `warmup + reps`
 runs of its one launch on the runner's clock, `{"0": [ns per timed run]}`
@@ -64,6 +68,7 @@ from felizjueves.eri.density_fit.eri3 import (
     packed_cells,
     packed_columns,
 )
+from felizjueves.eri.density_fit.eri3_drive import screened_slots
 from felizjueves.eri.density_fit.kernel_eri3 import (
     OUT,
     PACKED_CELL_ARRAYS,
@@ -218,6 +223,40 @@ def packed_kernel(cls: Eri3Class, lowstack: bool | None = None,
     return kern
 
 
+def zeroed(cls: Eri3Class, cells: dict[str, Sequence[int]], n_col: int,
+           n_aux: int, *, spherical_aux: bool = False,
+           spherical_bra: bool = False) -> np.ndarray:
+    """A packed output, `(n_col, n_aux)`, NaN but for every slot `cells`
+    own, zeroed: what a caller hands the packed kernels, which add into
+    their slots (`kernel_eri3`'s THE PACKED ACCUMULATION). An element no
+    launched cell owns stays NaN, so a stray write is seen."""
+    out = np.full(n_col * n_aux, np.nan)
+    out[screened_slots(cls, cells, range(len(cells["dst"])), n_aux,
+                       spherical_bra=spherical_bra,
+                       spherical_aux=spherical_aux)] = 0.0
+    return out.reshape(n_col, n_aux)
+
+
+def split_packed(cells: dict[str, Sequence[int]], split: int
+                 ) -> dict[str, tuple[int, ...]]:
+    """`cells` (`PACKED_CELL_ARRAYS`) with each cell launched as SUB-CELLS
+    (`kernel_eri3`'s THE PACKED ACCUMULATION): its bra record range
+    `ab_rec0 .. ab_rec1` and its aux record range `p_rec0 .. p_rec1` each
+    cut into `min(split, n)` near-equal ranges, `dst` and `diag` copied, so
+    a cell becomes up to `split^2` sub-cells adding into its slots."""
+    rows = []
+    for c in range(len(cells["dst"])):
+        b0, b1 = int(cells["ab_rec0"][c]), int(cells["ab_rec1"][c])
+        p0, p1 = int(cells["p_rec0"][c]), int(cells["p_rec1"][c])
+        for bs in np.array_split(np.arange(b0, b1), min(split, b1 - b0)):
+            for ps in np.array_split(np.arange(p0, p1), min(split, p1 - p0)):
+                rows.append({"ab_rec0": int(bs[0]), "ab_rec1": int(bs[-1]) + 1,
+                             "p_rec0": int(ps[0]), "p_rec1": int(ps[-1]) + 1,
+                             "dst": int(cells["dst"][c]),
+                             "diag": int(cells["diag"][c])})
+    return {k: tuple(r[k] for r in rows) for k in PACKED_CELL_ARRAYS}
+
+
 def packed_layout(classes: Sequence[Eri3Class], n_aux: int
                   ) -> tuple[list[dict[str, tuple[int, ...]]], int]:
     """Every pair once, in class order from column 0: each class's packed
@@ -266,10 +305,17 @@ def packed_program(classes: Sequence[Eri3Class], backend: str,
 def packed_steps(classes: Sequence[Eri3Class],
                  cells: Sequence[dict[str, tuple[int, ...]]], n_col: int,
                  n_aux: int, kernels: Sequence[Kernel], *,
-                 warp: bool = False) -> tuple[dict, list[Step]]:
+                 warp: bool = False, spherical_aux: bool = False,
+                 spherical_bra: bool = False) -> tuple[dict, list[Step]]:
     """The sequence's buffers and its launches, one per class, into the
-    packed output, which starts NaN (module docstring)."""
-    buffers: dict = {OUT: np.full(n_col * n_aux, np.nan)}
+    packed output, which starts NaN but for the launched cells' slots,
+    zeroed for the kernels to add into (module docstring)."""
+    out = np.full(n_col * n_aux, np.nan)
+    for cls, cl in zip(classes, cells, strict=True):
+        out[screened_slots(cls, cl, range(len(cl["dst"])), n_aux,
+                           spherical_aux=spherical_aux,
+                           spherical_bra=spherical_bra)] = 0.0
+    buffers: dict = {OUT: out}
     steps = []
     for c, (cls, cl, kern) in enumerate(zip(classes, cells, kernels,
                                             strict=True)):
@@ -302,11 +348,13 @@ def build_packed_on_card(classes: Sequence[Eri3Class],
                          spherical_bra: bool = False,
                          rolled: bool = False,
                          warp: bool = False,
-                         mixed: bool = False) -> np.ndarray:
+                         mixed: bool = False,
+                         runs: int = RUNS) -> np.ndarray:
     """The packed `(mn|P)` of `classes` built on the card over `cells`
     (`packed_layout`'s, or a subset's of one layout), `(n_col, n_aux)`,
-    NaN where no launched cell stores, the sequence run `RUNS` times
-    bit-identically. The caller holds the card. `spherical_aux` runs the
+    NaN where no launched cell stores, the sequence run `runs` times
+    bit-identically (1 for sub-cells, `split_packed`'s: their adds into a
+    slot land in the card's order). The caller holds the card. `spherical_aux` runs the
     solid-harmonic aux mode (`n_aux` and `cells`' `dst` in its columns),
     `spherical_bra` with it the fully spherical one (`n_col` in spherical
     bra functions, #745)."""
@@ -318,9 +366,10 @@ def build_packed_on_card(classes: Sequence[Eri3Class],
     kernels = [packed_kernel(c, lowstack, spherical_aux, spherical_bra,
                              rolled, warp, mixed) for c in classes]
     buffers, steps = packed_steps(classes, cells, n_col, n_aux, kernels,
-                                  warp=warp)
+                                  warp=warp, spherical_aux=spherical_aux,
+                                  spherical_bra=spherical_bra)
     ran = run_sequence(binary, workdir / "case", buffers, steps, outs=[OUT],
-                       runs=RUNS)
+                       runs=runs)
     (B,) = ran.load(OUT)
     assert B.shape == (n_col * n_aux,), (B.shape, n_col, n_aux)
     return B.reshape(n_col, n_aux)
@@ -334,13 +383,11 @@ def build_dynamic_on_card(cls: Eri3Class, cells: dict[str, tuple[int, ...]],
     """The fully spherical `(mn|P)` of `cls` by precision bins (#754,
     `eri3_drive.precision_split` over `cells`, every cell of `cls`): ONE
     runner over `ssperi3_` and `mssperi3_`, the FP64 kernel over `fp64`,
-    the mixed one over `fp32`, `screened` slots 0.0 from the upload and
-    the rest NaN, so an element nobody stores is seen. The sequence runs
+    the mixed one over `fp32`, every cell's slots 0.0 from the upload (so
+    `screened` stays there) and the rest NaN, so an element nobody owns but
+    one is written is seen. The sequence runs
     `RUNS` times bit-identically; the caller holds the card."""
-    from felizjueves.eri.density_fit.eri3_drive import (
-        screened_slots,
-        subset_cells,
-    )
+    from felizjueves.eri.density_fit.eri3_drive import subset_cells
     work = [(b, m) for b, m in (("fp64", False), ("fp32", True)) if bins[b]]
     kernels = [packed_kernel(cls, None, True, True, mixed=m) for _, m in work]
     workdir.mkdir(parents=True, exist_ok=True)
@@ -350,9 +397,10 @@ def build_dynamic_on_card(cls: Eri3Class, cells: dict[str, tuple[int, ...]],
                           workdir / "dyn_bin", timeout=timeout)
     buffers, steps = packed_steps([cls] * len(work),
                                   [subset_cells(cells, bins[b])
-                                   for b, _ in work], n_col, n_aux, kernels)
+                                   for b, _ in work], n_col, n_aux, kernels,
+                                  spherical_aux=True, spherical_bra=True)
     init = np.full(n_col * n_aux, np.nan)
-    init[screened_slots(cls, cells, bins["screened"], n_aux)] = 0.0
+    init[screened_slots(cls, cells, range(cls.n_cell), n_aux)] = 0.0
     buffers[OUT] = init
     ran = run_sequence(binary, workdir / "case", buffers, steps, outs=[OUT],
                        runs=RUNS)

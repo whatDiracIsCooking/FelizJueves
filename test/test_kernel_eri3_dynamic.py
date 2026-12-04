@@ -28,6 +28,7 @@ from functools import cache
 import numpy as np
 import pytest
 import test_kernel_eri3 as te
+from eri3_driver import zeroed
 from oracle.tolerance import F32_REL
 
 from felizjueves.ao.shell import Basis, Shell
@@ -98,7 +99,9 @@ def check_dynamic(am, got: np.ndarray) -> dict[str, int]:
     """The four claims of the module docstring on `got`, flat; the bin
     sizes."""
     _, _, cls, cells, _, n_col, n_aux, *_ , (tau_screen, _, bins) = chain(am)
-    full = dr.launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    full = dr.launch_packed(cls, cells,
+                            zeroed(cls, cells, n_col, n_aux,
+                                   spherical_aux=True, spherical_bra=True),
                             boys=boys, threads=5, spherical_aux=True,
                             spherical_bra=True).reshape(-1)
     got = got.reshape(-1)

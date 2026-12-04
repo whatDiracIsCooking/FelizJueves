@@ -126,11 +126,13 @@ output contract and neither block nor accumulator:
 so the frame is `R`, `U` and the six tables (8,280 B at (ff|i), 6,336 B at
 (ff|g)) plus whatever of the tower the compiler spills, and the text is the
 tower and a fixed set of loops (124 KB at (ff|i) against 1.56 MB for
-(ff|g) unrolled). Accumulating in place is legal because each element
-belongs to exactly one cell, which zeroes its slots first: no atomics, and
-runs are still bit-reproducible. A diagonal pair forms `a >= b` only, as
-above. Interpreted, both forms agree with the host to the same bound and
-with each other to `1e-14` of the class's max (test/test_kernel_df_lowstack
+(ff|g) unrolled). In the square output accumulating in place is legal
+because each element belongs to exactly one cell, which zeroes its slots
+first: no atomics, and runs are still bit-reproducible. A diagonal pair
+forms `a >= b` only, as above. The packed outputs add instead (THE PACKED
+ACCUMULATION, below): no zeroing, every write an `AtomicAdd`.
+Interpreted, both forms agree with the host to the same bound and with
+each other to `1e-14` of the class's max (test/test_kernel_df_lowstack
 .py); the product `E_x (E_y (E_z U))` is in another association from the
 block's, so only s and p are bitwise.
 
@@ -258,6 +260,24 @@ interleaved `[n_rec, 3]` and passed as plain positional parameters, except
 Elements of cells NOT launched are untouched: a caller that launches a subset
 zeroes first.
 
+THE PACKED ACCUMULATION (FreeBreakfast#2537, `PACKED_ADDS`). Every packed
+kernel -- `peri3_` in either form, `speri3_`, `ssperi3_`, their rolled and
+mixed forms and the warp form -- writes `eri3` only by `AtomicAdd`, into an
+output the CALLER ZEROES; none zeroes its slots. So a cell may be launched
+as SUB-CELLS: sub-ranges of its bra records (`ab_rec0 .. ab_rec1`) and of
+its aux records (`p_rec0 .. p_rec1`), `dst` and `diag` copied. The record
+sums are linear and each sub-cell adds its share, so the sub-cells' sum is
+the cell's to rounding (FreeBreakfast's `gpu_layer.md`, "Deep
+contractions": the split that cuts a deep general contraction across
+threads). A diagonal pair (`diag`) adds each formed `a > b` (`mu > nu`)
+element's value into its mirror `(b, a)` with the same add, not at the
+cell's end, so a sub-cell mirrors its own share. An odd class's sign
+`(-1)^{lP}` is folded into the record's `w` (`0 - w`, exact). Launched
+whole, each slot is one thread's (one lane's) and takes its adds in that
+thread's order onto zero, so the values are the plain stores' bit for bit
+and a run is deterministic; split, the order of a slot's adds is the
+card's.
+
 A builder: vendor-neutral IR. It imports neither `ao/` (its witness) nor the
 interpreter nor `reference/`.
 """
@@ -271,6 +291,7 @@ import struct
 from felizjueves.eri.j_coulomb.levers import mixed as jmixed
 from felizjueves.ir import (
     Assign,
+    AtomicAdd,
     Barrier,
     Boys,
     Call,
@@ -349,8 +370,16 @@ _DIAGONAL = (
     "diagonal AO shell pair (off_a == off_b): a >= b only, each mirrored "
     "once -- kernel_jab's diagonal rule, so (mn|P) and (nm|P) are one value")
 _PACKED_DIAGONAL = (
-    "diagonal AO shell pair (diag): a >= b formed, each mirrored once into "
-    "the full square block -- the square kernel's values, bitwise")
+    "diagonal AO shell pair (diag): a >= b formed, each added into both "
+    "(a, b) and (b, a) of the full square block -- the square kernel's "
+    "values, bitwise, when the cell is launched whole")
+PACKED_ADDS = (
+    "PACKED_ADDS (FreeBreakfast#2537): every write into eri3 is an AtomicAdd "
+    "into an output the CALLER ZEROES; the kernel never zeroes it. A cell "
+    "may be launched as SUB-CELLS, sub-ranges of its bra records (ab_rec0 "
+    ".. ab_rec1) and of its aux records (p_rec0 .. p_rec1) with dst and diag "
+    "copied: the record sums are linear, and each sub-cell adds its share, "
+    "a diagonal pair's mirror included")
 
 
 def eri3_name(cls: Spec | tuple[int, int, int], *,
@@ -741,10 +770,10 @@ def _packed_kernel(spec: Spec, name: str | None, bra_body: tuple[Stmt, ...],
                    n: tuple[int, int, int],
                    accs: tuple[Stmt, ...]) -> Kernel:
     """The unrolled form's packed kernel (THE PACKED OUTPUT): its
-    accumulators and bra loop unchanged, the scatter one plain store per
-    element of the cell's whole block at `dst`; a diagonal pair (`diag`,
-    read only where `la == lb`) stores `a >= b` and its mirror, the square
-    kernel's values."""
+    accumulators and bra loop unchanged, the scatter one `AtomicAdd` per
+    element of the cell's whole block at `dst` (PACKED_ADDS); a diagonal
+    pair (`diag`, read only where `la == lb`) adds `a >= b` and its mirror,
+    the square kernel's values."""
     la, lb, lP = spec.am
     nA, nB, nP = n
     cell = Var(CELL)
@@ -752,7 +781,7 @@ def _packed_kernel(spec: Spec, name: str | None, bra_body: tuple[Stmt, ...],
     def at(a: int, b: int, q: int) -> Index:
         return _packed_at(Lit(a * nB + b), Lit(q))
 
-    whole: list[Stmt] = [Assign(at(a, b, q), Var(_acc(a, b, q)))
+    whole: list[Stmt] = [AtomicAdd(at(a, b, q), Var(_acc(a, b, q)))
                          for a in range(nA) for b in range(nB)
                          for q in range(nP)]
     flag: tuple[Stmt, ...] = ()
@@ -763,9 +792,9 @@ def _packed_kernel(spec: Spec, name: str | None, bra_body: tuple[Stmt, ...],
             for b in range(a + 1):
                 for q in range(nP):
                     v = Var(_acc(a, b, q))
-                    diag.append(Assign(at(a, b, q), v))
+                    diag.append(AtomicAdd(at(a, b, q), v))
                     if a != b:
-                        diag.append(Assign(at(b, a, q), v))
+                        diag.append(AtomicAdd(at(b, a, q), v))
         flag = (Decl("dg", Scalar.I32, init=Index("diag", (cell,))),)
         scatter = (If(_c(Fn.LT, Var("dg"), Lit(1)), tuple(whole),
                       tuple(diag)),)
@@ -777,8 +806,8 @@ def _packed_kernel(spec: Spec, name: str | None, bra_body: tuple[Stmt, ...],
         Note("the bra records of the cell's shell pair, serially"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
         Note("scatter: the cell's whole block at its destination offset, "
-             "one plain store per element, no atomics -- each element "
-             "belongs to one cell"),
+             "one AtomicAdd per element into the output the caller zeroes "
+             "(PACKED_ADDS)"),
         *scatter,
     )
     return Kernel(name or eri3_name(spec, packed=True), _params(True),
@@ -1124,6 +1153,26 @@ def _build_lowstack(spec: Spec, name: str | None,
         """An FP32-region value read at the FP64 boundary."""
         return _c(Fn.TO_F64, e) if mixed else e
 
+    def add_to(at: Index, wv: Expr) -> Stmt:
+        """`at +-= wv`: the packed output's `AtomicAdd` (PACKED_ADDS), the
+        class's sign `(-1)^{lP}` already in `w`; the square one's plain
+        read-modify-write with the sign here."""
+        if packed:
+            return AtomicAdd(at, wv)
+        return Assign(at, _c(Fn.SUB if odd else Fn.ADD, at, wv))
+
+    def mirrored(i: Expr, j: Expr, k: Expr, wv: Expr) -> If:
+        """A packed diagonal pair's (j, i) add of the (i, j) one's value,
+        `j < i` (PACKED_ADDS): each sub-cell mirrors its own share."""
+        return If(_c(Fn.LT, Lit(0), Var("dg")), (If(_c(Fn.LT, j, i), (
+            AtomicAdd(out_at(i, j, k, mirror=True), wv),)),))
+
+    def signed_w(w: Expr) -> Expr:
+        """The record's weight: in the packed output an odd class's sign
+        `(-1)^{lP}` is folded in, `0 - w` (exact, so `x + (0 - w) v` is
+        `x - w v` bit for bit)."""
+        return _c(Fn.SUB, Lit(0.0), w) if packed and odd else w
+
     def out_at(i: Expr, j: Expr, k: Expr, mirror: bool = False) -> Index:
         if packed:  # block (i, j), or (j, i) for the mirror, at `od`
             r, c = (j, i) if mirror else (i, j)
@@ -1150,9 +1199,11 @@ def _build_lowstack(spec: Spec, name: str | None,
                         update = (*update, If(_c(Fn.LT, Lit(0), Var("dg")), (
                             Assign(_v_at(Var("rb"), Var("ra")), v),)))
                 else:
-                    update = (*v_sum, Assign(at, _c(
-                        Fn.SUB if odd else Fn.ADD, at,
-                        _c(Fn.MUL, Var("w"), v))))
+                    wv = _c(Fn.MUL, Var("w"), v)
+                    update = (*v_sum, add_to(at, wv))
+                    if packed and la == lb:
+                        update = (*update, mirrored(Var("ra"), Var("rb"),
+                                                    rq, wv))
                 head = (Decl("rb", Scalar.I32, init=ef.cartesian_index("b")),)
                 if la != lb:
                     return (*head, *update)
@@ -1205,11 +1256,14 @@ def _build_lowstack(spec: Spec, name: str | None,
                         sv = term if sv is None else _iadd(sv, term)
                 assert sv is not None
                 at = out_at(Lit(mu), Lit(nu), Lit(m))
-                upd: Stmt = Assign(at, _c(Fn.SUB if odd else Fn.ADD, at,
-                                          _c(Fn.MUL, Var("w"), sv)))
+                wv = _c(Fn.MUL, Var("w"), sv)
+                upd: Stmt = add_to(at, wv)
                 if la == lb and nu > mu:
                     upd = If(Var("differ"), (upd,))
                 out.append(upd)
+                if packed and la == lb and nu < mu:
+                    out.append(If(_c(Fn.LT, Lit(0), Var("dg")), (AtomicAdd(
+                        out_at(Lit(mu), Lit(nu), Lit(m), mirror=True), wv),)))
         return tuple(out)
 
     # --- one Cartesian aux row q: U[t], then every (a, b) element of it ------
@@ -1267,13 +1321,15 @@ def _build_lowstack(spec: Spec, name: str | None,
 
         def update() -> tuple[Stmt, ...]:
             at_ = out_at(mu, nu, m)
+            wv = _c(Fn.MUL, Var("w"), Var("sv"))
             upd: tuple[Stmt, ...] = (
                 *csr_sum(lb, nu, lambda k: Index(T_ARRAY, (
                     at(lb, "idx", k),)), "sv"),
-                Assign(at_, _c(Fn.SUB if odd else Fn.ADD, at_,
-                               _c(Fn.MUL, Var("w"), Var("sv")))))
+                add_to(at_, wv))
             if la != lb:
                 return upd
+            if packed:
+                upd = (*upd, mirrored(mu, nu, m, wv))
             return (If(_iadd(Var("differ"), _c(Fn.LT, nu, _iadd(
                 mu, Lit(1)))), upd),)
         return (
@@ -1321,7 +1377,7 @@ def _build_lowstack(spec: Spec, name: str | None,
                  "c[m][tau] at |tau| = lP, the factor folded into w"),
             *((Decl("hq", Scalar.F64,
                     init=_c(Fn.DIV, Lit(0.5), Var("aq"))),) if lP else ()),
-            Decl("w", Scalar.F64, init=_scaled_w(lP)),
+            Decl("w", Scalar.F64, init=signed_w(_scaled_w(lP))),
             *columns,
         )
     else:
@@ -1334,8 +1390,8 @@ def _build_lowstack(spec: Spec, name: str | None,
             *(Decl(n, Scalar.F64, (Lit(ef.center_table_extent(lP)),))
               for n in AUX_TABLES),
             Inline(fP, aux_binds),
-            Decl("w", Scalar.F64, init=_c(Fn.MUL, Var("sb"),
-                                          Index(S_AUX, (ik,)))),
+            Decl("w", Scalar.F64, init=signed_w(_c(
+                Fn.MUL, Var("sb"), Index(S_AUX, (ik,))))),
             ef.cartesian_loops(lP, ("qx", "qy", "qz"), per_q, tag="q"),
         )
     operands: tuple[Stmt, ...] = (
@@ -1398,21 +1454,19 @@ def _build_lowstack(spec: Spec, name: str | None,
                                                   Lit(1))))
               if la == lb else ()),
             Note(LOWSTACK_NOTE.replace(
-                "own eri3 slots, mirrored at the end",
-                "own packed slots, a diagonal pair's mirrored at the end")),
-            Note("the cell's own elements, zeroed: no other cell writes them"),
-            zero,
+                "accumulated in place in the cell's own eri3 slots, mirrored "
+                "at the end",
+                "added into the cell's packed slots by AtomicAdd, a diagonal "
+                "pair's mirror with each add")),
+            Note(PACKED_ADDS),
             *(Decl(n, fp, (Lit(len(hermite_targets(x))),))
               for n, x in ((R_ARRAY, L), (U_ARRAY, Lab))),
             *((Decl(V_ARRAY, Scalar.F64, (Lit(nA * nB),)),
                Decl(T_ARRAY, Scalar.F64, (Lit(nB),))) if transform else ()),
+            *((Note(_SPHERICAL_DIAGONAL if transform
+                    else _PACKED_DIAGONAL),) if la == lb else ()),
             Note("the bra records of the cell's shell pair, serially"),
             For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
-            *((Note(_SPHERICAL_DIAGONAL if transform
-                    else _PACKED_DIAGONAL), If(
-                _c(Fn.LT, Lit(0), Var("dg")), (nest(Lit(oA), i, (Assign(
-                    out_at(i, j, k, mirror=True), out_at(i, j, k)),)),)))
-              if la == lb else ()),
         )
         body = _packed_body(spec, True, cell_body)
         if spherical:
@@ -1597,7 +1651,7 @@ WARP_NOTE = (
     "slot of R; then per pair and aux column the lanes split U[t] (by t), "
     "Vab[a nB + b] (by (a, b)) and the output slots (by (mu, nu)) between "
     "barriers, each slot accumulated in the lane's registers across every "
-    "record pair and stored once at the end: no global read-modify-write. "
+    "record pair and added once at the end (one AtomicAdd, PACKED_ADDS). "
     "Each value is formed by the thread-per-cell kernel's statements in its "
     "order")
 
@@ -1642,8 +1696,10 @@ def build_warp_eri3_kernel(cls: Spec | tuple[int, int, int], *,
 
     between `Barrier`s, `S` the slot's bra transform of `Vab` (`ssperi3_`:
     `SUM_b c^{lb}[nu][b] SUM_a c^{la}[mu][a] Vab[a, b]`; `speri3_`: `Vab`
-    itself). At the end each lane stores its slots, one plain store each;
-    a diagonal pair forms `a >= b` (and `mu >= nu`) and stores the mirror.
+    itself). At the end each lane adds its slots, one `AtomicAdd` each
+    into the output the caller zeroes (PACKED_ADDS, so a cell may be
+    launched as sub-cells as the per-thread form's); a diagonal pair forms
+    `a >= b` (and `mu >= nu`) and adds the mirror.
 
     Each `U`, `Vab`, `S` and `acc` update is the thread-per-cell kernel's
     statement (`aux_harmonics` read from `ConstTables`' CSR, as the rolled
@@ -1813,11 +1869,11 @@ def build_warp_eri3_kernel(cls: Spec | tuple[int, int, int], *,
     def out(row: Expr) -> Index:
         return _packed_at(row, m)
 
-    store: tuple[Stmt, ...] = (Assign(out(j), acc_at),)
+    store: tuple[Stmt, ...] = (AtomicAdd(out(j), acc_at),)
     if la == lb:
         store = (*store, If(lt(Lit(0), Var("dg")), (If(lt(Var("rc"), Var(
-            "rr")), (Assign(out(_iadd(_c(Fn.MUL, Var("rc"), Lit(oB)),
-                                      Var("rr"))), acc_at),)),)))
+            "rr")), (AtomicAdd(out(_iadd(_c(Fn.MUL, Var("rc"), Lit(oB)),
+                                         Var("rr"))), acc_at),)),)))
         store = (If(_iadd(Var("differ"), lt(Var("rc"), _iadd(
             Var("rr"), Lit(1)))), store),)
     per_cell: tuple[Stmt, ...] = (
@@ -1835,7 +1891,8 @@ def build_warp_eri3_kernel(cls: Spec | tuple[int, int, int], *,
             Assign(Index(ACC_ARRAY, (Var("i"),)), Lit(0.0)),)),
         Note("the bra records of the cell's shell pair, serially"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
-        Note("each lane's slots, stored once; a diagonal pair's mirror"),
+        Note("each lane's slots, added once by AtomicAdd (PACKED_ADDS); a "
+             "diagonal pair's mirror"),
         strided("j", n_slot, (*slot_head(la == lb), For(
             m.name, Lit(0), Lit(nP), Lit(1), store))),
     )
