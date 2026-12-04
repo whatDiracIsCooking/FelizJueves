@@ -323,10 +323,11 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
                span: bool = False, window: int | None = None,
                bra_slots: int | None = None,
                engine: Engine = Engine.MMD, threads: int = 7,
-               spherical: bool = False):
+               spherical: bool = False, pair_lane: bool | None = None):
     """The d2 `(mn|P)` kernels on `geri3`'s arrays, into `H[n_atom, 3,
     n_atom, 3]`, one warp of `lanes` per cell (`kernel_d2eri3.launch_shape`);
-    `lowstack`, `compact`, `shared`, `span`, `window` and `bra_slots` are
+    `lowstack`, `compact`, `shared`, `span`, `window`, `bra_slots` and
+    `pair_lane` are
     `build_d2eri3_kernel`'s. `engine=
     Engine.HGP` launches the HGP twin (`hessian.kernel_hgd2eri3`, one
     form) on the same arrays, one thread per cell (`kernel_hgeri3`'s
@@ -353,7 +354,8 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
                                          compact=compact, shared=shared,
                                          span=span, window=window,
                                          bra_slots=bra_slots,
-                                         spherical=spherical)
+                                         spherical=spherical,
+                                         pair_lane=pair_lane)
         arrs = eri3_arrays(cls, basis, aux, nuclei)
         n_ao, n_aux = basis.n_ao, aux.n_ao
         if spherical:

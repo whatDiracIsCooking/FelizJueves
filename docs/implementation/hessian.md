@@ -1221,6 +1221,31 @@ class, slower at (pd|h), (pf|f,g,h), (dd|f,g,h), (df|h). The RTX 3080 is
 not timed. FreeBreakfast#1346 takes it at the 15 classes where it was the
 fastest of the three.
 
+**A record pair a lane (FreeBreakfast#2541)**, the per-item form's own
+(not `shared`, `span` or the unrolled form), chosen by class in the
+emitter: `kernel_d2eri3.d2eri3_pair_lane`, `la >= 1` or `lb = 0`
+(`pair_lane=` forces either, for the tests). The per-item form repeats a
+(bra record, aux record) pair's bra tables, tower and aux tables in each
+of its `n_q n_a` items, up to 15 x 6 = 90 times. A cell of at least a
+warp's worth of pairs (`blockDim.y`, read at run time) instead gives each
+lane whole pairs, strided: the lane forms them once, then loops the aux
+rows `q` (each its `U`) and the bra rows `a`. A cell of fewer pairs takes
+the per-item items, so no lane idles on a shallow cell; both forms sit in
+one kernel under one `if`, with the same name, parameters, launch and `H`
+contract. The same terms in another order: the per-item form to rounding,
+interpreted, on contracted cells on both sides of the threshold at (pp|s),
+(pp|p), (pd|p) (`test_kernel_eri3_deriv_spherical.py`). Timed on the RTX
+3080 (FreeBreakfast#2541's `deep_contractions` probe, `ssd2eri3_`, every
+launch whole and split at 3,125 cells, one run a system): the split pass
+25.7 -> 18.1 s on ZnH2 cc-pVDZ / cc-pVDZ-acCD-6-6, 152.7 -> 103.1 s on
+Zn(gly)2 and 17.7 -> 17.1 s on gly5 cc-pVDZ / cc-pVDZ-JKFIT; the deep
+classes halve ((pd|f) 1.79 -> 0.82 s). `la = 0 < lb` keeps the per-item
+form: paired, gly5's (sp|p..f) ran 1.20-1.25x and its pass 18.0 s, a pair
+there having only `n_q` items to save. The stack is 1.3-1.7x the per-item
+form's ((pd|d) 7,680 -> 13,120 B on `sm_86`). A register cap instead
+(`-maxrregcount` 192 / 168 / 128) was 1-14% slower: the kernel spills at
+255 already. The RX 9060 XT is not timed.
+
 ### The generator
 
 `python -m felizjueves.emit --hess-eri3-l [LMAX] [--hess-eri3-aux-l
