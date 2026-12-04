@@ -38,48 +38,51 @@ PART 3, `K`: the card's packed ERI, then `kernel_kperm` on the card into
 over `X_pp`, `K` held to PySCF's `vk` at `J_TOL`.
 
 PART 5, ROW RANGES: the s-to-f basis, every class through (ff|ff), split
-into three row ranges of the lower triangle (boundaries inside shell
-pairs), each launched alone into a NaN-poisoned slab of its own: every
-owned element within Part 4's bound against the host's slab, every other
-element -- above the diagonal included -- still NaN. One range, the whole
-triangle, is Parts 1 to 4. The kernels write the lower triangle only, so
-the permute and the GEMV take its `packed.mirror`.
+into three row ranges of the lower triangle (boundaries inside shell pairs),
+each launched alone into a slab of its own, its owned elements zeroed and
+the rest NaN (the kernels add, `kernel_eri`, THE ACCUMULATION): every owned
+element within Part 4's bound against the host's slab, every other element
+-- above the diagonal included -- still NaN. One range, the whole triangle,
+is Parts 1 to 4. The kernels write the lower triangle only, so the permute
+and the GEMV take its `packed.mirror`.
 
 PART 6, SPHERICAL (`seri_`, FreeBreakfast#2320): the s-to-f basis (every
-class through (ff|ff)) and two f shells (off-diagonal (ff) pairs paired
-with themselves), each built on the card twice -- the Cartesian kernels
-and the spherical ones, each whole triangle from NaN -- and every
-spherical element held to the card's Cartesian triangle transformed on
-the host (`test_kernel_eri_full.transform_packed`, `aux_harmonics` on all
-four indices) within `(2 gamma_{N + X} + 2 delta) S`
-(`test_kernel_eri_full.spherical_bound`: Part 1's `N`, `X` the kernel's
-and the host transform's added roundings, `S` the spherical scale); every
-element no class owns -- above the diagonal included -- still NaN. Then
-the s-to-f basis's spherical triangle in three row ranges, each slab
-against the whole triangle's rows.
+class through (ff|ff)) and two f shells (off-diagonal (ff) pairs paired with
+themselves), each built on the card twice -- the Cartesian kernels and the
+spherical ones, each whole triangle from its owned elements zeroed and the
+rest NaN -- and every spherical element held to the card's Cartesian
+triangle transformed on the host (`test_kernel_eri_full.transform_packed`,
+`aux_harmonics` on all four indices) within `(2 gamma_{N + X} + 2 delta) S`
+(`test_kernel_eri_full.spherical_bound`: Part 1's `N`, `X` the kernel's and
+the host transform's added roundings, `S` the spherical scale); every
+element no class owns -- above the diagonal included -- still NaN. Then the
+s-to-f basis's spherical triangle in three row ranges, each slab against the
+whole triangle's rows.
 
-PART 7, THE SCATTER PASSES (`sxeri_`, FreeBreakfast#2322): the s-to-f
-basis in spherical pairs (every class through (ff|ff); diagonal shell
-pairs, row blocks equal to their column blocks, and `l == s` targets where
-the two exchange terms coincide), its whole triangle and three row ranges
-cutting shell pairs, each slab from NaN: `X` by `X_PASSES` against
-`exchange_packed` of the spherical host's whole triangle, `G` by
-`G_PASSES` against `A - X / 2`, element by element within the pass count
-times the largest Part 6 bound of the A elements its terms read
+PART 7, THE SCATTER PASSES (`sxeri_`, FreeBreakfast#2322): the s-to-f basis
+in spherical pairs (every class through (ff|ff); diagonal shell pairs, row
+blocks equal to their column blocks, and `l == s` targets where the two
+exchange terms coincide), its whole triangle and three row ranges cutting
+shell pairs, each slab from its lower triangle zeroed and NaN above: `X` by
+`X_PASSES` against `exchange_packed` of the spherical host's whole triangle,
+`G` by `G_PASSES` against `A - X / 2`, element by element within the pass
+count times the largest Part 6 bound of the A elements its terms read
 (`test_kernel_eri_full.check_scatter`); every element above the diagonal
-still NaN.
+still NaN. Then the whole triangle once more with every shell pair cut into
+sub-pairs of two records (`eri_full_driver.split_pairs`,
+FreeBreakfast#2538), within the same bound.
 
-PART 8, g (FreeBreakfast#2321): `test_kernel_eri_full.G_BASIS`, two g
-shells and a contracted p, every class -- (gg|gg) at L = 16, the emit cap,
-and the mixed (pp|pg), (pp|gg), (pg|pg), (pg|gg) -- launched into one
-NaN-poisoned slab, the Cartesian `eri_` and the spherical `seri_` kernels,
-each against the host (`eri.eri`, transformed on all four indices for the
-spherical) within Parts 4 and 6's bounds read at L = 16 (`gamma_n` and
-`spherical_extra` are written in L; BOYS_REL is held at L = 16 by the
-Schwarz kernels' (gg|gg)), every unowned element still NaN. Then Part 7's
-scatter passes over the same basis (`sxeri_` through (gg|gg)), the whole
-triangle and three row ranges cutting shell pairs: X and G within Part 7's
-bound.
+PART 8, g (FreeBreakfast#2321): `test_kernel_eri_full.G_BASIS`, two g shells
+and a contracted p, every class -- (gg|gg) at L = 16, the emit cap, and the
+mixed (pp|pg), (pp|gg), (pg|pg), (pg|gg) -- launched into one slab, its
+owned elements zeroed and the rest NaN, the Cartesian `eri_` and the
+spherical `seri_` kernels, each against the host (`eri.eri`, transformed on
+all four indices for the spherical) within Parts 4 and 6's bounds read at L
+= 16 (`gamma_n` and `spherical_extra` are written in L; BOYS_REL is held at
+L = 16 by the Schwarz kernels' (gg|gg)), every unowned element still NaN.
+Then Part 7's scatter passes over the same basis (`sxeri_` through (gg|gg)),
+the whole triangle and three row ranges cutting shell pairs: X and G within
+Part 7's bound.
 
 The g scatter test is `slow` and `high_l`, so no selection runs it:
 kernel-tier.sh's default and --full both exclude `high_l`
@@ -96,8 +99,10 @@ scatter test 139 s with every range passing, worst / bound X 3.15e-4 and
 G 5.34e-4 (whole triangle), 8.4e-5 and 5.4e-5 (0, 50), 3.15e-4 and
 5.34e-4 (50, 120), 3.11e-4 and 2.31e-4 (120, 231). HIP has never run.
 
-THE RUN-TO-RUN WITNESS: plain stores, one owner per element, and a GEMV of one
-thread per row -- the runner fails unless every run is bit-identical.
+THE RUN-TO-RUN WITNESS: one owning task per element, its adds one thread's in
+its own order, and a GEMV of one thread per row -- the runner fails unless
+every run is bit-identical. A launch of sub-pairs runs once: its adds'
+order is the card's.
 """
 
 from __future__ import annotations
@@ -115,7 +120,9 @@ from eri_full_driver import (
     exchange_on_card,
     gemv_step,
     kperm_step,
+    lower,
     scatter_steps,
+    zeroed,
 )
 from harness_driver import build_steps, run_chain
 from oracle import basis as ob
@@ -554,8 +561,8 @@ def _ranges(backend: str, request, tmp_path: Path) -> None:
         span = row_range(F_BASIS, rows)
         steps = eri_steps(eri_classes(F_BASIS, rows), F_BASIS.n_ao,
                           span=span)
-        poison = np.full(span[1:], np.nan)
-        outs = run_chain(binaries, steps, "eri", poison,
+        outs = run_chain(binaries, steps, "eri",
+                         zeroed(F_BASIS, None, rows),
                          tmp_path / f"rows{rows[0]}", runs=RUNS)
         assert all(np.array_equal(outs[0], x, equal_nan=True)
                    for x in outs[1:]), "runs differ"
@@ -593,7 +600,7 @@ def _spherical(backend: str, name: str, request, tmp_path: Path) -> None:
     n_sph = int(math.isqrt(8 * span[1] + 1) - 1) // 2
     sph = build_on_card(eri_classes(basis, spherical=True), n_sph, backend,
                         tc, tmp_path / "sph", spherical=True,
-                        init=np.full(span[1:], np.nan))
+                        init=zeroed(basis, None, None, True))
     want = transform_packed(cart, basis)
     _, _, mine, tol = spherical_host(name)
     assert np.all(np.isnan(sph[~mine])), name
@@ -615,7 +622,7 @@ def _spherical(backend: str, name: str, request, tmp_path: Path) -> None:
         steps = eri_steps(eri_classes(basis, rows, spherical=True), n_sph,
                           span=rspan, spherical=True)
         outs = run_chain(binaries, steps, "eri",
-                         np.full(rspan[1:], np.nan),
+                         zeroed(basis, None, rows, True),
                          tmp_path / f"rows{rows[0]}", runs=RUNS)
         slab = outs[0]
         r0, r1 = rows
@@ -674,7 +681,7 @@ def _scatter(backend: str, request, tmp_path: Path) -> None:
         for slab, passes in (("X", X_PASSES), ("G", G_PASSES)):
             steps = scatter_steps(F_BASIS, passes, rows)
             outs = run_chain(binaries, steps, "eri",
-                             np.full(span[1:], np.nan),
+                             lower(F_BASIS, rows),
                              tmp_path / f"{slab}{span[0]}", runs=RUNS)
             assert all(np.array_equal(outs[0], x, equal_nan=True)
                        for x in outs[1:]), "runs differ"
@@ -682,6 +689,15 @@ def _scatter(backend: str, request, tmp_path: Path) -> None:
             print(f"\n{backend} {BACKEND[backend][1].name} {slab} rows "
                   f"{rows}: {len(steps)} launches, worst / bound "
                   f"{worst:.2e}; the rest still NaN")
+    # Every pair cut into sub-pairs of two records (FreeBreakfast#2538):
+    # their adds are the host's G and X within the same bound.
+    for slab, passes in (("X", X_PASSES), ("G", G_PASSES)):
+        steps = scatter_steps(F_BASIS, passes, None, split=2)
+        (out,) = run_chain(binaries, steps, "eri", lower(F_BASIS, None),
+                           tmp_path / f"{slab}split", runs=1)
+        worst = check_scatter(out, "f", None, slab)
+        print(f"\n{backend} {slab} sub-pairs of 2 records: worst / bound "
+              f"{worst:.2e}")
 
 
 @pytest.mark.cuda
@@ -724,10 +740,9 @@ def _g(backend: str, spherical: bool, request, tmp_path: Path) -> None:
     tc = _toolchain(backend, request)
     classes = eri_classes(G_BASIS, spherical=spherical)
     assert classes[-1].am == (4, 4, 4, 4)
-    span = row_range(G_BASIS, None, spherical)
     eri = build_on_card(classes, n_functions(G_BASIS, spherical)[1], backend,
                         tc, tmp_path, spherical=spherical,
-                        init=np.full(span[1:], np.nan))
+                        init=zeroed(G_BASIS, None, None, spherical))
     check = check_spherical if spherical else check_bound
     worst = check(eri, "g", None)
     print(f"\n{backend} {BACKEND[backend][1].name} g basis "
@@ -772,7 +787,7 @@ def _g_scatter(backend: str, request, tmp_path: Path) -> None:
         for slab, passes in (("X", X_PASSES), ("G", G_PASSES)):
             steps = scatter_steps(G_BASIS, passes, rows)
             outs = run_chain(binaries, steps, "eri",
-                             np.full(span[1:], np.nan),
+                             lower(G_BASIS, rows),
                              tmp_path / f"{slab}{span[0]}", runs=RUNS)
             assert all(np.array_equal(outs[0], x, equal_nan=True)
                        for x in outs[1:]), "runs differ"

@@ -65,19 +65,34 @@ its lower triangle `a >= b` only, as `kernel_schwarz`'s does, so `(mn|..)`
 and `(nm|..)` are one store; the ket likewise. A task that pairs a shell
 pair with itself (possible only when the bra's pair class is the ket's)
 holds `(pr, pc)` and `(pc, pr)`, one place: the element with `pc <= pr`
-stores it. So every element of the triangle has one owner and one plain
-store -- bit-reproducible, no atomics.
+adds it. So every element of the triangle has one owning pair of shell
+pairs.
+
+THE ACCUMULATION (FreeBreakfast#2538). Every write is an `AtomicAdd` into
+an `eri` the CALLER ZEROES, never a store, so a task may be launched as
+several SUB-TASKS: a deep shell pair's record range `[rec0, rec1)` cut
+into sub-ranges, each a row of the pair table with the pair's offsets
+copied, and each task of the pair named once per sub-pair on each side
+(the workspace's "Deep contractions", `gpu_layer.md`, which cuts a
+contraction of 20 x 20 primitives across threads). Ownership above is by
+the offsets and the roles alone, never the record range, so each sub-task
+adds its share into the elements its whole task owns, and the record sums
+are linear. Launched whole, each element is one thread's and its adds
+run in that thread's order onto zero, so a run is deterministic and the
+values are the stores' bit for bit; split, the order of an element's adds
+is the card's. ROUND-OFF, not bitwise, then.
 
     params  n_task n_brec n_krec n_bpair n_kpair n_ao row0 n_row n_col (I32)
             zeta_ab[n_brec] P[n_brec, 3] XPA XPB [n_brec, 3] s_ab[n_brec]
             zeta_cd[n_krec] Q[n_krec, 3] XQC XQD [n_krec, 3] s_cd[n_krec]
             brec0 brec1 off_a off_b [n_bpair]  krec0 krec1 off_c off_d
             [n_kpair]  task_bra task_ket [n_task]  pidx[n_ao, n_ao]  (I32)
-            eri[n_row, n_col]  (OUT, each owned element written once)
+            eri[n_row, n_col]  (OUT, each owned element AtomicAdd-ed
+                                into; the caller zeroes it)
 
 `n_col >= row0 + n_row` (`packed.row_range`'s is exactly that). Elements of
 tasks not launched, above the diagonal, and of rows outside the range are
-untouched: the caller zeroes first. The staging (`packed.eri_classes(basis,
+untouched: the caller zeroes the slab first. The staging (`packed.eri_classes(basis,
 rows)`) lists the tasks with an element in the range; any other task's
 elements are all skipped, so launching one is waste, not error.
 
@@ -110,10 +125,8 @@ the warp. Per (bra, ket) record pair:
                           G[q] = SUM_p Er[p] R[p+q] for every |q| <= lc+ld;
                           per column (c, d), v = SUM_q E^{cd}_q(-X) G[q]
                           (e_fragment.rolled_e_sum over the ket tables), and
-                          the element += (+-) w v IN PLACE in `eri` (the
-                          first record pair stores, so nothing is zeroed and
-                          the value is a zeroed element's first add, bit for
-                          bit)
+                          the element += (+-) w v IN PLACE in `eri` by
+                          AtomicAdd (THE ACCUMULATION)
 
 so the frame is R, G, Er, the six tables and the Boys `F_m`: 1,251
 doubles at (ff|ff) (455 + 84 + 27 + 6 x 112 + 13), no accumulator; 2,549
@@ -124,8 +137,8 @@ Ownership is the scatter's, element by element: a diagonal bra pair's rows
 that pairs a shell pair with itself stores element `(pr, pc)` only from the
 row with `pc <= pr`, and an element whose row `max(pr, pc)` is outside the
 launch's range is skipped; each owned one accumulates in place at
-`eri[hi - row0, lo]`. So every element still has one owner and one value:
-plain stores, no atomics, no mirror, bit-reproducible. ROUND-OFF, not bitwise,
+`eri[hi - row0, lo]`. So every element still has one owning task, no
+mirror; its adds are atomic (THE ACCUMULATION). ROUND-OFF, not bitwise,
 against the form above (the sums run in another order); the device bound's
 analysis (test_eri_full_device) covers both.
 
@@ -159,30 +172,29 @@ where each side is linear and local:
   - THE KET, at the column level, `ssperi3_`'s pattern on one row: every
     Cartesian column `v_cd = SUM_q E^{cd}_q(-X) G[q]` into a local `Vk[nC
     nD]`, then per `lam` `Tl[d] = SUM_c c[lam][c] Vk[c nD + d]` and per
-    `sig` the element `+= (+-) w SUM_d c[sig][d] Tl[d]` in place (the
-    first record pair stores), under the Cartesian ownership rules on
+    `sig` the element `+= (+-) w SUM_d c[sig][d] Tl[d]` in place (by
+    `AtomicAdd`), under the Cartesian ownership rules on
     spherical indices: a diagonal pair's `nu <= mu` / `sig <= lam`, a
     self-paired task's `pc <= pr`, the launch's range.
 
-Each element still has one owner and one plain store per record pair: no
-atomics, bit-reproducible. A side through p takes the Cartesian path
-(identity). The cost: the bra row's `G` folds over every `|p| <= la + lb`
-rather than one row's reach (84 against at most 27 terms at (ff|.)), on
-`(2l+1)^2` rather than `n_cart^2` rows (49 against 100 at (ff|.)), and
-the added frame is `Er` widened to `n_t(la + lb)` plus `Vk[nC nD]` and
-`Tl[nD]`: 1,418 doubles at (ff|ff) against the Cartesian 1,251, and 2,906
-at (gg|gg) against 2,549. The
-coefficients are read from CSR tables of `aux_harmonics` keyed by the
-harmonic (`{kernel}_hc{l}_off/idx/val`) in global memory, named after the
-kernel (#766). Only in the low-stack form from d: the one-thread form
-refuses `spherical` there. ROUND-OFF, not bitwise, against the Cartesian
-kernel transformed on the host; the bound adds the transform's roundings
-(test_kernel_eri_full, THE SPHERICAL OUTPUT).
+Each element still has one owning task and one add per record pair. A
+side through p takes the Cartesian path (identity). The cost: the bra
+row's `G` folds over every `|p| <= la + lb` rather than one row's reach
+(84 against at most 27 terms at (ff|.)), on `(2l+1)^2` rather than
+`n_cart^2` rows (49 against 100 at (ff|.)), and the added frame is `Er`
+widened to `n_t(la + lb)` plus `Vk[nC nD]` and `Tl[nD]`: 1,418 doubles
+at (ff|ff) against the Cartesian 1,251, and 2,906 at (gg|gg) against
+2,549. The coefficients are read from CSR tables of `aux_harmonics`
+keyed by the harmonic (`{kernel}_hc{l}_off/idx/val`) in global memory,
+named after the kernel (#766). Only in the low-stack form from d: the
+one-thread form refuses `spherical` there. ROUND-OFF, not bitwise,
+against the Cartesian kernel transformed on the host; the bound adds the
+transform's roundings (test_kernel_eri_full, THE SPHERICAL OUTPUT).
 
 THE SCATTER PASSES (`build_scatter_kernel`; FreeBreakfast#2322). A slab
 of the conventional mode (`G = A - X / 2`, `X`) is a sequence of passes
 over one kernel per class, `sxeri_{la}{lb}{lc}{ld}` (`xeri_` Cartesian),
-each pass a term, a scale and a store or an add (`packed`, THE SCATTER
+each pass a term and a scale (`packed`, THE SCATTER
 PASSES: the staging, the roles and the ownership rule, decided there).
 The kernel is the low-stack form at every class (one thread per
 spherical bra row, THE SPHERICAL OUTPUT's transforms), with three
@@ -194,12 +206,12 @@ changes:
     `m .. s` selected from the four function indices by I32 selectors of
     the roles, under `m >= n`, `l >= s`, `diag => pidx(m, n) >=
     pidx(l, s)`, and the launch's row range (`packed.scatter_target`);
-  - `w = scale s_i s_k`, `scale` an F64 scalar;
-  - `add` (I32): 0 stores at the first record pair as the kernels above
-    do, nonzero adds every record pair onto the slab's earlier passes.
+  - `w = scale s_i s_k`, `scale` an F64 scalar.
 
-Each element of a pass has one owner and plain stores: no atomics,
-bit-reproducible. The output form is the row range's slab, unchanged.
+Each element of a pass has one owning task, and every write is an
+`AtomicAdd` (THE ACCUMULATION): a slab's passes add onto one another in
+launch order, into a batch the caller zeroes once before the first. The
+output form is the row range's slab, unchanged.
 
 THE IDLE ROWS (`skip_idle`, OFF; #773). In the Coulomb pass a task whose bra
 is a diagonal shell pair holds rows `(m, n)` with `n > m`, none of whose
@@ -228,6 +240,7 @@ from felizjueves.eri.density_fit.kernel_eri3 import aux_harmonics
 from felizjueves.eri.kernel_schwarz import _live, _plus, _reads
 from felizjueves.ir import (
     Assign,
+    AtomicAdd,
     Call,
     Const,
     Decl,
@@ -550,7 +563,7 @@ def build_eri_kernel(cls: Spec | tuple[int, int, int, int], *,
         for r in rs:
             for kc in cs:
                 at, guard = _place(Var(f"pr{r}"), Var(f"pc{kc}"), same)
-                out.append(If(guard, (Assign(at, Var(f"acc{r}_{kc}")),)))
+                out.append(If(guard, (AtomicAdd(at, Var(f"acc{r}_{kc}")),)))
         return tuple(out)
 
     def differ(x: str, y: str) -> Expr:
@@ -582,9 +595,10 @@ def build_eri_kernel(cls: Spec | tuple[int, int, int, int], *,
         *row_idx,
         *col_idx,
         *(_other_decls() if same else ()),
-        Note("scatter: one plain store per owned element at (max, min) of "
-             "its pair indices, in the launch's row range, no mirror, no "
-             "atomics -- each element belongs to one task"),
+        Note("scatter: one AtomicAdd per owned element at (max, min) of "
+             "its pair indices, in the launch's row range, no mirror -- "
+             "each element belongs to one task's pairs, whose sub-pairs "
+             "add their shares into a zeroed eri"),
         *scatter,
     )
     body = launch((Note(f"full ERI, class ({la},{lb}|{lc},{ld}) at L = "
@@ -711,7 +725,8 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
                   task_decls: tuple[Stmt, ...] = (),
                   harmonics: _Harmonics | None = None,
                   scatter: bool = False,
-                  task_guard: Expr | None = None) -> tuple[Stmt, ...]:
+                  task_guard: Expr | None = None,
+                  atomic: bool = False) -> tuple[Stmt, ...]:
     """The low-stack form's per-thread statements, after `lowstack_launch`
     declared `task` and `chunk`: the task's indices, its owned elements
     zeroed, then the record loops accumulating each element's
@@ -722,7 +737,9 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
     the identity and its text is the Cartesian one. `task_guard` (after
     `task_decls`), when given, runs the record loops only where it is
     nonzero: a thread that writes nothing returns before its first record
-    pair."""
+    pair. `atomic` adds every record pair's term with `AtomicAdd` into an
+    `eri` the caller zeroes (THE ACCUMULATION); otherwise the first record
+    pair stores and the rest add in place (`kernel_dense`'s)."""
     la, lb, lc, ld = am
     sph_bra = harmonics is not None and max(la, lb) >= 2
     sph_ket = harmonics is not None and max(lc, ld) >= 2
@@ -785,9 +802,7 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
             work = (
                 *ef.rolled_e_sum(lc, ld, c, d, lambda h: Index(G_ARRAY, (h,)),
                                  "v", tag="f", arrays=KET_ARRAYS),
-                If(Var("first"), (Assign(at, _c(Fn.SUB, Lit(0.0), term)
-                                         if sub else term),),
-                   (Assign(at, _c(Fn.SUB if sub else Fn.ADD, at, term)),)),
+                _write(at, term, sub, atomic),
             )
             return (If(guard, work),) if guard is not None else work
         return (ef.cartesian_loops(ld, ("dx", "dy", "dz"), cell, tag="d"),)
@@ -862,9 +877,7 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
         work: tuple[Stmt, ...] = (
             *h.csr_sum(ld, sig, lambda k: Index(TL_ARRAY, (
                 h.at(ld, "idx", k),)), "sv"),
-            If(Var("first"), (Assign(at, _c(Fn.SUB, Lit(0.0), term)
-                                     if sub else term),),
-               (Assign(at, _c(Fn.SUB if sub else Fn.ADD, at, term)),)),
+            _write(at, term, sub, atomic),
         )
         return (
             Note("per Cartesian column (c, d): Vk[c nD + d] = SUM_q "
@@ -934,7 +947,7 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
              "E^{cd}_q(-X) G[q]"),
         Inline(fket, _table_binds(fket, Var("et"), ik, "XQC", "XQD",
                                   KET_ARRAYS, True)),
-        *_weights(ib, ik, scatter),
+        *_weights(ib, ik, scatter, atomic),
         Note("the chunk's rows, serially"),
         _rows_loop(am, rows, per_row, row_decls, row_guard, "x",
                    harmonics is not None),
@@ -980,28 +993,34 @@ def lowstack_body(am: tuple[int, int, int, int], rows: int,
     )
 
 
-def _weights(ib: Var, ik: Var, scatter: bool) -> tuple[Stmt, ...]:
-    """`w = s_i s_k` (with `scatter`, `scale s_i s_k`) and `first`, the
-    first record pair (with `scatter`, only when the pass stores)."""
+def _weights(ib: Var, ik: Var, scatter: bool,
+             atomic: bool = False) -> tuple[Stmt, ...]:
+    """`w = s_i s_k` (with `scatter`, `scale s_i s_k`) and, unless `atomic`,
+    `first`, the first record pair."""
     w: Expr = _c(Fn.MUL, Var("sb"), Index("s_cd", (ik,)))
+    if scatter:
+        w = _c(Fn.MUL, Var("scale"), w)
+    if atomic:
+        return (Decl("w", Scalar.F64, init=w),)
     first: Expr = _c(Fn.MUL, _c(Fn.LT, ib, _c(Fn.ADD, Var("b0"), Lit(1))),
                      _c(Fn.LT, ik, _c(Fn.ADD, Var("k0"), Lit(1))))
-    if not scatter:
-        return (
-            Decl("w", Scalar.F64, init=w),
-            Note("the first record pair stores (+-) w v, every later one "
-                 "adds it: the same value as a zeroed element's first add, "
-                 "bit for bit"),
-            Decl("first", Scalar.I32, init=first),
-        )
     return (
-        Decl("w", Scalar.F64, init=_c(Fn.MUL, Var("scale"), w)),
-        Note("a storing pass (add == 0): the first record pair stores "
-             "(+-) w v and every later one adds it; an adding pass adds "
-             "every one onto the slab's earlier passes"),
-        Decl("first", Scalar.I32, init=_c(Fn.MUL, first, _c(
-            Fn.LT, Var("add"), Lit(1)))),
+        Decl("w", Scalar.F64, init=w),
+        Note("the first record pair stores (+-) w v, every later one "
+             "adds it: the same value as a zeroed element's first add, "
+             "bit for bit"),
+        Decl("first", Scalar.I32, init=first),
     )
+
+
+def _write(at: Index, term: Expr, sub: bool, atomic: bool) -> Stmt:
+    """`at += (+-) term`: by `AtomicAdd` with `atomic`, otherwise stored
+    at the first record pair and added in place after it."""
+    signed = _c(Fn.SUB, Lit(0.0), term) if sub else term
+    if atomic:
+        return AtomicAdd(at, signed)
+    return If(Var("first"), (Assign(at, signed),),
+              (Assign(at, _c(Fn.SUB if sub else Fn.ADD, at, term)),))
 
 
 def _max_reach(la: int, lb: int) -> int:
@@ -1122,7 +1141,8 @@ def _build_eri_lowstack(spec: Spec, name: str | None,
         row_guard = _c(Fn.ADD, _differ("oa", "ob"), _c(
             Fn.LT, Var("rb"), _c(Fn.ADD, Var("ra"), Lit(1))))
     body = lowstack_body(spec.am, 1, element, row_decls, row_guard,
-                         _other_decls() if same else (), harmonics)
+                         _other_decls() if same else (), harmonics,
+                         atomic=True)
     head = (Note(f"full ERI, class ({la},{lb}|{lc},{ld}) at L = "
                  f"{la + lb + lc + ld}, LOW-STACK: rows [row0, row0 + n_row) "
                  "of the lower triangle of eri[pidx(m,n), pidx(l,s)] = (mn|ls) "
@@ -1195,7 +1215,7 @@ class _Harmonics:
 # The scatter passes (FreeBreakfast#2322)
 # ---------------------------------------------------------------------------
 
-SCATTER_SCALARS = (*SCALARS, "add")  # then `scale` (F64)
+SCATTER_SCALARS = SCALARS  # then `scale` (F64)
 ROLE = "task_role"  # [n_task, 5]: pos_m pos_n pos_l pos_s diag
 _ROLES = "mnls"
 
@@ -1237,8 +1257,8 @@ def build_scatter_kernel(cls: Spec | tuple[int, int, int, int], *,
                          skip_idle: bool = False) -> Kernel:
     """One pass's kernel of a class (module docstring, THE SCATTER
     PASSES): the low-stack form over the task's WHOLE block, each element
-    placed by the task's roles, `scale` folded into `w`, stored (`add ==
-    0`) or added. `sxeri_`, every index in solid harmonics (THE SPHERICAL
+    placed by the task's roles, `scale` folded into `w`, added by
+    `AtomicAdd`. `sxeri_`, every index in solid harmonics (THE SPHERICAL
     OUTPUT); `xeri_` with `spherical=False`. `skip_idle` (off; THE
     SCATTER PASSES, "the idle rows") returns a thread whose bra row writes
     nothing before its records."""
@@ -1313,11 +1333,11 @@ def build_scatter_kernel(cls: Spec | tuple[int, int, int, int], *,
 
     body = lowstack_body(spec.am, 1, element, row_decls, None,
                          tuple(task_decls), harmonics, scatter=True,
-                         task_guard=guard)
+                         task_guard=guard, atomic=True)
     head = (Note(f"full ERI SCATTER PASS, class ({la},{lb}|{lc},{ld}) at L "
                  f"= {la + lb + lc + ld}: the whole block of each task, "
                  "element (a, b, c, d) to the target ((m n), (l s)) its "
-                 "roles name, scale w, store or add, rows [row0, row0 + "
+                 "roles name, scale w, AtomicAdd, rows [row0, row0 + "
                  "n_row) of the lower triangle (eri/full_eri/packed.py, "
                  "THE SCATTER PASSES)"),)
     if spherical and max(spec.am) >= 2:

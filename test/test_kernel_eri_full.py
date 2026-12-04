@@ -16,8 +16,11 @@ add, one exact halving) and bitwise symmetric; `K` is then the same GEMV
 kernel over `X_pp`, held to PySCF's `vk` at `J_TOL`, and the host's packed
 `K` to a dense `einsum` over the unpacked tensor for a random symmetric `D`.
 
-COVERAGE: every element must be written. The output starts as NaN, and an
-element no launched task owns must come back NaN, every owned one finite.
+COVERAGE: every element must be written. The kernel adds into a slab the
+caller zeroes (`kernel_eri`, THE ACCUMULATION), so the output starts with
+the launched classes' owned elements zero and every other one NaN: an
+element no launched task owns must come back NaN, every owned one within
+the bound of the host's value.
 The kernel writes a ROW RANGE OF THE LOWER TRIANGLE (`packed`, THE ROW
 RANGE) into a slab of its own, so everything above the diagonal comes back
 NaN too, and a store outside the range's rows would leave the slab -- which
@@ -41,6 +44,8 @@ from eri_full_driver import (
     interpret_gemv,
     interpret_kperm,
     interpret_scatter,
+    lower,
+    zeroed,
 )
 from oracle import basis as ob
 from oracle import manifest
@@ -78,7 +83,7 @@ from felizjueves.eri.full_eri.packed import (
     scatter_target,
     unpack,
 )
-from felizjueves.ir import AtomicAdd, Decl, Inline, walk
+from felizjueves.ir import Assign, AtomicAdd, Decl, Index, Inline, walk
 from felizjueves.ir.interp import Interpreter, Launch
 from felizjueves.mmd import e_fragment as ef
 from felizjueves.mmd.recurrence import node_name
@@ -115,11 +120,6 @@ SP = Basis(tuple(s for s in SYNTHETIC.shells if s.l < 2))
 @cache
 def _fixture(name: str):
     return manifest.load(manifest.FIXTURES / f"{name}.json")
-
-
-def _nan(n_ao: int) -> np.ndarray:
-    n = n_packed(n_ao)
-    return np.full((n, n), np.nan)
 
 
 def _check(eri, basis, keep, label):
@@ -247,7 +247,7 @@ def test_a_range_stages_exactly_the_tasks_that_reach_it():
                          ids=lambda c: "".join(map(str, c)))
 def test_one_launch_over_the_class_agrees_with_the_host(cls):
     classes = [c for c in eri_classes(SYNTHETIC) if c.am == cls]
-    eri = interpret(classes, SYNTHETIC.n_ao, init=_nan(SYNTHETIC.n_ao))
+    eri = interpret(classes, SYNTHETIC.n_ao, init=zeroed(SYNTHETIC, {cls}))
     _check(eri, SYNTHETIC, {cls}, f"({''.join(map(str, cls))}), synthetic")
 
 
@@ -257,7 +257,7 @@ def test_the_whole_matrix_and_j_by_gemv_against_pyscf(name):
     basis = ob.from_fixture(fx)
     classes = eri_classes(basis)
     assert max(sum(c.am) for c in classes) <= L_MAX  # s and p: all of it
-    tri = interpret(classes, basis.n_ao, init=_nan(basis.n_ao))
+    tri = interpret(classes, basis.n_ao, init=zeroed(basis))
     _check(tri, basis, None, name)
     eri = np.array(mirror(tri.tolist()))
     J = interpret_gemv(eri, fx.density)
@@ -340,7 +340,7 @@ def test_k_by_gemv_against_pyscf(name):
     basis = ob.from_fixture(fx)
     classes = eri_classes(basis)
     assert max(sum(c.am) for c in classes) <= L_MAX
-    tri = interpret(classes, basis.n_ao, init=_nan(basis.n_ao))
+    tri = interpret(classes, basis.n_ao, init=zeroed(basis))
     _check(tri, basis, None, name)
     eri = np.array(mirror(tri.tolist()))
     X = interpret_kperm(eri)
@@ -373,7 +373,7 @@ def test_the_recurrence_is_the_j_quartets_and_both_e_blocks_are_inlined():
     inl = [s for s in walk(k.body, into_inline=False) if isinstance(s, Inline)]
     assert [s.fragment for s in inl] == [ef.block_fragment(0, 1),
                                          ef.block_fragment(1, 1)]
-    assert not [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert _accumulates(k)
     assert k.name == "eri_0111"
 
 
@@ -526,6 +526,17 @@ def test_the_low_stack_rule_and_the_sp_text():
     assert kernel_eri.launch_shape(5, 4, rows=3) == (4, (4, 1))
 
 
+def _accumulates(k) -> bool:
+    """Every write into `eri` is an `AtomicAdd`, and there is one
+    (`kernel_eri`, THE ACCUMULATION)."""
+    body = list(walk(k.body))
+    adds = [s for s in body if isinstance(s, AtomicAdd)
+            and s.dst.array == kernel_eri.OUT]
+    stores = [s for s in body if isinstance(s, Assign)
+              and isinstance(s.dst, Index) and s.dst.array == kernel_eri.OUT]
+    return bool(adds) and not stores
+
+
 def _local_doubles(k) -> int:
     return sum(math.prod(x.value for x in s.shape) for s in walk(k.body)
                if isinstance(s, Decl) and s.shape)
@@ -540,7 +551,7 @@ def test_the_ff_ff_low_stack_frame_is_its_arrays():
     for lay in ("j", "k"):
         assert _local_doubles(kernel_dense.build_dense_kernel(
             (3, 3, 3, 3), lay)) == _local_doubles(k)
-    assert not [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert _accumulates(k)
     assert kernel_eri.task_threads((3, 3, 3, 3)) == 100
     assert kernel_dense.task_threads((3, 3, 3, 3)) == 10
     assert kernel_dense.task_threads((3, 2, 0, 0)) == 10
@@ -551,7 +562,7 @@ def test_the_ff_ff_low_stack_frame_is_its_arrays():
 @pytest.mark.parametrize("cls", SYNTHETIC_CLASSES, ids=_ids)
 def test_the_forced_low_stack_form_through_l4_agrees_with_the_host(cls):
     classes = [c for c in eri_classes(SYNTHETIC) if c.am == cls]
-    eri = interpret(classes, SYNTHETIC.n_ao, init=_nan(SYNTHETIC.n_ao),
+    eri = interpret(classes, SYNTHETIC.n_ao, init=zeroed(SYNTHETIC, {cls}),
                     lowstack=True)
     worst = check_bound(eri, "synthetic", frozenset({cls}))
     print(f"\n({_ids(cls)}) low-stack, synthetic: worst / bound "
@@ -568,7 +579,7 @@ def test_every_class_through_ff_ff_low_stack_agrees_with_the_host(cls):
     for each with a d or f shell, forced below), one launch, against
     `eri.eri` within the analytic bound."""
     classes = [c for c in eri_classes(F_BASIS) if c.am == cls]
-    eri = interpret(classes, F_BASIS.n_ao, init=_nan(F_BASIS.n_ao),
+    eri = interpret(classes, F_BASIS.n_ao, init=zeroed(F_BASIS, {cls}),
                     lowstack=True)
     worst = check_bound(eri, "f", frozenset({cls}))
     print(f"\n({_ids(cls)}) low-stack, s-to-f: worst / bound {worst:.2e}")
@@ -580,7 +591,7 @@ def test_ff_ff_over_two_f_shells_agrees_with_the_host():
     larger packed index owns each element and its mirror."""
     (c,) = eri_classes(FF_BASIS)
     assert c.am == (3, 3, 3, 3) and c.n_task == 6
-    eri = interpret([c], FF_BASIS.n_ao, init=_nan(FF_BASIS.n_ao))
+    eri = interpret([c], FF_BASIS.n_ao, init=zeroed(FF_BASIS, {c.am}))
     worst = check_bound(eri, "ff", frozenset({c.am}))
     print(f"\n(ff|ff), two f shells: worst / bound {worst:.2e}")
 
@@ -590,9 +601,40 @@ def test_ff_ff_over_two_f_shells_agrees_with_the_host():
 # ---------------------------------------------------------------------------
 
 
-def _slab(basis: Basis, rows) -> np.ndarray:
-    _, n_row, n_col = row_range(basis, rows)
-    return np.full((n_row, n_col), np.nan)
+@pytest.mark.parametrize(("lowstack", "spherical"),
+                         ((False, False), (True, False), (None, True)),
+                         ids=("one-thread", "low-stack", "spherical"))
+def test_sub_pairs_add_up_to_the_whole_tasks(lowstack, spherical):
+    """Every pair of SYNTHETIC's classes at L <= 4 cut into one-record
+    SUB-PAIRS (`split_pairs`, FreeBreakfast#2538), each task named once per
+    sub-pair of each side: the adds into the zeroed slab are within the
+    host's bound, and they write the whole launch's elements and no other
+    (`kernel_eri`, THE ACCUMULATION)."""
+    keep = frozenset(SYNTHETIC_CLASSES)
+    n = 14 if spherical else SYNTHETIC.n_ao
+    classes = [c for c in eri_classes(SYNTHETIC, spherical=spherical)
+               if c.am in keep]
+    out = [interpret(classes, n, init=zeroed(SYNTHETIC, keep, None,
+                                             spherical),
+                     lowstack=lowstack, spherical=spherical, split=split)
+           for split in (None, 1)]
+    whole, split = out
+    check = check_spherical if spherical else check_bound
+    worst = check(split, "synthetic", keep)
+    assert np.array_equal(np.isnan(whole), np.isnan(split))
+    print(f"\nsub-pairs, synthetic: worst / bound {worst:.2e}")
+
+
+def test_sub_pairs_build_g_and_x():
+    """SP's G and X over a range cutting shell pairs, every pair cut into
+    one-record sub-pairs: the scatter passes' adds are the host's."""
+    for slab in ("X", "G"):
+        got = interpret_scatter(BASES["sp"],
+                                X_PASSES if slab == "X" else G_PASSES,
+                                init=lower(BASES["sp"], (13, 45)),
+                                rows=(13, 45), split=1)
+        worst = check_scatter(got, "sp", (13, 45), slab)
+        print(f"\n{slab} sub-pairs, sp: worst / bound {worst:.2e}")
 
 
 @pytest.mark.parametrize("lowstack", (False, True),
@@ -607,7 +649,8 @@ def test_a_split_into_row_ranges_is_the_whole_triangle(lowstack):
     slabs = []
     for rows in (*SPLITS, (17, 83)):
         classes = [c for c in eri_classes(SYNTHETIC, rows) if c.am in keep]
-        eri = interpret(classes, SYNTHETIC.n_ao, init=_slab(SYNTHETIC, rows),
+        eri = interpret(classes, SYNTHETIC.n_ao,
+                        init=zeroed(SYNTHETIC, keep, rows),
                         lowstack=lowstack,
                         span=row_range(SYNTHETIC, rows))
         worst = check_bound(eri, "synthetic", keep, rows=rows)
@@ -631,7 +674,8 @@ def test_a_task_straddling_ranges_stores_only_its_range():
     for rows in ((0, 100), (100, 101), (101, 160), (160, n_pp)):
         classes = eri_classes(FF_BASIS, rows)
         assert [c.am for c in classes] == [(3, 3, 3, 3)]
-        eri = interpret(classes, FF_BASIS.n_ao, init=_slab(FF_BASIS, rows),
+        eri = interpret(classes, FF_BASIS.n_ao,
+                        init=zeroed(FF_BASIS, None, rows),
                         span=row_range(FF_BASIS, rows))
         worst = check_bound(eri, "ff", None, rows=rows)
         print(f"\nrows {rows}, {classes[0].n_task} tasks: worst / bound "
@@ -820,7 +864,7 @@ def test_the_spherical_text():
     k = kernel_eri.build_eri_kernel((3, 3, 3, 3), spherical=True)
     assert k.consts and all(t.global_memory for t in k.consts)
     assert all(t.name.startswith("seri_3333_hc3_") for t in k.consts)
-    assert not [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert _accumulates(k)
     assert kernel_eri.task_threads((3, 3, 3, 3), spherical=True) == 49
     assert kernel_eri.task_threads((1, 2, 0, 3), spherical=True) == 15
     assert kernel_eri.task_threads((1, 1, 0, 0), spherical=True) == 1
@@ -832,8 +876,7 @@ def test_the_spherical_text():
 def test_the_spherical_kernel_through_l4_agrees_with_the_host(cls):
     classes = [c for c in eri_classes(SYNTHETIC, spherical=True)
                if c.am == cls]
-    _, n_row, n_col = row_range(SYNTHETIC, None, True)
-    eri = interpret(classes, 14, init=np.full((n_row, n_col), np.nan),
+    eri = interpret(classes, 14, init=zeroed(SYNTHETIC, {cls}, None, True),
                     lowstack=max(cls) >= 2 or None, spherical=True)
     worst = check_spherical(eri, "synthetic", frozenset({cls}))
     print(f"\n({_ids(cls)}) spherical, synthetic: worst / bound "
@@ -846,8 +889,7 @@ def test_every_spherical_class_through_ff_ff_agrees_with_the_host(cls):
     spherical host within the bound."""
     classes = [c for c in eri_classes(F_BASIS, spherical=True)
                if c.am == cls]
-    _, n_row, n_col = row_range(F_BASIS, None, True)
-    eri = interpret(classes, 16, init=np.full((n_row, n_col), np.nan),
+    eri = interpret(classes, 16, init=zeroed(F_BASIS, {cls}, None, True),
                     spherical=True)
     worst = check_spherical(eri, "f", frozenset({cls}))
     print(f"\n({_ids(cls)}) spherical, s-to-f: worst / bound {worst:.2e}")
@@ -863,7 +905,7 @@ def test_a_spherical_split_into_row_ranges_is_the_whole_triangle():
         span = row_range(SYNTHETIC, rows, True)
         classes = [c for c in eri_classes(SYNTHETIC, rows, spherical=True)
                    if c.am in keep]
-        eri = interpret(classes, 14, init=np.full(span[1:], np.nan),
+        eri = interpret(classes, 14, init=zeroed(SYNTHETIC, keep, rows, True),
                         span=span, spherical=True)
         worst = check_spherical(eri, "synthetic", keep, rows=rows)
         print(f"\nspherical rows {rows}: worst / bound {worst:.2e}")
@@ -875,8 +917,7 @@ def test_a_spherical_split_into_row_ranges_is_the_whole_triangle():
 def test_spherical_ff_ff_over_two_f_shells_agrees_with_the_host():
     """Off-diagonal (ff) pairs, and tasks pairing one with itself."""
     (c,) = eri_classes(FF_BASIS, spherical=True)
-    _, n_row, n_col = row_range(FF_BASIS, None, True)
-    eri = interpret([c], 14, init=np.full((n_row, n_col), np.nan),
+    eri = interpret([c], 14, init=zeroed(FF_BASIS, {c.am}, None, True),
                     spherical=True)
     worst = check_spherical(eri, "ff", frozenset({c.am}))
     print(f"\n(ff|ff) spherical, two f shells: worst / bound {worst:.2e}")
@@ -1067,8 +1108,8 @@ def test_exchange_packed_reads_the_triangle_and_gives_a_row_batch():
 
 def test_the_scatter_text():
     """`sxeri_`: the low-stack form at every class, one thread per
-    spherical bra row (no diagonal skip: the whole block), `scale` and
-    `add` among its scalars, `task_role` per task, no atomics; through p
+    spherical bra row (no diagonal skip: the whole block), `scale` among
+    its scalars, `task_role` per task, every write an `AtomicAdd`; through p
     the spherical text is the Cartesian one renamed."""
     k = kernel_eri.build_scatter_kernel((3, 3, 3, 3))
     assert k.name == kernel_eri.scatter_name((3, 3, 3, 3)) == "sxeri_3333"
@@ -1076,7 +1117,7 @@ def test_the_scatter_text():
     assert names[:len(kernel_eri.SCATTER_SCALARS) + 1] == [
         *kernel_eri.SCATTER_SCALARS, "scale"]
     assert names[-3:] == [kernel_eri.ROLE, "pidx", kernel_eri.OUT]
-    assert not [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert _accumulates(k)
     assert all(t.name.startswith("sxeri_3333_hc3_") for t in k.consts)
     c = (0, 1, 0, 1)
     assert kernel_eri.build_scatter_kernel(c) == \
@@ -1140,9 +1181,8 @@ def check_scatter(got: np.ndarray, name: str, rows, slab: str) -> float:
 
 def _scatter_case(name: str, rows, slab: str) -> float:
     basis = BASES[name]
-    r0, n_row, n_col = row_range(basis, rows, True)
     got = interpret_scatter(basis, X_PASSES if slab == "X" else G_PASSES,
-                            init=np.full((n_row, n_col), np.nan), rows=rows)
+                            init=lower(basis, rows), rows=rows)
     return check_scatter(got, name, rows, slab)
 
 
@@ -1164,9 +1204,7 @@ def test_skipping_the_idle_rows_changes_no_element(rows):
     is BIT-IDENTICAL with and without it (SP's (pp) bra pairs are
     diagonal), and the G check above holds."""
     basis = BASES["sp"]
-    r0, n_row, n_col = row_range(basis, rows, True)
-    off, on = (interpret_scatter(basis, G_PASSES,
-                                 init=np.full((n_row, n_col), np.nan),
+    off, on = (interpret_scatter(basis, G_PASSES, init=lower(basis, rows),
                                  rows=rows, skip_idle=skip)
                for skip in (False, True))
     assert np.array_equal(off, on, equal_nan=True), rows
@@ -1222,7 +1260,7 @@ def test_the_g_classes_and_the_gg_gg_frame():
     assert kernel_eri.task_threads((4, 4, 4, 4), spherical=True) == 81
     assert all(t.global_memory for t in s.consts)
     for x in (k, s):
-        assert not [t for t in walk(x.body) if isinstance(t, AtomicAdd)]
+        assert _accumulates(x)
 
 
 @pytest.mark.parametrize("spherical", (False, True),
@@ -1234,9 +1272,8 @@ def test_a_mixed_g_class_agrees_with_the_host(spherical):
     cls = (1, 1, 1, 4)
     classes = [c for c in eri_classes(G_BASIS, spherical=spherical)
                if c.am == cls]
-    _, n_row, n_col = row_range(G_BASIS, None, spherical)
     n = 21 if spherical else 33
-    eri = interpret(classes, n, init=np.full((n_row, n_col), np.nan),
+    eri = interpret(classes, n, init=zeroed(G_BASIS, {cls}, None, spherical),
                     spherical=spherical)
     check = check_spherical if spherical else check_bound
     worst = check(eri, "g", frozenset({cls}))
