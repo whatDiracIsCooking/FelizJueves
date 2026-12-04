@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from eri3_driver import zeroed
 
 from felizjueves.ao.shell import Basis, Shell, cartesians
 from felizjueves.eri.density_fit.eri3 import (
@@ -54,8 +55,9 @@ def test_the_transform_is_the_numpy_contraction_of_its_input(am):
     offs, n_aux = spherical_offsets(AUX)
     cart, n_cart = packed_columns([cls])
     sph, n_sph = packed_columns([cls], spherical_bra=True)
-    src = launch_packed(cls, packed_cells(cls, cart, n_aux, offs),
-                        np.full((n_cart, n_aux), np.nan), boys=boys,
+    cells = packed_cells(cls, cart, n_aux, offs)
+    src = launch_packed(cls, cells, zeroed(cls, cells, n_cart, n_aux,
+                                           spherical_aux=True), boys=boys,
                         threads=5, spherical_aux=True)
     pairs = bra_pairs(cls, cart, sph)
     got = launch_bra_transform(la, lb, src, pairs, n_sph, threads=7)

@@ -575,13 +575,33 @@ triangle meaningful; the per-class batched spherical transform downstream
 needs complete blocks. An off-diagonal pair stores its block once, with
 no `(m, n)` mirror.
 
+**Every write is an `AtomicAdd`** (FreeBreakfast#2537, `kernel_eri3`'s
+THE PACKED ACCUMULATION). Every packed kernel (`peri3_` in either form,
+`speri3_`, `ssperi3_`, their rolled and mixed forms, the warp form) adds
+into its slots; none zeroes them, and the caller zeroes the output first.
+So a cell may be launched as sub-cells, sub-ranges of its bra records and
+of its aux records with `dst` and `diag` copied: the record sums are
+linear and each sub-cell adds its share. FreeBreakfast splits a deep
+general contraction (Zn's 20-primitive cc-pVDZ s shells against an acCD
+aux shell, 400 × 33 record pairs in one thread) this way. A diagonal pair
+adds each formed `a > b` element's value into its mirror with the same
+add, not at the cell's end, so a sub-cell mirrors its own share. An odd
+class's sign `(-1)^lP` is folded into the record's `w` (`0 - w`, exact).
+Launched whole, a slot's adds are one thread's, in its order, onto zero:
+the plain stores' values bit for bit, and a run is deterministic. The
+sub-cells are held to the same bound as the whole cells
+(`test_kernel_eri3_fully_spherical.py`, interpreted, in the unrolled,
+rolled and warp forms), and every packed form's writes are `AtomicAdd`s
+(`test_kernel_eri3_packed.py`).
+
 **Host side.** `eri.density_fit.eri3.packed_columns(classes, keep=None)`
 lays the pairs out in class order from column 0 (`keep` admits a subset,
 for a batch) and `packed_cells(cls, columns, n_aux)` forms the cell
 arrays; `eri3_drive.launch_packed` runs the kernel interpreted.
 
-**The witness is the square kernel, bitwise.** Every store is plain and
-the arithmetic is the same statements in the same order, so there is no
+**The witness is the square kernel, bitwise.** Each slot's adds are one
+thread's onto zero and the arithmetic is the same statements in the same
+order, so there is no
 rounding to bound: `test_kernel_eri3_packed.py` (interpreted, every class
 at L ≤ 4 in both forms, a two-batch split with batch-relative offsets,
 diagonal blocks symmetric) and `test_eri3_packed_device.py` (on a card:

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from eri3_driver import zeroed
 
 from felizjueves.ao.shell import Basis, Shell
 from felizjueves.eri.density_fit.eri3 import (
@@ -76,7 +77,10 @@ def test_the_warp_kernel_is_the_thread_per_cell_one_bitwise(am,
     cells = packed_cells(cls, cols, n_aux, offs)
 
     def run(warp):
-        return launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+        return launch_packed(cls, cells,
+                             zeroed(cls, cells, n_col, n_aux,
+                                    spherical_aux=True,
+                                    spherical_bra=spherical_bra),
                              boys=boys, threads=5, spherical_aux=True,
                              spherical_bra=spherical_bra, warp=warp)
     assert np.array_equal(run(True), run(False), equal_nan=True)
@@ -99,10 +103,13 @@ def test_several_phases_and_a_partial_one_change_nothing(slots):
                       boys=boys).run(
         n_cell=len(cells["dst"]), n_bra_rec=cls.n_bra_rec,
         n_aux_rec=cls.n_aux_rec, n_col=n_col, n_aux=n_aux,
-        **{OUT: np.full(n_col * n_aux, np.nan)}, **records,
+        **{OUT: zeroed(cls, cells, n_col, n_aux, spherical_aux=True,
+                       spherical_bra=True).reshape(-1)}, **records,
         **{k: np.array(cells[k], dtype=np.int32)
            for k in PACKED_CELL_ARRAYS})[OUT]
-    want = launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    want = launch_packed(cls, cells,
+                         zeroed(cls, cells, n_col, n_aux, spherical_aux=True,
+                                spherical_bra=True),
                          boys=boys, spherical_aux=True, spherical_bra=True)
     assert np.array_equal(got, want.reshape(-1), equal_nan=True)
 
@@ -114,7 +121,7 @@ def test_the_warp_kernels_are_named_apart_with_the_packed_signature():
                               spherical_bra=sb)
         assert k.name == head + "336" and k.params == u.params
         assert any(isinstance(s, Barrier) for s in walk(k.body))
-        assert not any(isinstance(s, AtomicAdd) for s in walk(k.body))
+        assert any(isinstance(s, AtomicAdd) for s in walk(k.body))
     # (ff|i): 49 slots over 32 lanes, two a lane, times 13 columns
     acc = {s.name: s for s in walk(build_warp_eri3_kernel(
         (3, 3, 6), spherical_bra=True).body) if isinstance(s, Decl)}

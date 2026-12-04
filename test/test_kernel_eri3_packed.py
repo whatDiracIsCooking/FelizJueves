@@ -2,16 +2,17 @@
 `build_eri3_kernel(cls, packed=True)`, `peri3_{la}{lb}{lP}`.
 
 THE CONTRACT (`eri.density_fit.eri3`'s THE PACKED OUTPUT): the square
-kernel's cells and records, each cell's whole staged block stored at the
-cell table's destination offset `dst`, element `(a, b, q)` at `dst + n_aux
-(a nB + b) + q` (the aux index fastest); a diagonal shell pair (`diag = 1`)
-stores its full square block.
+kernel's cells and records, each cell's whole staged block added (by
+`AtomicAdd`, into slots the caller zeroes: `kernel_eri3`'s THE PACKED
+ACCUMULATION) at the cell table's destination offset `dst`, element
+`(a, b, q)` at `dst + n_aux (a nB + b) + q` (the aux index fastest); a
+diagonal shell pair (`diag = 1`) adds its full square block.
 
 THE WITNESS is the square kernel of the same class and form, through the
 same interpreter: every packed element equals the square tensor's
 `[off_a + a][off_b + b][off_p + q]` BITWISE. The arithmetic is the same
-statements in the same order and every store is plain, so there is no
-rounding to bound; the square kernel's own witnesses (the host, libcint)
+statements in the same order, each slot's adds one thread's onto zero, so
+there is no rounding to bound; the square kernel's own witnesses (the host, libcint)
 carry over through this equality.
 
 SCOPE: every class `la + lb + lP <= 4` on `test_kernel_eri3`'s synthetic
@@ -26,7 +27,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import test_kernel_eri3 as te
-from eri3_driver import gather_packed, packed_layout
+from eri3_driver import gather_packed, packed_layout, zeroed
 
 from felizjueves.ao.shell import cartesians
 from felizjueves.eri.density_fit.eri3 import (
@@ -39,9 +40,10 @@ from felizjueves.eri.density_fit.kernel_eri3 import (
     OUT,
     PACKED_CELL_ARRAYS,
     build_eri3_kernel,
+    build_warp_eri3_kernel,
     eri3_name,
 )
-from felizjueves.ir import AtomicAdd, walk
+from felizjueves.ir import Assign, AtomicAdd, Index, walk
 from felizjueves.reference.boys import boys
 
 FORMS = {"unrolled": False, "lowstack": True}
@@ -62,7 +64,7 @@ def _square(cls, lowstack: bool) -> np.ndarray:
 
 
 def _packed(cls, cells, n_col: int, lowstack: bool) -> np.ndarray:
-    return launch_packed(cls, cells, np.full((n_col, N_AUX), np.nan),
+    return launch_packed(cls, cells, zeroed(cls, cells, n_col, N_AUX),
                          boys=boys, threads=5, lowstack=lowstack)
 
 
@@ -187,7 +189,43 @@ def test_the_packed_kernel_is_named_and_shaped_apart(form):
         assert names[5:13] == [p.name for p in sq.params][5:13]
         assert tuple(names[13:19]) == PACKED_CELL_ARRAYS
         assert names[19:] == [OUT] and len(k.params[-1].shape) == 1
-        assert not any(isinstance(s, AtomicAdd) for s in walk(k.body))
+        assert not any(isinstance(s, AtomicAdd) for s in walk(sq.body))
+
+
+PACKED_FORMS = {
+    "peri3": {"lowstack": False}, "peri3 lowstack": {"lowstack": True},
+    "speri3": {"spherical_aux": True},
+    "ssperi3": {"spherical_aux": True, "spherical_bra": True},
+    "rssperi3": {"spherical_aux": True, "spherical_bra": True,
+                 "rolled": True},
+    "mssperi3": {"spherical_aux": True, "spherical_bra": True,
+                 "mixed": True},
+    "mrssperi3": {"spherical_aux": True, "spherical_bra": True,
+                  "rolled": True, "mixed": True},
+}
+
+
+@pytest.mark.parametrize("form", sorted(PACKED_FORMS))
+def test_every_packed_write_is_an_atomic_add(form):
+    """THE PACKED ACCUMULATION: no packed form stores into `eri3` or
+    zeroes it; every write is an `AtomicAdd`, so a cell may be
+    launched as sub-cells. (dd|.) and (pp|.) carry a diagonal pair's
+    mirror, (sd|.) has none."""
+    for am in ((0, 0, 0), (1, 1, 1), (0, 2, 1), (2, 2, 1), (2, 2, 2)):
+        k = build_eri3_kernel(am, packed=True, **PACKED_FORMS[form])
+        _only_atomic_adds(k)
+    for am in ((1, 1, 1), (2, 2, 1), (0, 2, 2)):
+        for spherical_bra in (False, True):
+            _only_atomic_adds(build_warp_eri3_kernel(
+                am, spherical_bra=spherical_bra))
+
+
+def _only_atomic_adds(k):
+    nodes = list(walk(k.body))
+    adds = [s for s in nodes if isinstance(s, AtomicAdd)]
+    assert adds and all(s.dst.array == OUT for s in adds), k.name
+    assert not [s for s in nodes if isinstance(s, Assign)
+                and isinstance(s.dst, Index) and s.dst.array == OUT], k.name
 
 
 def test_the_default_is_the_square_kernel():

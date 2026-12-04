@@ -37,6 +37,7 @@ from functools import cache
 import numpy as np
 import pytest
 import test_kernel_eri3 as te
+from eri3_driver import zeroed
 from tiers import by_l
 
 from felizjueves.ao.shell import Basis, Shell, cartesians
@@ -111,7 +112,8 @@ def _layout(cls):
 
 
 def _run(cls, cells, n_col, n_aux):
-    return launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    return launch_packed(cls, cells, zeroed(cls, cells, n_col, n_aux,
+                                            spherical_aux=True),
                          boys=boys, threads=5, spherical_aux=True)
 
 
@@ -166,7 +168,7 @@ def test_ss_s_is_the_cartesian_packed_kernel_bitwise():
     arithmetic: the same output, bitwise."""
     cls = _cls((0, 0, 0))
     cells, _, n_col, n_aux, _ = _layout(cls)  # one column per shell either way
-    cart = launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    cart = launch_packed(cls, cells, zeroed(cls, cells, n_col, n_aux),
                          boys=boys, threads=5, lowstack=True)
     assert np.array_equal(_run(cls, cells, n_col, n_aux), cart,
                           equal_nan=True)
@@ -193,7 +195,7 @@ def test_the_spherical_kernel_is_named_apart_with_the_packed_signature():
             "speri3_" + "".join(map(str, am)))
         assert [p.name for p in k.params] == [p.name for p in pk.params]
         assert k.params[-1].name == OUT
-        assert not any(isinstance(s, AtomicAdd) for s in walk(k.body))
+        assert any(isinstance(s, AtomicAdd) for s in walk(k.body))
         # no single-center tables: the aux record is the literal table
         assert not {s.name for s in walk(k.body) if isinstance(s, Decl)} & set(
             AUX_TABLES)

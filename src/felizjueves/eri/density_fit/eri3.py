@@ -84,8 +84,10 @@ block bitwise (`s_ab` is `dress`'s factor and `dress` forms `factor * E`), and
 `class_block` is `eri3_block` of the staged shells bitwise.
 
 THE PACKED OUTPUT (FreeBreakfast#1680; `kernel_eri3`'s `packed=True`). The
-same cells and records, with each cell's whole staged block stored at one
-DESTINATION OFFSET read from the cell table, not at its shells' AO offsets:
+same cells and records, with each cell's whole staged block added (by
+`AtomicAdd`, into an output the caller zeroes: `kernel_eri3`'s THE PACKED
+ACCUMULATION) at one DESTINATION OFFSET read from the cell table, not at its
+shells' AO offsets:
 block element `(a, b, q)` of cell `k` at
 
     dst[k] + n_aux (a nB + b) + q,       nB = len(cartesians(lb)),

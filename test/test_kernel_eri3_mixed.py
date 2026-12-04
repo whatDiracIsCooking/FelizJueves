@@ -26,6 +26,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import test_kernel_eri3_fully_spherical as fs
+from eri3_driver import zeroed
 from oracle.tolerance import F32_REL
 
 from felizjueves.eri.density_fit.eri3_drive import launch_packed
@@ -44,7 +45,9 @@ CLASSES = [(1, 1, 3), (2, 2, 2), (3, 3, 3)]
 def run(am, rolled=False):
     cls = fs._cls(am)
     cells, _, n_col, n_aux, _ = fs._layout(am)
-    return launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    return launch_packed(cls, cells,
+                         zeroed(cls, cells, n_col, n_aux, spherical_aux=True,
+                                spherical_bra=True),
                          boys=boys, threads=5, spherical_aux=True,
                          spherical_bra=True, rolled=rolled, mixed=True)
 

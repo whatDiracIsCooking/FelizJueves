@@ -40,6 +40,7 @@ from functools import cache
 import numpy as np
 import pytest
 import test_kernel_eri3 as te
+from eri3_driver import split_packed, zeroed
 from tiers import by_l
 
 from felizjueves.ao.shell import Basis, Shell, cartesians
@@ -117,7 +118,9 @@ def _layout(am):
 def _run(am, spherical_bra=True):
     cls = _cls(am)
     cells, _, n_col, n_aux, _ = _layout(am)
-    return launch_packed(cls, cells, np.full((n_col, n_aux), np.nan),
+    return launch_packed(cls, cells,
+                         zeroed(cls, cells, n_col, n_aux, spherical_aux=True,
+                                spherical_bra=spherical_bra),
                          boys=boys, threads=5, spherical_aux=True,
                          spherical_bra=spherical_bra)
 
@@ -190,6 +193,36 @@ def test_the_block_is_the_cartesian_block_contracted_on_all_three(am):
           f"{tolerance(am) / EPS:.0f}")
 
 
+SPLIT_FORMS = {"unrolled": {}, "rolled": {"rolled": True},
+               "warp": {"warp": True}}
+
+
+@pytest.mark.parametrize("split", [2, 64])
+@pytest.mark.parametrize("form", sorted(SPLIT_FORMS))
+@pytest.mark.parametrize("am", [(0, 0, 0), (1, 1, 2), pytest.param(
+    (2, 2, 1), marks=pytest.mark.slow)], ids=_id)
+def test_a_cell_launched_as_sub_cells_is_the_cell(am, form, split):
+    """THE PACKED ACCUMULATION: every cell cut into sub-ranges of its bra
+    and aux records (`split_packed`; 64 is one record pair a sub-cell here),
+    each sub-cell adding its share, a diagonal pair's mirror included: the
+    same bound against the host as the whole cells (the bound is a sum's,
+    so the order of the adds does not move it), and the same elements
+    stored. (dd|p) carries the bra transform's mirror, (pp|d) the
+    Cartesian one."""
+    cls = _cls(am)
+    cells, _, n_col, n_aux, _ = _layout(am)
+    sub = split_packed(cells, split)
+    assert len(sub["dst"]) > len(cells["dst"])
+    got = launch_packed(cls, sub, zeroed(cls, cells, n_col, n_aux,
+                                         spherical_aux=True,
+                                         spherical_bra=True),
+                        boys=boys, threads=5, spherical_aux=True,
+                        spherical_bra=True, **SPLIT_FORMS[form])
+    worst = check(am, got)
+    print(f"\n{am} {form} split {split}: {len(sub['dst'])} sub-cells of "
+          f"{len(cells['dst'])}, worst {worst:.2f} eps")
+
+
 @pytest.mark.parametrize("am", [_param(c) for c in CLASSES if c[0] <= 1])
 def test_s_and_p_bras_are_the_spherical_aux_kernel_bitwise(am):
     """At a <= 1 the bra transform is the identity and `2l + 1` is the
@@ -214,7 +247,7 @@ def test_the_kernel_is_named_apart_with_the_packed_signature():
         assert k.name == eri3_name(am, spherical_bra=True) == (
             "ssperi3_" + "".join(map(str, am)))
         assert k.params == sk.params and k.params[-1].name == OUT
-        assert not any(isinstance(s, AtomicAdd) for s in walk(k.body))
+        assert any(isinstance(s, AtomicAdd) for s in walk(k.body))
 
 
 @pytest.mark.parametrize("am", [(0, 0, 3), (0, 1, 2), (1, 1, 6)])

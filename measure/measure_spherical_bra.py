@@ -187,10 +187,12 @@ def _arms(cls, backend: str, tc, work: Path):
 
     fused_bin = runner("fused", [k_ss])
     fused = packed_steps([cls], [packed_cells(cls, sph, n_aux, offs)],
-                         n_sph, n_aux, [k_ss])
+                         n_sph, n_aux, [k_ss], spherical_aux=True,
+                         spherical_bra=True)
     two_bin = runner("two_pass", [k_s, k_t])
     buffers, (step,) = packed_steps(
-        [cls], [packed_cells(cls, cart, n_aux, offs)], n_cart, n_aux, [k_s])
+        [cls], [packed_cells(cls, cart, n_aux, offs)], n_cart, n_aux, [k_s],
+        spherical_aux=True)
     buffers["cart"] = buffers.pop(ke.OUT)
     buffers[ke.OUT] = np.full(n_sph * n_aux, np.nan)
     pairs = bra_pairs(cls, cart, sph)
