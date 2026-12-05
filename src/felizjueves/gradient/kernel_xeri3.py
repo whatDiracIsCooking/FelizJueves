@@ -41,8 +41,18 @@ The kernel assumes nothing about the cells it is not given: it writes only
 the slots of the cells it is given, and reads nothing but its inputs.
 `off_p` stays the aux function's index in the whole aux basis; the column
 written is `off_p - aux0`, so every listed cell's aux shell must lie in
-`[aux0, aux0 + n_blk)`. The linear index of `X` is I32: keep `3 n_ao^2
-n_blk < 2^31`.
+`[aux0, aux0 + n_blk)`. The linear index of `X` is I32: keep `3 n_row
+n_ao n_blk < 2^31`.
+
+THE ROW WINDOW (FreeBreakfast#2705). `X` holds the rows `m` in `[row0,
+row0 + n_row)` alone, `X[k, m - row0, n, P - aux0]`, `[3, n_row, n_ao,
+n_blk]`: a cell's `(m, n)` slots are written only where its `m` shell
+starts in the window, its `(n, m)` slots only where its `n` shell does,
+and a side outside it is not computed. The window must cut no shell: a
+shell's rows are all in it or none. `row0 = 0`, `n_row = n_ao` is the
+whole block. A caller that reads `X` only on a few rows (an atom's, say)
+so launches over many more aux functions in the same memory, `n_ao /
+n_row` times the block's.
 
 THE SCATTER. A cell is an AO shell pair `i <= j` crossed with one aux
 shell. It owns the slots `(m, n)` and `(n, m)` for `m` in shell `i`, `n` in
@@ -130,16 +140,16 @@ With the `AtomicAdd` stores (#2535), each unit compiled alone (`-c`):
 ROUND-OFF, NOT BITWISE, against `host_df.eri3_ip1` (the same rule on the AO
 side, the plan's MILD DAG against `reference.pq`).
 
-    params  n_cell n_bra_rec n_aux_rec n_ao n_blk aux0 (I32)
+    params  n_cell n_bra_rec n_aux_rec n_ao n_blk aux0 row0 n_row (I32)
             zeta_ab[n_bra_rec]  P XPA XPB[n_bra_rec, 3]  s_ab  ea_bra  eb_ket
             A[n_aux_rec, 3]  alpha[n_aux_rec]  s_aux[n_aux_rec]
             ab_rec0 ab_rec1 p_rec0 p_rec1 off_a off_b off_p [n_cell]  (I32)
-            X[3, n_ao, n_ao, n_blk]  (OUT, the cells' slots AtomicAdd-ed
+            X[3, n_row, n_ao, n_blk]  (OUT, the cells' slots AtomicAdd-ed
                                       into; the caller zeroes them)
 
 The arrays are `Eri3Class.arrays()`' (`s` as `s_aux`) plus
 `host_df.eri3_records`' exponents; `kernel_geri3`'s, less `M`, `G`, the
-atoms and `n_aux` / `n_atom`, plus `n_blk` and `aux0`.
+atoms and `n_aux` / `n_atom`, plus `n_blk`, `aux0`, `row0` and `n_row`.
 
 A builder: vendor-neutral IR. It imports neither `ao/` nor `gradient.host_df`
 (its witness) nor the interpreter nor `reference/`.
@@ -217,6 +227,9 @@ SPHERICAL = (
     "at spherical off_a, off_b, off_p, aux0, n_ao and n_blk; each Cartesian "
     "element's value is carried to every harmonic slot it reaches, "
     "c^la[mu][a] c^lb[nu][b] c^lP[m][q] (aux_harmonics), by the CSR tables")
+WINDOW = ("the row window: a side's slots are written only where its shell "
+          "starts in [row0, row0 + n_row), at row m - row0; the caller's "
+          "window cuts no shell")
 DIAGONAL = ("a diagonal shell pair (oa == ob) writes the dA slot alone: over "
             "every (a, b) of the shell that is every slot")
 
@@ -319,7 +332,7 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         return Index(U_ARRAY, (h,))
 
     def x_at(k: int, m: Expr, n: Expr, col: Expr) -> Index:
-        return Index("X", (Lit(k), m, n, col))
+        return Index("X", (Lit(k), _c(Fn.SUB, m, Var("row0")), n, col))
 
     def store(k: int, side: str, v: Expr) -> tuple[Stmt, ...]:
         """`X[k, m, n, q] acc= v` at the element's slot, or, spherical,
@@ -409,10 +422,11 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
                             Fn.SUB, _mul(Var(two), Var(hi)),
                             Var(dn)))),
                     ]
+                kept = If(Var(f"in_{side.lower()}"), tuple(side_out))
                 if side == "B" and la == lb:
-                    out.append(If(Var("differ"), tuple(side_out)))
+                    out.append(If(Var("differ"), (kept,)))
                 else:
-                    out += side_out
+                    out.append(kept)
             return tuple(out)
         loop = ((ef.cartesian_loops(lb, ("bx", "by", "bz"), elem, tag="b"),)
                 if b_loop is None else b_loop(elem))
@@ -493,6 +507,11 @@ def build_xeri3_kernel(cls: Spec | tuple[int, int, int], *,
         Note("the aux shell's first column in the block: off_p - aux0"),
         Decl("pc", Scalar.I32, init=_c(Fn.SUB, Index("off_p", (cell,)),
                                        Var("aux0"))),
+        Note(WINDOW),
+        *(Decl(f"in_{s}", Scalar.I32, init=_mul(
+            _c(Fn.LT, _c(Fn.SUB, Var("row0"), Lit(1)), Var(f"o{s}")),
+            _c(Fn.LT, Var(f"o{s}"), _iadd(Var("row0"), Var("n_row")))))
+          for s in ("a", "b")),
     )
     per_cell: tuple[Stmt, ...] = (
         *cell_head,
@@ -546,6 +565,8 @@ def _params() -> tuple[Param, ...]:
         Param("n_ao", Scalar.I32),
         Param("n_blk", Scalar.I32),
         Param("aux0", Scalar.I32),
+        Param("row0", Scalar.I32),
+        Param("n_row", Scalar.I32),
         f64("zeta_ab", (nbra,)),
         f64("P", (nbra, Lit(3))),
         f64("XPA", (nbra, Lit(3))),
@@ -559,7 +580,7 @@ def _params() -> tuple[Param, ...]:
         *(i32(n, (ncell,)) for n in ("ab_rec0", "ab_rec1", "p_rec0",
                                      "p_rec1", "off_a", "off_b", "off_p")),
         Param("X", Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(Lit(3), nao, nao, nblk)),
+              shape=(Lit(3), Var("n_row"), nao, nblk)),
     )
 
 

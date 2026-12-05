@@ -1099,6 +1099,17 @@ its adds run in that thread's order, so a run is deterministic; split, a
 slot's adds come in the card's order (`test_kernel_xeri3.py`'s sub-cell
 case: within 16 eps of the whole cells).
 
+**The row window** (FreeBreakfast#2705). `X` holds the rows `m` in `[row0,
+row0 + n_row)` alone, `[3, n_row, n_ao, n_blk]` at `X[k, m - row0, n, P -
+aux0]`: a cell writes (and computes) its `dA` side only where its `m` shell
+starts in the window and its `dB` side only where its `n` shell does, so the
+window must cut no shell. `row0 = 0`, `n_row = n_ao` is the whole block. A
+caller that reads `X` on a few rows (one atom's, in the DF Hessian's
+derivative J/K) launches over `n_ao / n_row` times the aux functions in the
+same memory. The window's rows are the whole block's bit for bit over whole
+cells (`test_kernel_eri3_deriv_spherical.py`, `ssxeri3` at (pd|f) and
+(dd|p)).
+
 **No second kernel for the aux centre.** Each integral is translationally
 invariant, and `nabla = -d/dR` on every centre, so
 

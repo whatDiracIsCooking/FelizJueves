@@ -189,6 +189,25 @@ def test_ssxeri3_over_a_strict_aux_block() -> None:
     assert np.array_equal(got[:, owned], full[..., cols][:, owned])
 
 
+@pytest.mark.parametrize("cls", [(1, 2, 3), (2, 2, 1)], ids=_id)
+def test_ssxeri3_over_a_row_window(cls) -> None:
+    """THE ROW WINDOW (FreeBreakfast#2705): the rows of shells 1..2 alone,
+    `X[3, n_row, n_ao, n_blk]` from `row0`, are the whole block's rows bit
+    for bit, every other entry untouched; a diagonal class (2, 2) among
+    them, whose dB side the window and the diagonal both gate."""
+    so = np.cumsum([0] + [2 * s.l + 1 for s in BASIS.shells])
+    rows = range(int(so[1]), int(so[3]))
+    owned = _owned(cls)[rows.start:rows.stop]
+    nan = np.where(owned, 0.0, np.nan)[None].repeat(3, axis=0)
+    got, _ = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
+                       spherical=True, X=nan, rows=rows)
+    full, _ = run_xeri3(BASIS, AUX, NUCLEI, boys=boys, classes={cls},
+                        spherical=True)
+    assert owned.any()
+    assert np.isnan(got[:, ~owned]).all()
+    assert np.array_equal(got[:, owned], full[:, rows.start:rows.stop][:, owned])
+
+
 # --- d2: ssd2eri3_ -------------------------------------------------------------
 
 D2_CLASSES = [c for c in CLASSES if sum(c) <= 3]

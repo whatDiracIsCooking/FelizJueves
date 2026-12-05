@@ -85,7 +85,7 @@ def _run(backend: str, request, tmp_path: Path, shared: bool,
                                      shared=shared), grid, block,
                   {**arrs, "n_cell": n_cell, "n_bra_rec": cls.n_bra_rec,
                    "n_aux_rec": cls.n_aux_rec, "n_ao": n_ao,
-                   "n_blk": n_blk, "aux0": 0})]
+                   "n_blk": n_blk, "aux0": 0, "row0": 0, "n_row": n_ao})]
     mask = owned(basis, aux, c3)
     # the caller zeroes the cells' slots (#2535); every other entry a sentinel
     X0 = np.where(mask, 0.0, SENTINEL)[None].repeat(3, axis=0)

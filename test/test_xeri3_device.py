@@ -105,7 +105,7 @@ def _launch(basis, aux, nuclei, shells: range, *, every: int = 1,
             {**xeri3_arrays(cls, basis, aux, nuclei, keep),
              "n_cell": len(keep), "n_bra_rec": cls.n_bra_rec,
              "n_aux_rec": cls.n_aux_rec, "n_ao": basis.n_ao,
-             "n_blk": n_blk, "aux0": aux0}))
+             "n_blk": n_blk, "aux0": aux0, "row0": 0, "n_row": basis.n_ao}))
     return steps, cells, aux0, n_blk
 
 
