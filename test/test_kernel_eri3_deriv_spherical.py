@@ -23,7 +23,10 @@ host's absolute twin over `|c|^T |Gam_sph|` on each index (`d2`, `d3`,
 
 SCOPE: test_kernel_geri3.py's bases (every l to g on both sides, swapped
 cells, diagonal and off-diagonal `la == lb` pairs, contracted shells).
-`ssgeri3_` every class at `la + lb + lP <= 4` in both forms, `ssxeri3_`
+`ssgeri3_` every class at `la + lb + lP <= 4` in both forms, and its
+several densities' form (`_d3`) at five classes, the unrolled `(22|0)`
+among them, at one, two and three densities, BITWISE each density alone;
+`ssxeri3_`
 the same, also over a strict aux block with the rest of `X` NaN;
 `ssd2eri3_` every class at `la + lb + lP <= 3` and the `compact`,
 `shared` and `span` variants at one d class; `ssd3eri3_` at `la + lb + lP
@@ -344,3 +347,49 @@ def test_s_and_p_need_no_tables() -> None:
               build_d2eri3_kernel((1, 1, 0), spherical=True),
               build_dneri3_kernel((3, 0, 1, 1), spherical=True)):
         assert not [c for c in k.consts if "_sc" in c.name], k.name
+
+
+# --- d1, several densities: ssgeri3_..._d{max_dens} ---------------------------
+
+DENS_CLASSES = [(0, 0, 0), (1, 1, 0), (0, 2, 1), (1, 2, 1), (2, 2, 0)]
+
+
+@pytest.mark.parametrize("n_dens", [1, 2, 3], ids=lambda n: f"n{n}")
+@pytest.mark.parametrize("cls", [_case(1, c) for c in DENS_CLASSES])
+def test_ssgeri3_over_several_densities_is_each_density_alone(
+        cls, n_dens) -> None:
+    """SEVERAL DENSITIES (#2773): one launch of the `max_dens = 3` kernel
+    at `n_dens` densities is, BITWISE, `n_dens` launches of the
+    one-density low-stack kernel, `G[d]` from `M[d]` alone: each density's
+    terms are the same products in the same order, only the derivative
+    sums shared. `n_dens` below the cap leaves the rest unread and
+    unwritten (the `G` slabs past it are not passed)."""
+    gs = [_gam_sph(seed) for seed in range(7, 7 + n_dens)]
+    got, ran = run_eri3(BASIS, AUX, NUCLEI, np.stack(gs), boys=boys,
+                        classes={cls}, spherical=True, max_dens=3)
+    assert ran == (cls,)
+    assert got.shape == (n_dens, len(NUCLEI), 3)
+    for d, g in enumerate(gs):
+        want, _ = run_eri3(BASIS, AUX, NUCLEI, g, boys=boys, classes={cls},
+                           lowstack=True, spherical=True)
+        assert np.array_equal(got[d], want), (d, np.abs(got[d] - want).max())
+        assert np.abs(want).max() > 0
+
+
+def test_several_densities_shape() -> None:
+    """The name, the `n_dens` parameter after `n_atom`, the forms that
+    refuse it, and `max_dens = 1` the one-density kernel unchanged."""
+    k = build_geri3_kernel((1, 2, 3), spherical=True, max_dens=6)
+    assert k.name == "ssgeri3_123_d6"
+    names = [p.name for p in k.params]
+    assert names[names.index("n_atom") + 1] == "n_dens"
+    assert geri3_name((0, 0, 0), spherical=True, max_dens=1) == "ssgeri3_000"
+    one = build_geri3_kernel((1, 2, 3), spherical=True, max_dens=1)
+    assert one == build_geri3_kernel((1, 2, 3), spherical=True)
+    for bad in ({"spherical": False}, {"lowstack": False},
+                {"compact": True, "shared": True}):
+        args = {"spherical": True, **bad}
+        with pytest.raises(ValueError, match="several densities"):
+            build_geri3_kernel((1, 1, 1), max_dens=2, **args)
+    with pytest.raises(ValueError, match="at least 1"):
+        build_geri3_kernel((1, 1, 1), spherical=True, max_dens=0)

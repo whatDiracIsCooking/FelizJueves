@@ -1,10 +1,10 @@
 """The three-center DF gradient kernel: `Target.ERI3` at `derivative_order
 = 1`.
 
-    build_geri3_kernel(spec | (la, lb, lP), spherical=False)
+    build_geri3_kernel(spec | (la, lb, lP), spherical=False, max_dens=1)
                                             -> Kernel        one per class
-    geri3_name(spec | (la, lb, lP), spherical=False)
-                                            -> str           (ss)geri3_{la}{lb}{lP}
+    geri3_name(spec | (la, lb, lP), spherical=False, max_dens=1)
+                                            -> str           (ss)geri3_{la}{lb}{lP}[_dN]
     geri3_spec(la, lb, lP)                  -> Spec          the class's d1 key
     geri3_plan(spec | (la, lb, lP))         -> (dag, order)  the tower one up
     launch_shape(n_cell, threads)           -> (grid, block)
@@ -156,13 +156,43 @@ on a card by FreeBreakfast's
 `experimental/rust/rhf_gradient` against PySCF's `df.grad.rhf` (cc-pVDZ,
 cc-pVTZ with f, cc-pVDZ-acCD), which emits the ladder through (ff|i).
 
+SEVERAL DENSITIES (`max_dens > 1`, `ssgeri3_{la}{lb}{lP}_d{max_dens}`,
+FreeBreakfast#2773, #2780): the per-thread low-stack spherical form over
+`n_dens` densities a launch, `1 <= n_dens <= max_dens` a parameter after
+`n_atom`, `M[n_dens, n_ao, n_ao, n_aux]` in and `G[n_dens, n_atom, 3]`
+out (each slab zeroed by the caller), `G[d]` the one-density kernel's
+over `M[d]`. A consumer whose densities share the derivative integrals,
+FreeBreakfast's MP2 Hessian contracting each coordinate's first-order
+Gamma, pays for the tower, `U` and the nine derivative sums of each
+element once instead of once a density. Per density the kernel keeps its
+`Mq{d}` block, its weight `ww{d} = w wt{d}` and nine accumulators
+`g{side}{k}_{d}`; each of the nine sums is formed once into `t{g}` and
+added into every density's accumulator. The densities are unrolled to
+`max_dens`, so the accumulators stay scalars, and a density `d >= 1`
+past the launch's count is skipped behind a uniform `d < n_dens` branch
+(its block not filled, its `ww{d}` 0, its `G` slab not touched); density
+0 is unconditional. Every class takes the low-stack form, the unrolled
+ones included: the unrolled form holds every weight per aux row, which
+`max_dens` would multiply. The block-shared tower and the Cartesian `M`
+refuse it. BITWISE the one-density low-stack kernel per density in the
+interpreter (each term the same product in the same order;
+test/test_kernel_eri3_deriv_spherical.py); a compiler may contract the
+two forms' products differently. Prototype, standalone nvcc 13.0
+`sm_86` / hipcc 7.2.4 `gfx1200` at six densities: no occupancy moved
+(every kernel already at 255 registers, 8 waves a SIMD), the stack
+(dd|f) 5,152 -> 6,560 B / 5,168 -> 7,808 B and lower for the classes
+unrolled today; one launch over six densities took 0.26 to 0.46 of six
+one-density launches on the RTX 3080 (FreeBreakfast docs/mp2_hessian.md).
+
     params  n_cell n_bra_rec n_aux_rec n_ao n_aux n_atom (I32)
+            [n_dens (I32), SEVERAL DENSITIES alone]
             zeta_ab[n_bra_rec]  P XPA XPB[n_bra_rec, 3]  s_ab  ea_bra  eb_ket
             A[n_aux_rec, 3]  alpha[n_aux_rec]  s_aux[n_aux_rec]
             ab_rec0 ab_rec1 p_rec0 p_rec1 off_a off_b off_p
                 atom_a atom_b atom_p [n_cell]  (I32)
             M[n_ao, n_ao, n_aux]                 the contracted tensor Gam
-            G[n_atom, 3]  (OUT, read and AtomicAdd-ed)
+                ([n_dens, n_ao, n_ao, n_aux], SEVERAL DENSITIES)
+            G[n_atom, 3]  (OUT, read and AtomicAdd-ed; [n_dens, n_atom, 3])
 
 The arrays are `Eri3Class.arrays()`' (`s` as `s_aux`) plus
 `host_df.eri3_records`' exponents and atoms.
@@ -280,14 +310,14 @@ def _class(cls: Spec | tuple[int, int, int]) -> tuple[int, int, int]:
 
 
 def geri3_name(cls: Spec | tuple[int, int, int], *,
-               spherical: bool = False, n_dens: int = 1) -> str:
+               spherical: bool = False, max_dens: int = 1) -> str:
     """The kernel name: `geri3_` and the three `l`s, `_`-separated once any
     is two digits (`kernel_eri3.eri3_name`'s rule); `ssgeri3_` for THE
-    SPHERICAL-GAMMA INPUT."""
+    SPHERICAL-GAMMA INPUT; `_d{max_dens}` after it for SEVERAL DENSITIES."""
     am = _class(cls)
     sep = "_" if max(am) > 9 else ""
     stem = ("ssgeri3_" if spherical else "geri3_") + sep.join(map(str, am))
-    return stem if n_dens == 1 else f"{stem}_d{n_dens}"
+    return stem if max_dens == 1 else f"{stem}_d{max_dens}"
 
 
 def geri3_plan(cls: Spec | tuple[int, int, int]) -> tuple[BatchDag, Order]:
@@ -428,7 +458,7 @@ def build_geri3_kernel(cls: Spec | tuple[int, int, int], *,
                        compact: bool = False,
                        shared: bool = False,
                        spherical: bool = False,
-                       n_dens: int = 1) -> Kernel:
+                       max_dens: int = 1) -> Kernel:
     """The three-center gradient kernel of one class (module docstring).
 
     `cls` is a d1 `Target.ERI3` `Spec` or `(la, lb, lP)`. `lowstack` picks
@@ -441,10 +471,13 @@ def build_geri3_kernel(cls: Spec | tuple[int, int, int], *,
     compact bra tables, the tower `R` and the aux tables in SHARED memory;
     it needs `compact=True`. `spherical=True` reads `M` in real solid
     harmonics on all three indices (THE SPHERICAL-GAMMA INPUT, `ssgeri3_`),
-    in either form."""
+    in either form. `max_dens > 1` is SEVERAL DENSITIES (module
+    docstring): the kernel takes `n_dens`, from 1 to `max_dens`, densities
+    `M[d]` into as many `G[d]`, in the per-thread low-stack spherical form
+    alone, which it then picks for every class."""
     la, lb, lP = _class(cls)
     if lowstack is None:
-        lowstack = n_dens > 1 or geri3_lowstack((la, lb, lP))
+        lowstack = max_dens > 1 or geri3_lowstack((la, lb, lP))
     if compact and not lowstack:
         raise ValueError(f"{geri3_name((la, lb, lP))}: compact tables are "
                          "the low-stack form's alone")
@@ -452,15 +485,19 @@ def build_geri3_kernel(cls: Spec | tuple[int, int, int], *,
         raise ValueError(f"{geri3_name((la, lb, lP))}: the block-shared "
                          "tower is the low-stack form's alone, over compact "
                          "tables")
-    if n_dens > 1 and not (spherical and lowstack and not shared):
+    if max_dens < 1:
+        raise ValueError(f"{geri3_name((la, lb, lP))}: max_dens is at "
+                         f"least 1, not {max_dens}")
+    if max_dens > 1 and not (spherical and lowstack and not shared):
         raise ValueError(f"{geri3_name((la, lb, lP))}: several densities "
                          "are the per-thread low-stack spherical form's "
                          "alone")
     if name is None:
-        name = geri3_name((la, lb, lP), spherical=spherical, n_dens=n_dens)
+        name = geri3_name((la, lb, lP), spherical=spherical,
+                          max_dens=max_dens)
     if lowstack:
         return _build_lowstack((la, lb, lP), name, compact, spherical,
-                               shared, n_dens)
+                               shared, max_dens)
     Lab = la + lb
     dag, order = geri3_plan((la, lb, lP))
     fP = ef.center_fragment(lP)
@@ -632,8 +669,10 @@ def build_geri3_kernel(cls: Spec | tuple[int, int, int], *,
     return Kernel(name, _params(), body)
 
 
-def _params(n_dens: int = 1) -> tuple[Param, ...]:
-    """The parameter list, the same in both forms (module docstring)."""
+def _params(max_dens: int = 1) -> tuple[Param, ...]:
+    """The parameter list, the same in both forms (module docstring); with
+    `max_dens > 1` (SEVERAL DENSITIES) `n_dens` after `n_atom`, and `M` and
+    `G` one slab a density."""
 
     def f64(n: str, shape: tuple[Expr, ...]) -> Param:
         return Param(n, Scalar.F64, array=True, shape=shape)
@@ -643,6 +682,8 @@ def _params(n_dens: int = 1) -> tuple[Param, ...]:
 
     ncell, nbra, naux_rec = Var("n_cell"), Var("n_bra_rec"), Var("n_aux_rec")
     nao, naux, nat = Var("n_ao"), Var("n_aux"), Var("n_atom")
+    many = max_dens > 1
+    nd = Var("n_dens")
     return (
         Param("n_cell", Scalar.I32),
         Param("n_bra_rec", Scalar.I32),
@@ -650,6 +691,7 @@ def _params(n_dens: int = 1) -> tuple[Param, ...]:
         Param("n_ao", Scalar.I32),
         Param("n_aux", Scalar.I32),
         Param("n_atom", Scalar.I32),
+        *((Param("n_dens", Scalar.I32),) if many else ()),
         f64("zeta_ab", (nbra,)),
         f64("P", (nbra, Lit(3))),
         f64("XPA", (nbra, Lit(3))),
@@ -663,11 +705,9 @@ def _params(n_dens: int = 1) -> tuple[Param, ...]:
         *(i32(n, (ncell,)) for n in ("ab_rec0", "ab_rec1", "p_rec0",
                                      "p_rec1", "off_a", "off_b", "off_p",
                                      "atom_a", "atom_b", "atom_p")),
-        f64("M", (Lit(n_dens), nao, nao, naux) if n_dens > 1
-            else (nao, nao, naux)),
+        f64("M", (nd, nao, nao, naux) if many else (nao, nao, naux)),
         Param("G", Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(Lit(n_dens), nat, Lit(3)) if n_dens > 1
-              else (nat, Lit(3))),
+              shape=(nd, nat, Lit(3)) if many else (nat, Lit(3))),
     )
 
 
@@ -789,8 +829,8 @@ class SphericalGamma:
         self.tabs = tabs or ToSpherical(kernel)
         self.la, self.lb, self.lP = la, lb, lP
         self.nsa, self.nsb = 2 * la + 1, 2 * lb + 1
-        # THE DENSITIES (#2773): `M[d, ...]`, its block `Mq{d}`, its weight
-        # `wt{d}`; `None` is the one-density kernel's text, unchanged.
+        # SEVERAL DENSITIES (#2773): `M[d, ...]`, its block `Mq{d}`, its
+        # weight `wt{d}`; `None` is the one-density kernel's text, unchanged.
         self.dens = dens
         self.mq = MQ_ARRAY if dens is None else f"{MQ_ARRAY}{dens}"
         self.wt = "wt" if dens is None else f"wt{dens}"
@@ -996,11 +1036,11 @@ def block_pairs(n_items: Expr, n_inner: int, bra_head: tuple[Stmt, ...],
 
 def _build_lowstack(am: tuple[int, int, int], name: str | None,
                     compact: bool = False, spherical: bool = False,
-                    shared: bool = False, n_dens: int = 1) -> Kernel:
+                    shared: bool = False, max_dens: int = 1) -> Kernel:
     """`build_geri3_kernel`'s kernel with no density and no weight held
     (module docstring, THE LOW-STACK FORM): the same parameters, launch and
     `G` contract. `compact` stores the bra tables compact (#1265); `shared`
-    is THE BLOCK-SHARED TOWER (#779)."""
+    is THE BLOCK-SHARED TOWER (#779); `max_dens > 1` SEVERAL DENSITIES."""
     la, lb, lP = am
     Lab = la + lb
     L1 = Lab + lP + 1  # the tower's order
@@ -1025,12 +1065,32 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
 
     name = name or geri3_name(am, spherical=spherical)
     sg = SphericalGamma(name, la, lb, lP)
-    many = n_dens > 1
+    many = max_dens > 1
+    n_dens = max_dens
     sgs = ([SphericalGamma(name, la, lb, lP, d, sg.tabs)
             for d in range(n_dens)] if many else [sg])
 
     def gname(s_: str, k: int, d: int) -> str:
         return f"g{s_}{k}_{d}" if many else f"g{s_}{k}"
+
+    def live(d: int, stmts: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+        """`stmts` of density `d`, behind `d < n_dens` past the first,
+        which every launch has (SEVERAL DENSITIES)."""
+        if d == 0:
+            return stmts
+        return (If(_c(Fn.LT, Lit(d), Var("n_dens")), stmts),)
+
+    def density_weight(d: int, g_: SphericalGamma) -> tuple[Stmt, ...]:
+        """`ww{d} = w wt{d}`, density `d`'s weight of the element; 0 for a
+        density past the launch's count."""
+        ww = Var(f"ww{d}")
+        if d == 0:
+            return (*g_.weight(),
+                    Decl(ww.name, Scalar.F64, init=_mul(Var("w"),
+                                                         Var(g_.wt))))
+        return (Decl(ww.name, Scalar.F64, init=Lit(0.0)),
+                *live(d, (*g_.weight(),
+                          Assign(ww, _mul(Var("w"), Var(g_.wt))))))
 
     def u_rows(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
         """`rq`, the spherical block (`Mq`) and `U` of the aux row `q`."""
@@ -1044,7 +1104,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
-            *(st for g_ in sgs for st in g_.fill() if spherical),
+            *(st for d, g_ in enumerate(sgs) if spherical
+              for st in (live(d, g_.fill()) if many else g_.fill())),
             Note("U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  "this aux row, for every |t| <= la + lb + 1: once per (t, q)"),
             ef.hermite_loops(Lab + 1, u_of, tag="h"),
@@ -1062,7 +1123,9 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
             off = _iadd(m_at(m, n), m_at(n, m))
             if many:
-                weight = tuple(st for g_ in sgs for st in g_.weight())
+                # a density past the launch's count keeps `ww{d} = 0`
+                weight = tuple(st for d, g_ in enumerate(sgs)
+                               for st in density_weight(d, g_))
             elif spherical:
                 weight = sg.weight()
             elif la != lb:
@@ -1078,9 +1141,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             out: list[Stmt] = [
                 Decl("rb", Scalar.I32, init=ef.cartesian_index("b")),
                 *weight,
-                *((Decl(f"ww{d}", Scalar.F64,
-                        init=_mul(Var("w"), Var(f"wt{d}")))
-                   for d in range(n_dens)) if many else
+                *(() if many else
                   (Decl("ww", Scalar.F64, init=_mul(Var("w"), Var("wt"))),)),
             ]
 
@@ -1192,12 +1253,12 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     )
     scatter: list[Stmt] = [Note(ATOMIC_REASON)]
     for d in range(n_dens):
-        for side, atom in (("A", "aa"), ("B", "ab"), ("C", "ap")):
-            for k in range(3):
-                at = (Var(atom), Lit(k))
-                scatter.append(AtomicAdd(
-                    Index("G", (Lit(d), *at) if many else at),
-                    Var(gname(side, k, d))))
+        adds = tuple(
+            AtomicAdd(Index("G", (Lit(d), Var(atom), Lit(k)) if many
+                            else (Var(atom), Lit(k))), Var(gname(side, k, d)))
+            for side, atom in (("A", "aa"), ("B", "ab"), ("C", "ap"))
+            for k in range(3))
+        scatter += live(d, adds) if many else adds
     differ: tuple[Stmt, ...] = ()
     differ_at = _c(Fn.ADD, _c(Fn.LT, Var("oa"), Var("ob")),
                    _c(Fn.LT, Var("ob"), Var("oa")))
