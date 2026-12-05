@@ -241,7 +241,8 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
               aux_shells: range | None = None, cells: Iterable | None = None,
               threads: int = 7, X: np.ndarray | None = None,
               compact: bool = False, shared: bool = False, lanes: int = 1,
-              spherical: bool = False, split: int = 1):
+              spherical: bool = False, split: int = 1,
+              rows: range | None = None):
     """The uncontracted `xeri3` kernels over ONE AUX BLOCK: the aux shells
     `aux_shells` (a contiguous range, default all), so `X` is `[3, n_ao,
     n_ao, n_blk]` from `aux0 = aux.offsets[aux_shells.start]`. `cells`, if
@@ -251,7 +252,8 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
     emulated warp width. `spherical=True` runs `ssxeri3_`:
     `X` in real solid harmonics on all three indices, `aux0` and `n_blk`
     spherical too (THE SPHERICAL OUTPUT). `split > 1` launches each cell
-    as its sub-cells (`split_cells`)."""
+    as its sub-cells (`split_cells`). `rows`, a range of AO rows that cuts
+    no shell, is THE ROW WINDOW: `X` is `[3, len(rows), n_ao, n_blk]`."""
     sh = range(len(aux.shells)) if aux_shells is None else aux_shells
     if spherical:
         sph = spherical_offsets(aux)[0]
@@ -264,7 +266,8 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
         n_ao = basis.n_ao
     want = None if classes is None else set(classes)
     only = None if cells is None else set(cells)
-    X = np.zeros((3, n_ao, n_ao, n_blk)) if X is None else X
+    win = range(n_ao) if rows is None else rows
+    X = np.zeros((3, len(win), n_ao, n_blk)) if X is None else X
     ran = []
     for cls in eri3_classes(basis, aux):
         c = (cls.la, cls.lb, cls.lP)
@@ -286,7 +289,7 @@ def run_xeri3(basis, aux, nuclei, *, boys, classes: Iterable | None = None,
                         launch=Launch(grid, block, lanes), boys=boys).run(
             n_cell=n_cell, n_bra_rec=cls.n_bra_rec,
             n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_blk=n_blk,
-            aux0=aux0, X=X, **arrs)["X"]
+            aux0=aux0, row0=win.start, n_row=len(win), X=X, **arrs)["X"]
         ran.append(c)
     return X, tuple(ran)
 

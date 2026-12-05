@@ -349,7 +349,7 @@ def test_the_parameters_and_the_one_output() -> None:
     k = build_xeri3_kernel((0, 1, 1))
     assert [p.name for p in k.params] == [
         "n_cell", "n_bra_rec", "n_aux_rec", "n_ao", "n_blk", "aux0",
-        "zeta_ab", "P", "XPA", "XPB", "s_ab", "ea_bra", "eb_ket", "A",
+        "row0", "n_row", "zeta_ab", "P", "XPA", "XPB", "s_ab", "ea_bra", "eb_ket", "A",
         "alpha", "s_aux", "ab_rec0", "ab_rec1", "p_rec0", "p_rec1", "off_a",
         "off_b", "off_p", "X"]
     assert [q.name for q in k.params if q.intent is Intent.OUT] == ["X"]
