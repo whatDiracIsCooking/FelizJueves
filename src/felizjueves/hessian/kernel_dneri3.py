@@ -46,7 +46,7 @@ value is `(-1)^{lP + m} Q[c]` (`(-1)^|tau| = (-1)^{lP}` on every live tau,
 `kernel_d2eri3`'s sign; `m` the component's aux slots).
 
 THE LOW-STACK FORM is the only form: `kernel_d2eri3`'s low-stack form with
-the order raised. Per lane
+the order raised, per item or over spanning windows (below). Per lane
 
     Q[n_comp]                               the accumulators, local
     R[n_t(L + n)], U[n_t(la + lb + n)]      the tower and the aux contraction
@@ -76,6 +76,37 @@ THE PARAMETER BLOCK is `kernel_d2eri3`'s with `H[n_atom, 3, n_atom, 3]`
 replaced by `T[n_atom, 3] * n`; the arrays are `Eri3Class.arrays()`'
 (`s` as `s_aux`) plus `gradient.host_df.eri3_records`' exponents and
 atoms, unchanged from d1 and d2.
+
+THE SPANNING WINDOWS (FJ#789; `span`, by default `dneri3_span`): the
+per-item form's items in `kernel_d2eri3`'s spanning windows (#1346), the
+order raised -- the bra tables (compact, `la + n` by `lb + n`) and the
+towers `R` in SHARED memory, `bra_slots` bra records and `span_slots`
+record pairs a window, the rest of a lane's arrays local. Same statements,
+items and order: BITWISE the per-item form (test/test_kernel_dneri3.py).
+`span_bra_slots` takes `kernel_d2eri3`'s two bra slots where the block's
+static shared memory stays within `SPAN_SHARED_BYTES` (48 KiB, CUDA's
+static limit), else one: at (gg|8) two would be 49,216 B, one is 36,928.
+WHY: the per-item form's sm_86 stack (nvcc 13.0, the device-linked
+spherical-Gamma unit, FJ#789) passes the 41,120 B a thread FreeBreakfast
+holds these kernels to (its 4 GiB device margin over the RTX 3080's
+104,448 resident threads) at (fg|8) 41,792 B and (gg|1..8) 43,824 to
+52,128 B, and nears it at (gg|s) 39,888 B; every other class through
+(gg|8) is at most 39,872 B ((fg|7)), every f class at most 30,880 B
+((ff|i)). Spanned, (fg|8) is 16,688 B, (gg|7) 17,296 B, (gg|8) 19,424 B.
+`dneri3_span` is those classes, `la + lb + lP >= SPAN_MIN_L` or `la + lb
+>= SPAN_MIN_LAB`, at d3 only (the d4 ladder stops at (ff|i)).
+
+THE TWO-CENTRE FORM (FJ#789, opt-in, `two_centre=True`; the same name,
+parameters, scatter and `T`): only the `bra_components(n)` -- the
+components without an aux slot, 56 at d3 -- are contracted into `Q`; the
+scatter forms each of the 165 at its ordered tuple as the sum of its
+`expansion(n)` terms (`dn_xptr` / `dn_xidx`, CSR), translational
+invariance `d/dC_k = -(d/dA_k + d/dB_k)` on every aux slot, `2^m` terms.
+Since `Q_c = (-1)^{lP + m} V_c` and `V_c = (-1)^m SUM V_e`, the sum needs
+no sign of its own: `dn_sign[c]` applies unchanged. `SUM_X T = 0` in an
+aux slot is then exact by construction. FreeBreakfast measures it against
+the 165-component form before choosing (its probe, FreeBreakfast#2795:
+a hand-patched (ff|g) 0.52x on the RTX 3080).
 
 ROUND-OFF, NOT BITWISE, against `hessian.host_dneri3` (another route on
 `C`, the plan's MILD DAG against `reference.pq`, the per-axis factors
@@ -111,15 +142,25 @@ from felizjueves.gradient.kernel_gk import (
 from felizjueves.gradient.kernel_gmetric import center_cols, tower
 from felizjueves.hessian.kernel_d2eri3 import (
     AUX_TABLES,
+    B_SLOT,
     CELL,
     ITEM_A,
     ITEM_NOTE,
     ITEM_Q,
     LAUNCH_NOTE,
     R_ARRAY,
+    R_SLOT,
+    SPAN_ITEMS,
+    SPAN_NOTE,
+    SPAN_TABLES,
     U_ARRAY,
     _cartesian_of,
     _items,
+    _slotted,
+    _span_pairs,
+    _span_tables,
+    _spanned,
+    span_slots,
 )
 from felizjueves.hessian.kernel_d2eri3 import (
     BRA as _BRA,
@@ -147,6 +188,7 @@ from felizjueves.ir import (
     Note,
     Param,
     Scalar,
+    Space,
     Stmt,
     Var,
     WarpReduce,
@@ -168,12 +210,21 @@ __all__ = [
     "COMP_TABLE",
     "Q_ARRAY",
     "SIGN_TABLE",
+    "SPAN_MIN_L",
+    "SPAN_MIN_LAB",
+    "SPAN_SHARED_BYTES",
+    "XIDX_TABLE",
+    "XPTR_TABLE",
+    "bra_components",
     "build_dneri3_kernel",
     "components",
+    "dneri3_span",
+    "expansion",
     "dneri3_name",
     "dneri3_plan",
     "dneri3_spec",
     "launch_shape",
+    "span_bra_slots",
 ]
 
 Ang = tuple[int, int, int]
@@ -184,6 +235,8 @@ Q_ARRAY = "Q"  # the cell's accumulators, components(n) order
 COMP_TABLE = "dn_comp"  # [9^n] I32: the component of each ordered slot tuple
 SIGN_TABLE = "dn_sign"  # [n_comp] F64: (-1)^{lP + m}
 OPS_TABLE = "dn_ops"  # [6 n_comp] I32: per axis the word, then the aux shift
+XPTR_TABLE = "dn_xptr"  # [n_comp + 1] I32: THE TWO-CENTRE FORM's CSR rows
+XIDX_TABLE = "dn_xidx"  # I32: a component's bra-only terms, CSR
 WP_TABLE = "dn_wp"  # [n_words] I32: a word's derivatives on A
 WQ_TABLE = "dn_wq"  # [n_words] I32: a word's derivatives on B
 F_ARRAY = "F"  # [n_words, 3, width]: the element's operated factors
@@ -267,14 +320,40 @@ def _word_of(n: int, ops: str) -> int:
     return _words(n).index((ops.count("A"), ops.count("B")))
 
 
-def _tables(n: int, lP: int, spherical: bool) -> tuple[Const, ...]:
+@cache
+def bra_components(n: int) -> tuple[tuple[Slot, ...], ...]:
+    """THE TWO-CENTRE FORM's contracted components: `components(n)`'
+    without an aux slot, in that order (`C(n + 5, n)`, 56 at d3)."""
+    return tuple(c for c in components(n) if all(x < 2 for x, _ in c))
+
+
+@cache
+def expansion(n: int) -> tuple[tuple[int, ...], ...]:
+    """Per component of `components(n)`, the `bra_components(n)` indices
+    whose sum is its `Q` (THE TWO-CENTRE FORM): each aux slot `(2, k)`
+    replaced by `(0, k)` and by `(1, k)`, `2^m` terms, repeats kept."""
+    rank = {c: i for i, c in enumerate(bra_components(n))}
+    out = []
+    for comp in components(n):
+        terms = [()]
+        for x, k in comp:
+            terms = [(*t, (y, k)) for t in terms
+                     for y in ((0, 1) if x == 2 else (x,))]
+        out.append(tuple(rank[tuple(sorted(t))] for t in terms))
+    return tuple(out)
+
+
+def _tables(n: int, lP: int, spherical: bool,
+            two_centre: bool = False) -> tuple[Const, ...]:
     """The constant tables (module docstring), in global memory for the
     spherical-Gamma input as its CSR tables are (`kernel_geri3.ToSpherical`,
     #766), `__constant__` otherwise: `dn_comp[e]`, the component
     of the `e`th ordered slot tuple (base 9, the first slot most
     significant); `dn_sign[c] = (-1)^{lP + m}`; `dn_ops[6 c + 0..5]`, the
     component's word on each axis and its aux shift on each axis; and
-    `dn_wp[w]`, `dn_wq[w]`, each word's `p` and `q`."""
+    `dn_wp[w]`, `dn_wq[w]`, each word's `p` and `q`. `two_centre`:
+    `dn_ops` over `bra_components(n)` alone, and `dn_xptr` / `dn_xidx`,
+    `expansion(n)` in CSR."""
     comps = components(n)
     rank = {c: i for i, c in enumerate(comps)}
     slots = [(c, k) for c in range(3) for k in range(3)]
@@ -282,12 +361,22 @@ def _tables(n: int, lP: int, spherical: bool) -> tuple[Const, ...]:
                     for digits in itertools.product(range(9), repeat=n))
     sign = tuple(-1.0 if (lP + _split(c)[2]) % 2 else 1.0 for c in comps)
     ops: list[int] = []
-    for c in comps:
+    for c in (bra_components(n) if two_centre else comps):
         o, up, _ = _split(c)
         ops += [*(_word_of(n, w) for w in o), *up]
     words = _words(n)
     g = spherical
-    return (Const(COMP_TABLE, Scalar.I32, comp_of, global_memory=g),
+    csr: tuple[Const, ...] = ()
+    if two_centre:
+        ptr = [0]
+        for terms in expansion(n):
+            ptr.append(ptr[-1] + len(terms))
+        csr = (Const(XPTR_TABLE, Scalar.I32, tuple(ptr), global_memory=g),
+               Const(XIDX_TABLE, Scalar.I32,
+                     tuple(i for terms in expansion(n) for i in terms),
+                     global_memory=g))
+    return (*csr,
+            Const(COMP_TABLE, Scalar.I32, comp_of, global_memory=g),
             Const(SIGN_TABLE, Scalar.F64, sign, global_memory=g),
             Const(OPS_TABLE, Scalar.I32, tuple(ops), global_memory=g),
             Const(WP_TABLE, Scalar.I32, tuple(p for p, _ in words),
@@ -457,15 +546,56 @@ def _params(n: int) -> tuple[Param, ...]:
     )
 
 
+SPAN_SHARED_BYTES = 48 * 1024  # CUDA's static shared memory a block
+SPAN_MIN_L = 15  # la + lb + lP from which a d3 class spans (FJ#789)
+SPAN_MIN_LAB = 8  # la + lb from which a d3 class spans: (gg|*) (FJ#789)
+
+
+def dneri3_span(cls: Spec | tuple[int, int, int, int]) -> bool:
+    """Whether `build_dneri3_kernel` emits THE SPANNING WINDOWS by default:
+    at d3, every class with `la + lb + lP >= SPAN_MIN_L` or `la + lb >=
+    SPAN_MIN_LAB`, `(fg|8)` and every `(gg|*)` -- the classes whose
+    per-item form is at or near the stack bar (module docstring, THE
+    SPANNING WINDOWS). Never at d4, whose ladder stops at (ff|i)."""
+    n, la, lb, lP = _class(cls)
+    return n == 3 and (la + lb + lP >= SPAN_MIN_L or la + lb >= SPAN_MIN_LAB)
+
+
+def span_bra_slots(n_r_shared: int, n_tab: int) -> int:
+    """The bra records a window may span (`kernel_d2eri3.SPAN_BRA_SLOTS`,
+    2), cut to 1 where the shared tables of two would put the block's
+    static shared memory (`n_r_shared` doubles of towers beside them) over
+    `SPAN_SHARED_BYTES`."""
+    for slots in (2, 1):
+        if 8 * (n_r_shared + 3 * slots * n_tab) <= SPAN_SHARED_BYTES:
+            return slots
+    raise ValueError(f"the towers' {8 * n_r_shared} B and one bra record's "
+                     f"tables do not fit {SPAN_SHARED_BYTES} B of shared "
+                     "memory")
+
+
 def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
                         name: str | None = None,
-                        spherical: bool = False) -> Kernel:
+                        spherical: bool = False,
+                        span: bool | None = None,
+                        window: int | None = None,
+                        bra_slots: int | None = None,
+                        two_centre: bool = False) -> Kernel:
     """The order-`n` three-center derivative kernel of one class (module
     docstring). `cls` is a d3-or-higher `Target.ERI3` `Spec` or `(n, la,
     lb, lP)`. `spherical=True` reads `M` in real solid harmonics on all
     three indices (module docstring, THE SPHERICAL-GAMMA INPUT,
-    `ssd{n}eri3_`)."""
+    `ssd{n}eri3_`). `span` picks THE SPANNING WINDOWS: `None` (the
+    default) is `dneri3_span(cls)`, `True` / `False` force either form;
+    `window` (`SPAN_ITEMS`) and `bra_slots` (`span_bra_slots`) are the
+    windows' alone. `two_centre=True` is THE TWO-CENTRE FORM (opt-in, the
+    same name, parameters and scatter)."""
     n, la, lb, lP = _class(cls)
+    if span is None:
+        span = dneri3_span((n, la, lb, lP))
+    if not span and (window is not None or bra_slots is not None):
+        raise ValueError(f"{dneri3_name((n, la, lb, lP))}: `window` and "
+                         "`bra_slots` are the spanning windows' alone")
     name = name or dneri3_name((n, la, lb, lP), spherical=spherical)
     sg = SphericalGamma(name, la, lb, lP) if spherical else None
     Lab = la + lb
@@ -473,9 +603,21 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
     dag, order = dneri3_plan((n, la, lb, lP))
     fB = tables_fragment(la + n, lb + n, ef.AXIS_ARRAYS)
     n_tab = compact_extent(la + n, lb + n)
+    n_r = len(hermite_targets(Ln))
+    n_qa = len(ef.cartesians(lP)) * len(ef.cartesians(la))
+    n_slot = 1
+    if span:
+        window = SPAN_ITEMS if window is None else window
+        for what, v in (("window", window), ("bra_slots", bra_slots)):
+            if v is not None and (type(v) is not int or v < 1):
+                raise ValueError(f"{what} = {v!r} is not a positive int")
+        n_slot = span_slots(n_qa, window)
+        if bra_slots is None:
+            bra_slots = span_bra_slots(n_slot * n_r, n_tab)
 
     def index(i: Expr, j: Expr, t: Expr) -> Expr:
-        return compact_index(i, j, t, lb + n)
+        at = compact_index(i, j, t, lb + n)
+        return _iadd(Var(B_SLOT), at) if span else at
 
     fP = ef.center_tables_fragment(lP)
     cell, ib, ik = Var(CELL), Var(_BRA), Var(_KET)
@@ -487,6 +629,7 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
     width = Lab + n + 1  # one axis's operated factor, t <= a_d + b_d + n
     comps = components(n)
     n_comp = len(comps)
+    n_q = len(bra_components(n)) if two_centre else n_comp  # contracted
 
     def m_at(i: Expr, j: Expr) -> Index:
         return Index("M", (i, j, _iadd(Var("op"), Var("rq"))))
@@ -494,8 +637,10 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
     def per_q(q: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
         def u_of(t: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
             def r_at(tau: tuple[Expr, Expr, Expr]) -> Expr:
-                return Index(R_ARRAY, (ef.hermite_index(tuple(
-                    _iadd(t[d], tau[d]) for d in range(3))),))
+                h = ef.hermite_index(tuple(_iadd(t[d], tau[d])
+                                           for d in range(3)))
+                return Index(R_ARRAY, (_iadd(Var(R_SLOT), h) if span
+                                       else h,))
             return (*ef.rolled_center_sum(lP, q, r_at, "u", tag="c",
                                           arrays=AUX_TABLES),
                     Assign(Index(U_ARRAY, (ef.hermite_index(t),)), Var("u")))
@@ -527,7 +672,7 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
                     Note("Q[c] += wr SUM_t PROD_d F[w_d, d, t_d] U[t + up] "
                          "for every component c, its words and shift from "
                          "dn_ops"),
-                    _contracted(a, b, n, n_comp, width),
+                    _contracted(a, b, n, n_q, width),
                 ]
                 return tuple(out)
             return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
@@ -553,13 +698,18 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
     for d in range(3):
         bra_binds[Factor.pa(d).name_in_kernel] = Index("XPA", (ib, Lit(d)))
         bra_binds[Factor.pb(d).name_in_kernel] = Index("XPB", (ib, Lit(d)))
-    bra_body: tuple[Stmt, ...] = (
+    bra_head: tuple[Stmt, ...] = (
         Decl("ze", Scalar.F64, init=Index("zeta_ab", (ib,))),
         *(Decl(f"P{d}", Scalar.F64, init=Index("P", (ib, Lit(d))))
           for d in range(3)),
+    )
+    bra_weights: tuple[Stmt, ...] = (
         Decl("sb", Scalar.F64, init=Index("s_ab", (ib,))),
         Decl("ea2", Scalar.F64, init=_mul(Lit(2.0), Index("ea_bra", (ib,)))),
         Decl("eb2", Scalar.F64, init=_mul(Lit(2.0), Index("eb_ket", (ib,)))),
+    )
+    bra_body: tuple[Stmt, ...] = (
+        *bra_head, *bra_weights,
         Note(f"the undressed per-axis E^{{ij}}_t, i <= {la + n}, j <= "
              f"{lb + n}, COMPACT (kernel_gk.tables_fragment): {n} indices "
              f"above the class on each side, for the derivative rule "
@@ -567,8 +717,8 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
         *(Decl(nm, Scalar.F64, (Lit(n_tab),)) for nm in ef.AXIS_ARRAYS),
         Inline(fB, bra_binds),
     )
-    ket_body: tuple[Stmt, ...] = (
-        Decl("aq", Scalar.F64, init=Index("alpha", (ik,))),
+    aq = Decl("aq", Scalar.F64, init=Index("alpha", (ik,)))
+    pair_tower: tuple[Stmt, ...] = (
         *(Decl(nm, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
                                        Index("A", (ik, Lit(d)))))
           for d, nm in enumerate(PQ_PARAMS)),
@@ -579,15 +729,20 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
              f"{lP},0) at L + {n} = {Ln}, the targets no U reads dropped, "
              "each live one stored into R as it forms"),
         *tw,
+    )
+    aux_tables: tuple[Stmt, ...] = (
         Note("the aux record's single-center E, per axis: "
              "e_fragment.center_tables_fragment, inlined"),
         *(Decl(nm, Scalar.F64, (Lit(ef.center_table_extent(lP)),))
           for nm in AUX_TABLES),
         Inline(fP, aux_binds),
         Decl("w", Scalar.F64, init=_mul(Var("sb"), Index(S_AUX, (ik,)))),
+    )
+    item: tuple[Stmt, ...] = (
         *_cartesian_of("q", lP, Var(ITEM_Q), ("qx", "qy", "qz")),
         *per_q((Var("qx"), Var("qy"), Var("qz"))),
     )
+    ket_body = (aq, *pair_tower, *aux_tables, *item)
     differ: tuple[Stmt, ...] = ()
     if sg is not None:
         differ = sg.cell_decls()
@@ -607,11 +762,23 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
         cen = _c(Fn.DIV, Var(s), Lit(3))
         subs += [Index(ATOMS, (cen,)),
                  _c(Fn.SUB, Var(s), _mul(cen, Lit(3)))]
+    value: Expr = Index(Q_ARRAY, (ci,))
+    expand: tuple[Stmt, ...] = ()
+    if two_centre:
+        value = Var("e_v")
+        expand = (
+            Decl("e_v", Scalar.F64, init=Lit(0.0)),
+            For("e_k", Index(XPTR_TABLE, (ci,)),
+                Index(XPTR_TABLE, (_iadd(ci, Lit(1)),)), Lit(1), (
+                    Assign(Var("e_v"), _iadd(Var("e_v"), Index(Q_ARRAY, (
+                        Index(XIDX_TABLE, (Var("e_k"),)),)))),)),
+        )
     scatter = For("e", Call(Fn.THREAD_Y), Lit(9 ** n), Call(Fn.BLOCK_DIM_Y), (
         Decl("ci", Scalar.I32, init=Index(COMP_TABLE, (e,))),
         *digits,
+        *expand,
         AtomicAdd(Index("T", tuple(subs)), _mul(
-            Index(SIGN_TABLE, (ci,)), Index(Q_ARRAY, (ci,)))),
+            Index(SIGN_TABLE, (ci,)), value)),
     ))
     per_cell: tuple[Stmt, ...] = (
         Decl("b0", Scalar.I32, init=Index("ab_rec0", (cell,))),
@@ -625,24 +792,41 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
         *(Assign(Index(ATOMS, (Lit(d),)), Index(src, (cell,)))
           for d, src in enumerate(("atom_a", "atom_b", "atom_p"))),
         *differ,
+        Note(f"TWO-CENTRE FORM: Q holds the {n_q} components without an "
+             f"aux slot; the scatter forms each of the {n_comp} as the sum "
+             "of its dn_xidx terms, d/dC = -(d/dA + d/dB) on every aux "
+             "slot, the sign (-1)^(lP + m) unchanged")
+        if two_centre else
         Note(f"LOW-STACK, order {n}: {n_comp} components (sorted multisets "
              f"of {n} (centre, axis) slots) in the local Q; per item the "
              "bra tables, the tower into R, U, and per element the operated "
              "factors and every contraction as loops (kernel_d2eri3's "
              "low-stack form, the order raised)"),
         *((sg.mq_decl(),) if sg is not None else ()),
-        Decl(Q_ARRAY, Scalar.F64, (Lit(n_comp),)),
-        For("c0", Lit(0), Lit(n_comp), Lit(1),
+        Decl(Q_ARRAY, Scalar.F64, (Lit(n_q),)),
+        For("c0", Lit(0), Lit(n_q), Lit(1),
             (Assign(Index(Q_ARRAY, (Var("c0"),)), Lit(0.0)),)),
-        Decl(R_ARRAY, Scalar.F64, (Lit(len(hermite_targets(Ln))),)),
+        Decl(R_ARRAY, Scalar.F64, (Lit(n_slot * n_r),),
+             Space.SHARED if span else Space.LOCAL),
         Decl(U_ARRAY, Scalar.F64, (Lit(len(hermite_targets(Lab + n))),)),
         Decl(F_ARRAY, Scalar.F64, (Lit(len(_words(n)) * 3 * width),)),
-        Note(ITEM_NOTE),
-        *_items(len(ef.cartesians(lP)), len(ef.cartesians(la)),
-                (*bra_body, *ket_body)),
+        *((Note(SPAN_NOTE),
+           Decl(SPAN_TABLES, Scalar.F64, (Lit(3 * bra_slots * n_tab),),
+                Space.SHARED),
+           *_span_pairs(n_qa, len(ef.cartesians(la)), window, n_r,
+                        bra_slots, n_tab, _span_tables(la + n, lb + n),
+                        (*bra_head, aq, *_slotted(pair_tower)),
+                        (*bra_weights,
+                         *((aq,) if ef.HALF_INV_ZETA in fP.binds else ()),
+                         *aux_tables),
+                        _spanned(item, bra_slots * n_tab)))
+          if span else
+          (Note(ITEM_NOTE),
+           *_items(len(ef.cartesians(lP)), len(ef.cartesians(la)),
+                   (*bra_body, *ket_body)))),
         Note("the lanes' partial sums, summed over the warp; every lane "
              "holds the totals"),
-        For("c0", Lit(0), Lit(n_comp), Lit(1), (
+        For("c0", Lit(0), Lit(n_q), Lit(1), (
             WarpReduce(Index(Q_ARRAY, (Var("c0"),)),
                        Index(Q_ARRAY, (Var("c0"),))),)),
         Note(f"T += (-1)^(lP + m) Q[c] at every ordered slot tuple e of the "
@@ -664,5 +848,5 @@ def build_dneri3_kernel(cls: Spec | tuple[int, int, int, int], *,
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
     return Kernel(name, _params(n), body,
-                  consts=(*_tables(n, lP, sg is not None),
+                  consts=(*_tables(n, lP, sg is not None, two_centre),
                           *(sg.consts() if sg is not None else ())))

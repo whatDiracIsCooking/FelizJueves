@@ -419,12 +419,15 @@ for CUDA, `.hip` for HIP):
   AUXMAX` for both (`hessian.kernel_dneri3`), split as `--hess-eri3-l` is:
   `d3eri3_{la}{lb}{lP}` / `d4eri3_{la}{lb}{lP}` (`SUM_mnP Gam_mnP
   d^n(mn|P)/dR...dR` over the three centres, `Target.ERI3` at d3 / d4, the
-  low-stack form, its only one) for every `la <= lb <= LMAX`, `lP <=
-  AUXMAX` (1 and 2 when bare or AUXMAX omitted: 9 units each). Accepted
-  0..`DN_ERI3_L_MAX` = 3 and 0..`DN_ERI3_AUX_L_MAX` = 6 (every class
-  through (ff|i) compiled by nvcc and hipcc; interpreted against the host only at low
-  L, test/test_kernel_dneri3.py); above either it is a 2, and
-  `--dn-eri3-aux-l` with neither order is a 2. It ADDS units beside the J
+  low-stack form, from `dneri3_span` over spanning windows) for every `la
+  <= lb <= LMAX`, `lP <= AUXMAX` (1 and 2 when bare or AUXMAX omitted: 9
+  units each). Accepted at d3 0..`DN_ERI3_L_MAX` = 4 and
+  0..`DN_ERI3_AUX_L_MAX` = 8 (every class through (gg|8) compiled by nvcc
+  and hipcc, FJ#789), at d4 0..`D4_ERI3_L_MAX` = 3 and
+  0..`D4_ERI3_AUX_L_MAX` = 6 (through (ff|i)); interpreted against the
+  host only at low L, test/test_kernel_dneri3.py. Above either it is a 2
+  (the aux limit checked against each order given), and `--dn-eri3-aux-l`
+  with neither order is a 2. It ADDS units beside the J
   ladders and is NEVER in the no-flag default nor in KERNEL_GEN_CMD.
 
 - the FULLY SPHERICAL (mn|P) derivative twins, `--eri3-deriv-spherical`
@@ -902,8 +905,10 @@ HESS_ERI3_L_MAX = 3  # orbital l: kernel_d2eri3 is validated through f (#694)
 HESS_ERI3_AUX_L_MAX = 6  # aux l: validated through i (#694)
 DEFAULT_DN_ERI3_L = 1  # `--d3-eri3-l` / `--d4-eri3-l` bare: orbital l <= 1
 DEFAULT_DN_ERI3_AUX_L = 2  # `--dn-eri3-aux-l` bare or omitted: aux l <= 2
-DN_ERI3_L_MAX = 3  # orbital l: kernel_dneri3 is compiled through f
-DN_ERI3_AUX_L_MAX = 6  # aux l: compiled through i
+DN_ERI3_L_MAX = 4  # d3 orbital l: kernel_dneri3 is compiled through g (FJ#789)
+DN_ERI3_AUX_L_MAX = 8  # d3 aux l: compiled through l = 8 (FJ#789)
+D4_ERI3_L_MAX = 3  # d4 orbital l: compiled through f
+D4_ERI3_AUX_L_MAX = 6  # d4 aux l: compiled through i
 DEFAULT_HGP_ONE_E_L = 1  # `--hgp-one-e-l` given bare: (ss) (sp) (pp), 12 units
 HGP_ONE_E_L_MAX = 1  # kernel_hgp.L_MAX: built and checked for s and p only
 # `--hgp-one-e-l`'s targets: the quadrupole is `--hgp-mu-l`'s alone
@@ -1651,18 +1656,27 @@ def generate_hess_eri3(backend: str, arch: Arch, out: Path, lmax: int,
 # ---------------------------------------------------------------------------
 
 
+def dn_eri3_limits(order: int) -> tuple[int, int]:
+    """The order-`order` ladder's orbital and aux limits: `DN_ERI3_L_MAX`
+    and `DN_ERI3_AUX_L_MAX` at d3, `D4_ERI3_L_MAX` and `D4_ERI3_AUX_L_MAX`
+    at d4."""
+    return ((DN_ERI3_L_MAX, DN_ERI3_AUX_L_MAX) if order == 3
+            else (D4_ERI3_L_MAX, D4_ERI3_AUX_L_MAX))
+
+
 def dn_eri3_classes(lmax: int, aux_lmax: int = DEFAULT_DN_ERI3_AUX_L,
                     order: int = 3) -> list[tuple[int, int, int]]:
     """Every three-center class `(la, lb, lP)`, `la <= lb <= lmax`, `lP <=
-    aux_lmax`, over `0..DN_ERI3_L_MAX` and `0..DN_ERI3_AUX_L_MAX`, for the
+    aux_lmax`, over the order's limits (`dn_eri3_limits`), for the
     order-`order` ladder (`--d3-eri3-l` / `--d4-eri3-l`)."""
     flag = f"--d{order}-eri3-l"
-    if type(lmax) is not int or not 0 <= lmax <= DN_ERI3_L_MAX:
-        raise ValueError(f"{flag} {lmax!r} is outside 0..{DN_ERI3_L_MAX}")
+    l_max, aux_max = dn_eri3_limits(order)
+    if type(lmax) is not int or not 0 <= lmax <= l_max:
+        raise ValueError(f"{flag} {lmax!r} is outside 0..{l_max}")
     if (type(aux_lmax) is not int
-            or not 0 <= aux_lmax <= DN_ERI3_AUX_L_MAX):
+            or not 0 <= aux_lmax <= aux_max):
         raise ValueError(f"--dn-eri3-aux-l {aux_lmax!r} is outside "
-                         f"0..{DN_ERI3_AUX_L_MAX}")
+                         f"0..{aux_max} at d{order}")
     r, x = range(lmax + 1), range(aux_lmax + 1)
     return [(a, b, p) for a in r for b in r for p in x if a <= b]
 
@@ -2840,22 +2854,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     for order in (3, 4):
         v = getattr(args, f"d{order}_eri3_l")
-        if v is not None and not 0 <= v <= DN_ERI3_L_MAX:
+        l_max, aux_max = dn_eri3_limits(order)
+        if v is not None and not 0 <= v <= l_max:
             print(f"emit: --d{order}-eri3-l {v} is outside "
-                  f"0..{DN_ERI3_L_MAX}: the three-center DF derivative "
-                  "kernels are compiled through orbital f only",
+                  f"0..{l_max}: the three-center DF d{order} kernels are "
+                  f"compiled through orbital l = {l_max} only",
                   file=sys.stderr)
+            return 2
+        if (v is not None and args.dn_eri3_aux_l is not None
+                and not 0 <= args.dn_eri3_aux_l <= aux_max):
+            print(f"emit: --dn-eri3-aux-l {args.dn_eri3_aux_l} is outside "
+                  f"0..{aux_max} at d{order}: the three-center DF "
+                  f"d{order} kernels are compiled through aux l = "
+                  f"{aux_max} only", file=sys.stderr)
             return 2
     if (args.dn_eri3_aux_l is not None and args.d3_eri3_l is None
             and args.d4_eri3_l is None):
         print("emit: --dn-eri3-aux-l needs --d3-eri3-l or --d4-eri3-l (the "
               "orbital limit)", file=sys.stderr)
-        return 2
-    if (args.dn_eri3_aux_l is not None
-            and not 0 <= args.dn_eri3_aux_l <= DN_ERI3_AUX_L_MAX):
-        print(f"emit: --dn-eri3-aux-l {args.dn_eri3_aux_l} is outside "
-              f"0..{DN_ERI3_AUX_L_MAX}: the three-center DF derivative "
-              "kernels are compiled through aux i only", file=sys.stderr)
         return 2
     if args.eri_spherical and args.eri_l is None:
         print("emit: --eri-spherical needs --eri-l (the ladder whose units "
