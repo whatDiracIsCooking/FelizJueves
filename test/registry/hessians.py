@@ -32,9 +32,10 @@ CASES = [
             cards=dict.fromkeys(BOTH, range(13))),
     # d3eri3 / d4eri3, the (mn|P) third and fourth derivatives
     # (kernel_dneri3, low-stack only): interpreted against the host through
-    # la + lb + lP = 3 (d3) and 2 (d4), compiled through (ff|i) by nvcc and
-    # hipcc; no device test.
-    *ladder("mmd", "eri3", 3, compile=range(13), interpreted=range(4)),
+    # la + lb + lP = 3 (d3) and 2 (d4), and d3 at (sg|s) (FJ#789), compiled
+    # through (gg|8) (d3, FJ#789) and (ff|i) (d4) by nvcc and hipcc; no
+    # device test.
+    *ladder("mmd", "eri3", 3, compile=range(17), interpreted=range(5)),
     *ladder("mmd", "eri3", 4, compile=range(13), interpreted=range(3)),
     # kx1 / kxc (#689), the exchange derivative matrix at d1: interpreted
     # through (dd|dd) and at three f classes, compiled at the goldens and

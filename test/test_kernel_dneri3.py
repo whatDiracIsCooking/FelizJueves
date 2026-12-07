@@ -24,9 +24,16 @@ and off-diagonal la == lb pairs, contracted shells). `L` for the tier cut
 is `la + lb + lP + n`, the Hermite order the derivative reaches; at most
 `FAST_L_MAX` is fast. Interpreted: every class with `la + lb + lP <= 3`
 at d3 and `<= 2` at d4 (the interpreter costs seconds to a minute a class
-there, the host as much again); above that the kernel is the same rolled
-text with larger loop bounds, compiled (test/test_emit_dneri3.py) but not
-interpreted.
+there, the host as much again), and `d3eri3_040`, the cheapest class the
+g ladder added (FJ#789: 13 s interpreted); above that the kernel is the
+same rolled text with larger loop bounds, compiled
+(test/test_emit_dneri3.py) but not interpreted.
+
+THE SPANNING WINDOWS (`span=True`, the default from `dneri3_span`): the
+per-item form BITWISE, forced at low classes over contracted shells, with
+windows that straddle record pairs and bra records (kernel_d2eri3's #1346
+check, the order raised). THE TWO-CENTRE FORM (`two_centre=True`): against
+the host at the bar above, with the same invariance and symmetry checks.
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from df_grad_launch import run_dneri3
+from test_kernel_d2_df_ladder import _contracted_bases
 from test_kernel_geri3 import AUX, BASIS, CLASSES, NUCLEI, _cells, _gam, _id
 from tiers import by_l
 
@@ -42,18 +50,34 @@ from felizjueves.hessian.kernel_dneri3 import (
     COMP_TABLE,
     OPS_TABLE,
     SIGN_TABLE,
+    SPAN_SHARED_BYTES,
     WP_TABLE,
     WQ_TABLE,
+    XIDX_TABLE,
+    XPTR_TABLE,
     ZEROED_T,
+    bra_components,
     build_dneri3_kernel,
     components,
     dneri3_name,
     dneri3_plan,
+    dneri3_span,
     dneri3_spec,
+    expansion,
     launch_shape,
+    span_bra_slots,
 )
 from felizjueves.hessian.kernel_h1e import ATOMIC_REASON
-from felizjueves.ir import AtomicAdd, Intent, Note, Raw, WarpReduce, walk
+from felizjueves.ir import (
+    AtomicAdd,
+    Decl,
+    Intent,
+    Note,
+    Raw,
+    Space,
+    WarpReduce,
+    walk,
+)
 from felizjueves.reference.boys import boys
 from felizjueves.reference.pq import pq
 from felizjueves.spec import Engine, Operator, Spec, Target
@@ -76,13 +100,19 @@ def _cid(nc) -> str:
 
 CASES = [by_l((n, c), sum(c) + n, id=_cid((n, c)))
          for n in (3, 4) for c in CLASSES if sum(c) <= SCOPE[n]]
+G_CASE = (3, (0, 4, 0))  # the g ladder's cheapest class (FJ#789)
+CASES.append(by_l(G_CASE, 7, id=_cid(G_CASE)))
 
 
 @pytest.mark.parametrize("case", CASES)
 def test_one_launch_over_the_class_is_the_host_derivative(case) -> None:
-    n, cls = case
+    _against_the_host(*case)
+
+
+def _against_the_host(n, cls, **form) -> None:
     Gam = _gam(BASIS, AUX)
-    T, ran = run_dneri3(BASIS, AUX, NUCLEI, Gam, n, boys=boys, classes={cls})
+    T, ran = run_dneri3(BASIS, AUX, NUCLEI, Gam, n, boys=boys, classes={cls},
+                        **form)
     assert ran == (cls,)
     cells = _cells(BASIS, AUX, cls)
     want = np.array(host_dneri3.eri3_derivative(BASIS, AUX, Gam, NUCLEI, n,
@@ -90,7 +120,7 @@ def test_one_launch_over_the_class_is_the_host_derivative(case) -> None:
     twin = np.array(host_dneri3.eri3_derivative(
         BASIS, AUX, Gam, NUCLEI, n, pq=pq, cells=cells, absolute=True))
     scale = float(twin.max())
-    _close(T, want, scale, f"d{n}eri3 {cls}")
+    _close(T, want, scale, f"d{n}eri3 {cls} {form}")
     # Three centres, each differentiated on its own: invariance is a check.
     for slot in range(n):
         assert np.abs(T.sum(axis=2 * slot)).max() <= TOL * scale
@@ -123,6 +153,99 @@ def test_t_is_added_to_not_overwritten() -> None:
     want, _ = run_dneri3(BASIS, AUX, NUCLEI, Gam, 3, boys=boys,
                          classes={(0, 0, 0)})
     assert np.abs(T - (T0 + want)).max() <= 8 * EPS * np.abs(T0).max()
+
+
+# --- the two-centre form ----------------------------------------------------
+
+
+@pytest.mark.parametrize("cls", [by_l(c, sum(c) + 3, id=f"d3-{_id(c)}")
+                                 for c in ((0, 0, 0), (0, 1, 1), (1, 1, 1),
+                                           (1, 2, 0))])
+def test_the_two_centre_form_is_the_host_derivative(cls) -> None:
+    """56 components contracted, the 109 with an aux slot formed per cell
+    by d/dC = -(d/dA + d/dB): the host at the same bar, the same
+    invariance and symmetry (exact here by construction)."""
+    _against_the_host(3, cls, two_centre=True)
+
+
+def test_the_two_centre_tables() -> None:
+    for n in (3, 4):
+        bra = bra_components(n)
+        assert len(bra) == {3: 56, 4: 126}[n]
+        comps = components(n)
+        ex = expansion(n)
+        for comp, terms in zip(comps, ex, strict=True):
+            m = sum(c == 2 for c, _ in comp)
+            assert len(terms) == 2 ** m
+            if m == 0:
+                assert terms == (bra.index(comp),)
+    k = build_dneri3_kernel((3, 1, 1, 1), two_centre=True)
+    t = {c.name: c.values for c in k.consts}
+    assert len(t[OPS_TABLE]) == 6 * 56 and len(t[XPTR_TABLE]) == 166
+    assert len(t[XIDX_TABLE]) == t[XPTR_TABLE][-1] == sum(
+        map(len, expansion(3)))
+    plain = build_dneri3_kernel((3, 1, 1, 1))
+    assert k.name == plain.name and k.params == plain.params
+    q = [s for s in walk(k.body) if isinstance(s, Decl) and s.name == "Q"]
+    assert [d.shape[0].value for d in q] == [56]
+
+
+# --- the spanning windows ---------------------------------------------------
+
+
+def test_the_spanning_windows_are_the_classes_at_the_bar() -> None:
+    """`dneri3_span`: at d3 the classes whose per-item form passes or nears
+    41,120 B of sm_86 stack (module docstring), never at d4."""
+    spans = {(a, b, p) for a in range(5) for b in range(a, 5)
+             for p in range(9) if dneri3_span((3, a, b, p))}
+    assert spans == {(3, 4, 8), *((4, 4, p) for p in range(9))}
+    assert not any(dneri3_span((4, a, b, p)) for a in range(4)
+                   for b in range(a, 4) for p in range(7))
+    k = build_dneri3_kernel((3, 4, 4, 8))
+    shared = {s.name: s for s in walk(k.body)
+              if isinstance(s, Decl) and s.space is Space.SHARED}
+    assert set(shared) == {"R", "Es"}
+    size = sum(int(d.shape[0].value) for d in shared.values())
+    assert 8 * size <= SPAN_SHARED_BYTES
+    assert span_bra_slots(2 * 1540, 512) == 1
+    assert span_bra_slots(2 * 364, 512) == 2
+    plain = build_dneri3_kernel((3, 0, 1, 1))
+    assert not any(isinstance(s, Decl) and s.space is Space.SHARED
+                   for s in walk(plain.body))
+    for kw, match in ((dict(window=32), "spanning windows' alone"),
+                      (dict(span=False, bra_slots=1),
+                       "spanning windows' alone"),
+                      (dict(span=True, window=0), "positive int"),
+                      (dict(span=True, bra_slots=0), "positive int")):
+        with pytest.raises(ValueError, match=match):
+            build_dneri3_kernel((3, 0, 1, 1), **kw)
+
+
+@pytest.mark.parametrize("case", [
+    by_l(((0, 1, 1), 4, {}), 5, id="d3-011-contracted-4lanes"),
+    by_l(((0, 1, 1), 4, dict(window=7, bra_slots=1)), 5,
+         id="d3-011-window-7-one-bra-slot"),
+    by_l(((1, 1, 0), 2, dict(window=8, bra_slots=2)), 5,
+         id="d3-110-contracted-2lanes"),
+    by_l(((0, 1, 1), 4, dict(two_centre=True, window=5)), 5,
+         id="d3-011-two-centre-window-5")])
+def test_the_spanning_windows_are_the_per_item_form_bitwise(case) -> None:
+    """Windows that straddle record pairs and bra records, or are cut at a
+    bra slot's end, at warp widths that do and do not divide them: the
+    same statements, items and order as the per-item form, so BITWISE
+    (kernel_d2eri3's #1346 check)."""
+    cls, lanes, kw = case
+    basis, aux = _contracted_bases(cls)
+    Gam = np.random.default_rng(5).standard_normal(
+        (basis.n_ao, basis.n_ao, aux.n_ao))
+    tc = {"two_centre": kw["two_centre"]} if "two_centre" in kw else {}
+    item, _ = run_dneri3(basis, aux, NUCLEI, Gam, 3, boys=boys,
+                         classes={cls}, lanes=lanes, span=False, **tc)
+    span, ran = run_dneri3(basis, aux, NUCLEI, Gam, 3, boys=boys,
+                           classes={cls}, lanes=lanes, span=True, **kw)
+    assert ran == (cls,)
+    assert np.abs(item).max() > 0
+    assert np.array_equal(item, span), cls
 
 
 # --- the kernel's shape -------------------------------------------------------

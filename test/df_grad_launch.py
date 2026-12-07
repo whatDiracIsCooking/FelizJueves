@@ -382,11 +382,13 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
 
 def run_dneri3(basis, aux, nuclei, Gam, order: int, *, boys,
                classes: Iterable | None = None, lanes: int = 4,
-               T: np.ndarray | None = None, spherical: bool = False):
+               T: np.ndarray | None = None, spherical: bool = False,
+               **form):
     """The order-`order` (3, 4) `(mn|P)` kernels (`hessian.kernel_dneri3`)
     on `geri3`'s arrays, into `T[n_atom, 3] * order`, one warp of `lanes`
     per cell; `classes` are `(la, lb, lP)` triples. `spherical=True` runs
-    `ssd{order}eri3_`, `Gam` spherical on all three indices."""
+    `ssd{order}eri3_`, `Gam` spherical on all three indices; `form` goes to
+    `build_dneri3_kernel` (`span`, `window`, `bra_slots`)."""
     want = None if classes is None else set(classes)
     n = len(nuclei)
     T = np.zeros((n, 3) * order) if T is None else T
@@ -396,7 +398,8 @@ def run_dneri3(basis, aux, nuclei, Gam, order: int, *, boys,
         if want is not None and c not in want:
             continue
         grid, block = dneri3_shape(cls.n_cell, lanes)
-        kernel = build_dneri3_kernel((order, *c), spherical=spherical)
+        kernel = build_dneri3_kernel((order, *c), spherical=spherical,
+                                     **form)
         arrs = eri3_arrays(cls, basis, aux, nuclei)
         n_ao, n_aux = basis.n_ao, aux.n_ao
         if spherical:

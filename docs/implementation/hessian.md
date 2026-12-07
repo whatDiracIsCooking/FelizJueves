@@ -1427,17 +1427,36 @@ FRAMES, RECORDED, NOT GATED (nvcc 13.0, `sm_86`, `-Xptxas -v`, 2026-11-30):
 d3 (ss|s) 4,288 B (88 B spill), (dd|f) 16,128 B, (ff|i) 31,344 B; d4
 (ss|s) 9,928 B, (dd|f) 30,656 B, (ff|i) 50,608 B (27 KB spill), each in
 <= 6.1 s of nvcc. Above (ss|s) the excess is the straight-line tower at
-`L + n` spilling, as it is `d2eri3_`'s at (ff|i) (24,544 B); the opt-in
-compact / warp-shared / spanning forms of `d2eri3_` are not carried over.
+`L + n` spilling, as it is `d2eri3_`'s at (ff|i) (24,544 B).
+
+THE SPANNING WINDOWS (FJ#789, the default by `dneri3_span`): `d2eri3_`'s
+#1346 windows with the order raised -- the bra tables and towers `R` in
+shared memory a window, bitwise the per-item form. On the d3 ladder to
+(gg|8) the per-item `ssd3eri3_` (device-linked, nvcc 13.0, `sm_86`,
+2026-12-07) passed FreeBreakfast's 41,120 B stack bar at (fg|8), 41,792 B,
+and (gg|1..8), 43,824 to 52,128 B; (gg|s) is 39,888 B and every other
+class at most 39,872 B ((fg|7)). Those ten classes span: (fg|8) 16,688 B,
+(gg|7) 17,296 B, (gg|8) 19,424 B, with one bra slot where two would pass
+CUDA's 48 KiB of static shared memory ((gg|8): 36,928 B). `d3eri3_040`
+is interpreted against the host; the spanned form bitwise the per-item one
+at low classes.
+
+THE TWO-CENTRE FORM (FJ#789, opt-in `two_centre=True`): the 56 components
+with no aux slot contracted, the other 109 formed per cell in the scatter
+by `d/dC = -(d/dA + d/dB)` (`expansion`, CSR in `dn_xptr` / `dn_xidx`);
+the parameters, scatter and `T` unchanged. Interpreted against the host at
+(ss|s), (sp|p), (pp|p), (pd|s). FreeBreakfast's probe (#2795) measured a
+hand-patched (ff|g) at 0.52x; FreeBreakfast chooses per class.
 
 ### The generator
 
 `--d3-eri3-l [LMAX]` and `--d4-eri3-l [LMAX]` with `--dn-eri3-aux-l
 AUXMAX` for both (`emit.__main__.dn_eri3_classes`, `generate_dn_eri3`):
 `la <= lb <= LMAX`, `lP <= AUXMAX`, 1 and 2 bare (9 units an order),
-accepted 0..3 and 0..6, a 2 above either and for the aux flag with
+accepted 0..4 and 0..8 at d3 (FJ#789) and 0..3 and 0..6 at d4, a 2 above
+either (the aux limit against each order given) and for the aux flag with
 neither order; never in the bare default nor in `KERNEL_GEN_CMD`. Goldens
-`test/golden/{cuda,hip}/d{3,4}eri3_000.*`; the other 138 units per backend
+`test/golden/{cuda,hip}/d{3,4}eri3_000.*`; the other 203 units per backend
 pinned by digest (`test/golden/dneri3_digests.json`,
 `test_emit_dneri3.py`).
 
@@ -1449,8 +1468,11 @@ pinned by digest (`test/golden/dneri3_digests.json`,
   off-diagonal `la == lb` pairs, contracted shells), within 16 eps of the
   twin (measured <= 0.14 eps at d3, <= 0.29 eps at d4), plus invariance in every slot, symmetry, the warp width and `T`
   added to; L = `la + lb + lP + n` above 4 is `slow`;
-- nvcc 13.0 (`sm_86`): all 140 units, #92's warning filter;
+- nvcc 13.0 (`sm_86`): all 140 units through (ff|i), #92's warning filter;
 - hipcc (`gfx1200`): all 140 units, the same filter;
+- FJ#789: all 135 d3 `ssd3eri3_` classes through (gg|8), each alone, by
+  nvcc 13.0 (`sm_86`, `-rdc`, device-linked) and clang 23 `-x hip`
+  (`gfx1200`), every one under 300 s;
 - no card; no clock.
 
 ### What is not done
@@ -1460,8 +1482,8 @@ pinned by digest (`test/golden/dneri3_digests.json`,
   interpreter and the pure-Python host cost minutes a class there;
 - no other target at d3 / d4 (the metric `(P|Q)` is the DF-J piece
   still missing), no HGP or Rys twin, no assembled DF-J anharmonic term;
-- the `d2eri3_` opt-in forms (warp-shared tower, spanning windows) for
-  the tower's frame at high L; no screen; Cartesian arithmetic (the
+- the warp-shared tower for the frame at high L (the spanning windows
+  are carried, above); no screen; Cartesian arithmetic (the
   spherical-Gamma input `ssd{3,4}eri3_` is in "The three-center DF
   Hessian" above).
 

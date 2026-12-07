@@ -482,6 +482,18 @@ backend (`test_emit_dneri3.py`). **nvcc 13.0 (`sm_86`) and hipcc (`gfx1200`)
 compiled all 140 units** (2026-11-30, a device-less container): frames RECORDED, NOT
 GATED, d3 4,288 B at (ss|s) to 31,344 B at (ff|i), d4 9,928 B to 50,608
 B (the `L + n` tower's spill above (ss|s)). No device test, no card, no clock.
+**The d3 ladder reaches (gg|8) (FJ#789, 2026-12-07)**: `--d3-eri3-l` 0..4,
+`--dn-eri3-aux-l` 0..8 at d3 (d4 stays 0..3 / 0..6), 135 d3 classes, every
+one compiled alone by nvcc 13.0 (`sm_86`) and clang 23 `-x hip`
+(`gfx1200`) as its `ssd3eri3_` twin, all under 300 s. The per-item form
+passed FreeBreakfast's 41,120 B stack bar at (fg|8) and (gg|1..8), so
+those and (gg|s) take `kernel_d2eri3`'s spanning windows by default
+(`dneri3_span`; bitwise the per-item form, interpreted): (gg|8) 52,128 ->
+19,424 B, 36,928 B of static shared. `d3eri3_040` interpreted against the
+host. THE TWO-CENTRE FORM (`two_centre=True`, opt-in: 56 components
+contracted, the 109 with an aux slot formed in the scatter by translational
+invariance) interpreted against the host at four classes; on no card,
+untimed here.
 **The d2, d3 and d4 `(mn|P)` kernels have a FULLY SPHERICAL-GAMMA twin,
 `ssd2eri3_` / `ssd3eri3_` / `ssd4eri3_`, interpreted against the Cartesian
 kernels and compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30), on no card** (`hessian.md`, "The spherical-Gamma

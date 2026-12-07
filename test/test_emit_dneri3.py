@@ -1,18 +1,20 @@
 """The three-center DF third- and fourth-derivative kernels emitted for both
 vendors: golden texts at (ss|s), digests for every other class of the two
-ladders through (ff|i), the `--d3-eri3-l` / `--d4-eri3-l` ladders, and a
-compile of each through nvcc (sm_86) and hipcc (gfx1200).
+ladders, d3 through (gg|8) and d4 through (ff|i), the `--d3-eri3-l` /
+`--d4-eri3-l` ladders, and a compile of each through nvcc (sm_86) and
+hipcc (gfx1200).
 
 THE LADDERS. `python -m felizjueves.emit --d3-eri3-l [LMAX] [--d4-eri3-l
 [LMAX]] [--dn-eri3-aux-l AUXMAX]` writes `d3eri3_{la}{lb}{lP}` /
 `d4eri3_{la}{lb}{lP}` (`hessian.kernel_dneri3`, the low-stack form, its only
 one) for every `la <= lb <= LMAX`, `lP <= AUXMAX` (1 and 2 when bare or
-AUXMAX omitted: 9 units an order). It accepts LMAX 0..3 and AUXMAX 0..6,
-exits 2 above either and for `--dn-eri3-aux-l` with neither order, is NEVER
-in the bare default and is not in KERNEL_GEN_CMD.
+AUXMAX omitted: 9 units an order). It accepts LMAX 0..4 and AUXMAX 0..8 at
+d3 (FJ#789), 0..3 and 0..6 at d4, exits 2 above either (the aux limit
+checked against each order given) and for `--dn-eri3-aux-l` with neither
+order, is NEVER in the bare default and is not in KERNEL_GEN_CMD.
 
 THE GOLDENS are `test/golden/{cuda,hip}/d{3,4}eri3_000.{cu,hip}`; every
-other class of the two ladders (70 an order) is pinned by its byte count
+other class of the two ladders (135 at d3, 70 at d4) is pinned by its byte count
 and sha256 in `test/golden/dneri3_digests.json`. Regenerate (and review the
 diff) with
 
@@ -22,7 +24,8 @@ THE COMPILE is test_emit_grad.py's: each unit alone (`-c`), the kernel
 tier's flags, FAILING on a warning located in the generated unit (#92).
 Needs a compiler, never a card. nvcc 13.0 (sm_86) compiled every ladder
 unit of both orders on 2026-11-30 in a device-less container, and hipcc
-(gfx1200) all 140 the same day.
+(gfx1200) all 140 the same day; the d3 ladder's 65 classes past (ff|i)
+(FJ#789) by both on 2026-12-07, each alone, the slowest in seconds.
 """
 
 from __future__ import annotations
@@ -41,9 +44,10 @@ from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel, dneri3_name
 from felizjueves.ir import Raw, walk
 
 ORDERS = (3, 4)
-LADDER = emit_cli.dn_eri3_classes(3, 6)
+LADDERS = {n: emit_cli.dn_eri3_classes(*emit_cli.dn_eri3_limits(n), n)
+           for n in ORDERS}
 BARE = emit_cli.dn_eri3_classes(emit_cli.DEFAULT_DN_ERI3_L)
-CASES = [(n, c) for n in ORDERS for c in LADDER]
+CASES = [(n, c) for n in ORDERS for c in LADDERS[n]]
 FILES = [(n, (0, 0, 0)) for n in ORDERS]  # pinned as text, the rest digests
 DIGESTS = GOLDEN / "dneri3_digests.json"
 
@@ -102,21 +106,29 @@ def _no_tier_env(monkeypatch):
 
 
 def test_the_ladder_is_every_class_through_lmax() -> None:
-    assert len(LADDER) == 70 and len(BARE) == 9
-    assert emit_cli.DEFAULT_DN_ERI3_L == 1 and emit_cli.DN_ERI3_L_MAX == 3
+    assert len(LADDERS[3]) == 135 and len(LADDERS[4]) == 70
+    assert len(BARE) == 9
+    assert emit_cli.DEFAULT_DN_ERI3_L == 1 and emit_cli.DN_ERI3_L_MAX == 4
     assert (emit_cli.DEFAULT_DN_ERI3_AUX_L == 2
-            and emit_cli.DN_ERI3_AUX_L_MAX == 6)
+            and emit_cli.DN_ERI3_AUX_L_MAX == 8)
+    assert emit_cli.dn_eri3_limits(4) == (3, 6)
     assert emit_cli.dn_eri3_classes(0, 0) == [(0, 0, 0)]
-    # the d2 ladder's classes
-    assert LADDER == emit_cli.hess_eri3_classes(3, 6)
+    # d4: the d2 ladder's classes
+    assert LADDERS[4] == emit_cli.hess_eri3_classes(3, 6)
 
 
-def test_the_ladder_refuses_above_f_and_i() -> None:
+def test_the_ladder_refuses_above_its_limits() -> None:
     for bad in (-1, 4, 1.0, True):
         with pytest.raises(ValueError, match=r"--d4-eri3-l .* 0\.\.3"):
             emit_cli.dn_eri3_classes(bad, order=4)
+    for bad in (-1, 5, 1.0, True):
+        with pytest.raises(ValueError, match=r"--d3-eri3-l .* 0\.\.4"):
+            emit_cli.dn_eri3_classes(bad)
     for bad in (-1, 7, 1.0, True):
         with pytest.raises(ValueError, match=r"--dn-eri3-aux-l .* 0\.\.6"):
+            emit_cli.dn_eri3_classes(1, bad, order=4)
+    for bad in (-1, 9, 1.0, True):
+        with pytest.raises(ValueError, match=r"--dn-eri3-aux-l .* 0\.\.8"):
             emit_cli.dn_eri3_classes(1, bad)
 
 
@@ -204,9 +216,11 @@ def test_kernel_gen_cmd_asks_for_no_derivative_unit() -> None:
 
 
 @pytest.mark.parametrize("argv", [
-    ["--d3-eri3-l", "4"],
+    ["--d3-eri3-l", "5"],
     ["--d4-eri3-l", "4"],
-    ["--d3-eri3-l", "1", "--dn-eri3-aux-l", "7"],
+    ["--d3-eri3-l", "1", "--dn-eri3-aux-l", "9"],
+    ["--d4-eri3-l", "1", "--dn-eri3-aux-l", "7"],
+    ["--d3-eri3-l", "4", "--d4-eri3-l", "1", "--dn-eri3-aux-l", "8"],
     ["--dn-eri3-aux-l", "1"],
     ["--d3-eri3-l", "-1"],
     ["--d4-eri3-l", "x"],
