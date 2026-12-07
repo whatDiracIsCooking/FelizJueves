@@ -29,7 +29,10 @@ among them, at one, two and three densities, BITWISE each density alone;
 `ssxeri3_`
 the same, also over a strict aux block with the rest of `X` NaN;
 `ssd2eri3_` every class at `la + lb + lP <= 3` and the `compact`,
-`shared` and `span` variants at one d class; `ssd3eri3_` at `la + lb + lP
+`shared` and `span` variants at one d class, and its several densities'
+form (`_d3`) at four classes and one, two and three densities, and in
+every variant at two, each density alone to the bound (not bitwise:
+`kernel_d2eri3`'s SEVERAL DENSITIES); `ssd3eri3_` at `la + lb + lP
 <= 3` and `ssd4eri3_` at `<= 2`, where the interpreter is affordable
 (test_kernel_dneri3.py's scope). `L` for the tier cut is `la + lb + lP +
 n`.
@@ -393,3 +396,84 @@ def test_several_densities_shape() -> None:
             build_geri3_kernel((1, 1, 1), max_dens=2, **args)
     with pytest.raises(ValueError, match="at least 1"):
         build_geri3_kernel((1, 1, 1), spherical=True, max_dens=0)
+
+
+# --- d2, several densities: ssd2eri3_..._d{max_dens} --------------------------
+
+D2_DENS_CLASSES = [(0, 0, 0), (1, 1, 0), (0, 2, 1), (1, 1, 1)]
+
+
+def _each_alone(cls, gs, got, what: str, **form) -> None:
+    """Each density's slab of a several-density launch against the
+    one-density spherical kernel over that density alone, in the same
+    form, to the module's bound of its twin scale."""
+    assert got.shape == (len(gs), len(NUCLEI), 3, len(NUCLEI), 3)
+    for d, g in enumerate(gs):
+        want, _ = run_d2eri3(BASIS, AUX, NUCLEI, g, boys=boys,
+                             classes={cls}, spherical=True, **form)
+        assert np.abs(want).max() > 0
+        _close(got[d], want, _d2_scale(g, cls), f"{what} density {d}")
+
+
+@pytest.mark.parametrize("n_dens", [1, 2, 3], ids=lambda n: f"n{n}")
+@pytest.mark.parametrize("cls", [_case(2, c) for c in D2_DENS_CLASSES])
+def test_ssd2eri3_over_several_densities_is_each_density_alone(
+        cls, n_dens) -> None:
+    """SEVERAL DENSITIES (kernel_d2eri3, #792): one launch of the
+    `max_dens = 3` kernel at `n_dens` densities is `n_dens` launches of
+    the one-density kernel, `H[d]` from `M[d]` alone, to rounding: the
+    element's contractions are formed once and each density's weight
+    scales their sum. `n_dens` below the cap leaves the rest unread and
+    unwritten (the slabs past it are not passed)."""
+    gs = np.stack([_gam_sph(seed) for seed in range(7, 7 + n_dens)])
+    got, ran = run_d2eri3(BASIS, AUX, NUCLEI, gs, boys=boys, classes={cls},
+                          spherical=True, max_dens=3)
+    assert ran == (cls,)
+    _each_alone(cls, gs, got, d2eri3_name(cls, spherical=True, max_dens=3))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("variant", [
+    {"compact": True}, {"compact": True, "shared": True},
+    {"compact": True, "span": True}, {"pair_lane": False}],
+    ids=["compact", "shared", "span", "per_item"])
+def test_ssd2eri3_variants_over_several_densities(variant) -> None:
+    """Every low-stack variant shares the element's body, so each takes
+    several densities: two densities a launch at (sd|p), each against the
+    one-density kernel of the same variant."""
+    cls = (0, 2, 1)
+    gs = np.stack([_gam_sph(seed) for seed in (7, 8)])
+    got, _ = run_d2eri3(BASIS, AUX, NUCLEI, gs, boys=boys, classes={cls},
+                        spherical=True, max_dens=2, **variant)
+    _each_alone(cls, gs, got, f"ssd2eri3 {cls} {variant}", **variant)
+
+
+def test_ssd2eri3_a_record_pair_a_lane_over_several_densities() -> None:
+    """A RECORD PAIR A LANE over several densities: at two lanes a warp
+    (pd|p)'s cells take both paths, each density against the one-density
+    kernel at the same width."""
+    cls = (1, 2, 1)
+    gs = np.stack([_gam_sph(seed) for seed in (7, 8)])
+    got, _ = run_d2eri3(BASIS, AUX, NUCLEI, gs, boys=boys, classes={cls},
+                        spherical=True, lanes=2, max_dens=2)
+    _each_alone(cls, gs, got, f"ssd2eri3 {cls} pair a lane", lanes=2)
+
+
+def test_several_densities_d2_shape() -> None:
+    """The name, the `n_dens` parameter after `n_atom`, the Cartesian
+    input refusing it, and `max_dens = 1` the one-density kernel
+    unchanged."""
+    k = build_d2eri3_kernel((1, 2, 3), spherical=True, max_dens=4)
+    assert k.name == "ssd2eri3_123_d4"
+    names = [p.name for p in k.params]
+    assert names[names.index("n_atom") + 1] == "n_dens"
+    assert d2eri3_name((0, 0, 0), spherical=True, max_dens=1) == "ssd2eri3_000"
+    for form in ({}, {"compact": True}, {"compact": True, "span": True},
+                 {"compact": True, "shared": True}):
+        one = build_d2eri3_kernel((1, 2, 3), spherical=True, max_dens=1,
+                                  **form)
+        assert one == build_d2eri3_kernel((1, 2, 3), spherical=True, **form)
+    with pytest.raises(ValueError, match="several densities"):
+        build_d2eri3_kernel((1, 1, 1), max_dens=2)
+    with pytest.raises(ValueError, match="at least 1"):
+        build_d2eri3_kernel((1, 1, 1), spherical=True, max_dens=0)

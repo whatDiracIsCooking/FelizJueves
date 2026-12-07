@@ -1,8 +1,10 @@
 """The three-center DF Hessian kernel: `Target.ERI3` at `derivative_order
 = 2`.
 
-    build_d2eri3_kernel(spec | (la, lb, lP)) -> Kernel        one per class
-    d2eri3_name(spec | (la, lb, lP))         -> str           d2eri3_{la}{lb}{lP}
+    build_d2eri3_kernel(spec | (la, lb, lP), max_dens=1)
+                                             -> Kernel        one per class
+    d2eri3_name(spec | (la, lb, lP), max_dens=1)
+                                             -> str     (ss)d2eri3_{la}{lb}{lP}[_dN]
     d2eri3_spec(la, lb, lP)                  -> Spec          the class's d2 key
     d2eri3_plan(spec | (la, lb, lP))         -> (dag, order)  the tower two up
     launch_shape(n_cell, threads)            -> (grid, block)
@@ -229,6 +231,32 @@ and on the RTX 3080 at (pd|f) against the interpreter, each within 1e-12
 of that twin (test/test_kernel_ssd2eri3.py). No unrolled spherical form, by
 decision: FreeBreakfast emits the low-stack forms (#761).
 
+SEVERAL DENSITIES (`max_dens > 1`, `ssd2eri3_{la}{lb}{lP}_d{max_dens}`,
+FreeBreakfast#2840, this repo's #792): THE SPHERICAL-GAMMA INPUT over
+`n_dens` densities a launch, `1 <= n_dens <= max_dens` a parameter after
+`n_atom`, `M[n_dens, n_ao, n_ao, n_aux]` in and `H[n_dens, n_atom, 3,
+n_atom, 3]` out (each slab zeroed by the caller), `H[d]` the
+one-density kernel's over `M[d]`, as `kernel_geri3`'s SEVERAL DENSITIES
+(#788) is at d1. A consumer whose densities share the second-derivative
+integrals, FreeBreakfast's cubic force constants contracting each
+coordinate's first-order Gamma, pays for the bra tables, the tower, `U`,
+each element's operated factors and its 28 contractions once instead of
+once a density. Per element the contractions are formed with the record
+weight `w` alone into 45 element sums `tq..`; each density keeps its block
+`Mq{d}`, its element weight `wd{d}` and 45 accumulators `q.._{d}`, and adds
+`wd{d}` times each sum. The densities are unrolled to `max_dens`, so the
+accumulators stay scalars; a density `d >= 1` past the launch's count is
+skipped behind a uniform `d < n_dens` branch (its block not filled, its
+weight not read, its sums not added, its `H` slab not touched); density 0
+is unconditional. Every low-stack variant takes it (compact, `shared`,
+`span`, a record pair a lane), since they share the element's body; the
+Cartesian `M` refuses it. NOT BITWISE the one-density kernel: there the
+weight `w wt` multiplies each contraction's first factor, here `wd{d}`
+multiplies the element's sum, so the two agree to rounding
+(test/test_kernel_eri3_deriv_spherical.py, at the module's bound, each
+density alone, in every variant). `max_dens = 1` emits the one-density
+kernel byte for byte.
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor
 `hessian.host_eri3` (its witness) nor the interpreter nor `reference/`.
 """
@@ -349,13 +377,15 @@ def _class(cls: Spec | tuple[int, int, int]) -> tuple[int, int, int]:
 
 
 def d2eri3_name(cls: Spec | tuple[int, int, int], *,
-                spherical: bool = False) -> str:
+                spherical: bool = False, max_dens: int = 1) -> str:
     """The kernel name: `d2eri3_` and the three `l`s, `_`-separated once
     any is two digits (`kernel_eri3.eri3_name`'s rule); `ssd2eri3_` for
-    THE SPHERICAL-GAMMA INPUT."""
+    THE SPHERICAL-GAMMA INPUT; `_d{max_dens}` after it for SEVERAL
+    DENSITIES."""
     am = _class(cls)
     sep = "_" if max(am) > 9 else ""
-    return ("ssd2eri3_" if spherical else "d2eri3_") + sep.join(map(str, am))
+    stem = ("ssd2eri3_" if spherical else "d2eri3_") + sep.join(map(str, am))
+    return stem if max_dens == 1 else f"{stem}_d{max_dens}"
 
 
 def d2eri3_plan(cls: Spec | tuple[int, int, int]) -> tuple[BatchDag, Order]:
@@ -411,7 +441,8 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
                         window: int | None = None,
                         bra_slots: int | None = None,
                         spherical: bool = False,
-                        pair_lane: bool | None = None) -> Kernel:
+                        pair_lane: bool | None = None,
+                        max_dens: int = 1) -> Kernel:
     """The three-center Hessian kernel of one class (module docstring).
 
     `cls` is a d2 `Target.ERI3` `Spec` or `(la, lb, lP)`. `lowstack` picks
@@ -433,8 +464,18 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
     pair in a cell of a warp's worth of pairs (module docstring, A RECORD
     PAIR A LANE): `None` (the default) is `d2eri3_pair_lane(cls)`, `True` /
     `False` force it; the per-item low-stack form's alone, so `shared`,
-    `span` and the unrolled form take it only as `None` or `False`."""
+    `span` and the unrolled form take it only as `None` or `False`.
+    `max_dens > 1` is SEVERAL DENSITIES (module docstring): the kernel
+    takes `n_dens`, from 1 to `max_dens`, densities `M[d]` into as many
+    `H[d]`, with the spherical-Gamma input alone, in any low-stack
+    variant."""
     la, lb, lP = _class(cls)
+    if max_dens < 1:
+        raise ValueError(f"{d2eri3_name((la, lb, lP))}: max_dens is at "
+                         f"least 1, not {max_dens}")
+    if max_dens > 1 and not spherical:
+        raise ValueError(f"{d2eri3_name((la, lb, lP))}: several densities "
+                         "are the spherical-Gamma input's alone")
     if spherical:
         if lowstack is False:
             raise ValueError(f"{d2eri3_name((la, lb, lP), spherical=True)}"
@@ -463,7 +504,7 @@ def build_d2eri3_kernel(cls: Spec | tuple[int, int, int], *,
     if lowstack:
         return _build_lowstack((la, lb, lP), name, compact, shared,
                                span, window, bra_slots, spherical,
-                               pair_lane)
+                               pair_lane, max_dens)
     Lab = la + lb
     dag, order = d2eri3_plan((la, lb, lP))
     fP = ef.center_fragment(lP)
@@ -641,8 +682,10 @@ def launch_shape(n_cell: int, lanes: int) -> tuple[int, tuple[int, int]]:
     return n_cell, (1, lanes)
 
 
-def _params() -> tuple[Param, ...]:
-    """The parameter list, the same in both forms (module docstring)."""
+def _params(max_dens: int = 1) -> tuple[Param, ...]:
+    """The parameter list, the same in both forms (module docstring); with
+    `max_dens > 1` (SEVERAL DENSITIES) `n_dens` after `n_atom`, and `M` and
+    `H` one slab a density."""
 
     def f64(n: str, shape: tuple[Expr, ...]) -> Param:
         return Param(n, Scalar.F64, array=True, shape=shape)
@@ -652,6 +695,8 @@ def _params() -> tuple[Param, ...]:
 
     ncell, nbra, naux_rec = Var("n_cell"), Var("n_bra_rec"), Var("n_aux_rec")
     nao, naux, nat = Var("n_ao"), Var("n_aux"), Var("n_atom")
+    many = max_dens > 1
+    nd = Var("n_dens")
     return (
         Param("n_cell", Scalar.I32),
         Param("n_bra_rec", Scalar.I32),
@@ -659,6 +704,7 @@ def _params() -> tuple[Param, ...]:
         Param("n_ao", Scalar.I32),
         Param("n_aux", Scalar.I32),
         Param("n_atom", Scalar.I32),
+        *((Param("n_dens", Scalar.I32),) if many else ()),
         f64("zeta_ab", (nbra,)),
         f64("P", (nbra, Lit(3))),
         f64("XPA", (nbra, Lit(3))),
@@ -672,9 +718,9 @@ def _params() -> tuple[Param, ...]:
         *(i32(n, (ncell,)) for n in ("ab_rec0", "ab_rec1", "p_rec0",
                                      "p_rec1", "off_a", "off_b", "off_p",
                                      "atom_a", "atom_b", "atom_p")),
-        f64("M", (nao, nao, naux)),
+        f64("M", (nd, nao, nao, naux) if many else (nao, nao, naux)),
         Param("H", Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(nat, Lit(3), nat, Lit(3))),
+              shape=((nd,) if many else ()) + (nat, Lit(3), nat, Lit(3))),
     )
 
 
@@ -732,12 +778,13 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                     span: bool = False, window: int | None = None,
                     bra_slots: int | None = None,
                     spherical: bool = False,
-                    pair_lane: bool = False) -> Kernel:
+                    pair_lane: bool = False,
+                    max_dens: int = 1) -> Kernel:
     """`build_d2eri3_kernel`'s kernel with no density and no weight held
     (module docstring, THE LOW-STACK FORM): the same parameters, launch and
     `H` contract. `compact` stores the bra tables compact (#1263); `shared`
     forms them and the tower once per record pair in shared memory
-    (#1265)."""
+    (#1265); `max_dens > 1` is SEVERAL DENSITIES."""
     la, lb, lP = am
     Lab = la + lb
     L2 = Lab + lP + 2  # the tower's order
@@ -775,8 +822,25 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                 raise ValueError(f"{what} = {v!r} is not a positive int")
         n_slot = span_slots(n_qa, window)
 
-    name = name or d2eri3_name(am, spherical=spherical)
+    name = name or d2eri3_name(am, spherical=spherical, max_dens=max_dens)
     sg = SphericalGamma(name, la, lb, lP) if spherical else None
+    many = max_dens > 1
+    sgs = ([SphericalGamma(name, la, lb, lP, d, sg.tabs)
+            for d in range(max_dens)] if many and sg is not None else [])
+
+    def live(d: int, stmts: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+        """`stmts` of density `d`, behind `d < n_dens` past the first,
+        which every launch has (SEVERAL DENSITIES)."""
+        if d == 0:
+            return stmts
+        return (If(_c(Fn.LT, Lit(d), Var("n_dens")), stmts),)
+
+    def acc(q: str, d: int) -> str:
+        """Density `d`'s accumulator of the sum `q`."""
+        return f"{q}_{d}" if many else q
+
+    dens = range(max_dens) if many else range(1)
+    sums = [q for _, ups in contractions(la, lb) for _, q in ups]
 
     def m_at(i: Expr, j: Expr) -> Index:
         return Index("M", (i, j, _iadd(Var("op"), Var("rq"))))
@@ -797,8 +861,18 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             def elem(b: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
                 m, n = _iadd(Var("oa"), Var("ra")), _iadd(Var("ob"), Var("rb"))
                 off = _iadd(m_at(m, n), m_at(n, m))
-                if sg is not None:
-                    weight: tuple[Stmt, ...] = sg.weight()
+                if many:
+                    weight: tuple[Stmt, ...] = tuple(
+                        st for d, g_ in enumerate(sgs)
+                        for st in (
+                            (*g_.weight(), Decl(f"wd{d}", Scalar.F64,
+                                                init=Var(g_.wt)))
+                            if d == 0 else
+                            (Decl(f"wd{d}", Scalar.F64, init=Lit(0.0)),
+                             *live(d, (*g_.weight(), Assign(
+                                 Var(f"wd{d}"), Var(g_.wt)))))))
+                elif sg is not None:
+                    weight = sg.weight()
                 elif la != lb:
                     weight = (Decl("wt", Scalar.F64, init=off),)
                 else:
@@ -811,7 +885,8 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                 out: list[Stmt] = [
                     Decl("rb", Scalar.I32, init=ef.cartesian_index("b")),
                     *weight,
-                    Decl("wr", Scalar.F64, init=_mul(Var("w"), Var("wt"))),
+                    Decl("wr", Scalar.F64, init=Var("w") if many
+                         else _mul(Var("w"), Var("wt"))),
                     Note("F{op}[d, t] = (op E)^{a_d b_d}_t on each axis, "
                          "kernel_h1e.operated's rule with the element's "
                          "indices at run time"),
@@ -825,17 +900,33 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                             Assign(Index(f_array(op), (_iadd(
                                 Lit(d * width), Var("q_t")),)), Var("o")),
                         )))
-                out.append(Note("q += wr SUM_t PROD_d F{o_d}[d, t_d] "
-                                "U[t + up], rolled over t per axis"))
-                out += [rolled(ops, ups, a, b, width, src=U_ARRAY)
+                if not many:
+                    out.append(Note("q += wr SUM_t PROD_d F{o_d}[d, t_d] "
+                                    "U[t + up], rolled over t per axis"))
+                    out += [rolled(ops, ups, a, b, width, src=U_ARRAY)
+                            for ops, ups in contracted]
+                    return tuple(out)
+                out.append(Note("SEVERAL DENSITIES: tq = w SUM_t PROD_d "
+                                "F{o_d}[d, t_d] U[t + up] once, then each "
+                                "density's q_d += wd{d} tq"))
+                out += [Decl(f"t{q}", Scalar.F64, init=Lit(0.0))
+                        for q in sums]
+                out += [rolled(ops, [(up, f"t{q}") for up, q in ups], a, b,
+                               width, src=U_ARRAY)
                         for ops, ups in contracted]
+                for d in dens:
+                    out += live(d, tuple(
+                        Assign(Var(acc(q, d)), _iadd(Var(acc(q, d)), _mul(
+                            Var(f"wd{d}"), Var(f"t{q}"))))
+                        for q in sums))
                 return tuple(out)
             return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
                     ef.cartesian_loops(lb, ("bx", "by", "bz"), elem, tag="b"))
 
         return (
             Decl("rq", Scalar.I32, init=ef.cartesian_index("q")),
-            *(sg.fill() if sg is not None else ()),
+            *((st for d, g_ in enumerate(sgs) for st in live(d, g_.fill()))
+              if many else sg.fill() if sg is not None else ()),
             Note("U[t] = SUM_tau [t+tau]^(0) E^q_tau over the live tau of "
                  "this aux row, for every |t| <= la + lb + 2"),
             ef.hermite_loops(Lab + 2, u_of, tag="h"),
@@ -910,8 +1001,10 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
     )
     atom = {"A": Var("aa"), "B": Var("ab"), "C": Var("ap")}
 
-    def at(x: str, k: int, y: str, l: int) -> Index:  # noqa: E741
-        return Index("H", (atom[x], Lit(k), atom[y], Lit(l)))
+    def at(x: str, k: int, y: str, l: int,  # noqa: E741
+           d: int = 0) -> Index:
+        sub = (atom[x], Lit(k), atom[y], Lit(l))
+        return Index("H", (Lit(d), *sub) if many else sub)
 
     plus_s = not odd  # hXY, hCC carry (-1)^{lP}; hXC the opposite
     signed: list[Stmt] = [Note(
@@ -919,17 +1012,21 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         f"{'+' if odd else '-'}qX (rule and shift), hCC = "
         f"{'-' if odd else '+'}qC (the shift twice): (-1)^|tau| = "
         f"(-1)^{lP} on every live tau")]
-    for x, k, y, l in ACCUMULATORS:  # noqa: E741
-        q = Var(_q_name(x, k, y, l))
-        pos = plus_s if (y != "C" or x == "C") else not plus_s
-        signed.append(Decl(_h(x, k, y, l), Scalar.F64,
-                           init=q if pos else _c(Fn.SUB, Lit(0.0), q)))
+    for d in dens:
+        for x, k, y, l in ACCUMULATORS:  # noqa: E741
+            q = Var(acc(_q_name(x, k, y, l), d))
+            pos = plus_s if (y != "C" or x == "C") else not plus_s
+            signed.append(Decl(acc(_h(x, k, y, l), d), Scalar.F64,
+                               init=q if pos else _c(Fn.SUB, Lit(0.0), q)))
     scatter: list[Stmt] = [Note(ATOMIC_REASON)]
-    for x, k, y, l in ACCUMULATORS:  # noqa: E741
-        h = Var(_h(x, k, y, l))
-        scatter.append(AtomicAdd(at(x, k, y, l), h))
-        if (x, k) != (y, l):
-            scatter.append(AtomicAdd(at(y, l, x, k), h))
+    for d in dens:
+        adds: list[Stmt] = []
+        for x, k, y, l in ACCUMULATORS:  # noqa: E741
+            h = Var(acc(_h(x, k, y, l), d))
+            adds.append(AtomicAdd(at(x, k, y, l, d), h))
+            if (x, k) != (y, l):
+                adds.append(AtomicAdd(at(y, l, x, k, d), h))
+        scatter += live(d, tuple(adds)) if many else adds
     differ: tuple[Stmt, ...] = ()
     if sg is not None:
         differ = sg.cell_decls()
@@ -950,9 +1047,10 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
         Decl("ap", Scalar.I32, init=Index("atom_p", (cell,))),
         *differ,
         Note(LOWSTACK_NOTE),
-        *((sg.mq_decl(),) if sg is not None else ()),
-        *(Decl(q, Scalar.F64, init=Lit(0.0))
-          for _, ups in contracted for _, q in ups),
+        *((g_.mq_decl() for g_ in sgs) if many
+          else (sg.mq_decl(),) if sg is not None else ()),
+        *(Decl(acc(q, d), Scalar.F64, init=Lit(0.0))
+          for d in dens for q in sums),
         *(Decl(n, Scalar.F64, (Lit(k * len(hermite_targets(x))),),
                Space.SHARED if (shared or span) and n == R_ARRAY
                else Space.LOCAL)
@@ -991,7 +1089,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
                      (*bra_body, *ket_body)),
               _items(1, 1, (*bra_body, aq, *pair_tower, *aux_tables,
                             *pair_item), pairs=True)))),
-        *_reduced([q for _, ups in contracted for _, q in ups]),
+        *_reduced([acc(q, d) for d in dens for q in sums]),
         *signed,
         If(_c(Fn.LT, Call(Fn.THREAD_Y), Lit(1)), tuple(scatter)),
     )
@@ -1005,7 +1103,7 @@ def _build_lowstack(am: tuple[int, int, int], name: str | None,
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name, _params(), body,
+    return Kernel(name, _params(max_dens), body,
                   sg.consts() if sg is not None else ())
 
 

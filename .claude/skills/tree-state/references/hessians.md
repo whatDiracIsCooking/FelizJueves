@@ -517,6 +517,17 @@ golden `ssd2eri3_022` (`test_emit_eri3_deriv_spherical.py`).
 and (pd|f) on the RTX 3080 against the interpreter, within 1e-12 of the
 absolute twin; the HIP device test is written, not run. d3 / d4: no
 device test. No clock.
+**`ssd2eri3_` over several densities (#792, FreeBreakfast#2840),
+interpreted only, on no card**: `build_d2eri3_kernel(..., spherical=True,
+max_dens=N)` names `ssd2eri3_{la}{lb}{lP}_dN` and takes `n_dens`, 1 to N,
+`M[n_dens, ...]` into `H[n_dens, ...]`, each element's contractions formed
+once and scaled by each density's weight; every low-stack variant takes it,
+the Cartesian input refuses it, `max_dens = 1` is the one-density kernel
+byte for byte. Not bitwise: each density against the one-density kernel
+within the module's 16 eps of the twin scale, at (ss|s), (pp|s), (sd|p),
+(pp|p) and one to three densities, and at two in each variant
+(`test_kernel_eri3_deriv_spherical.py`). Compiled and run on a card by
+FreeBreakfast's emit of `ssd2eri3_d6`.
 **Both DF Hessians have HGP twins, interpreted through L = 4 and
 compiled by nvcc and hipcc for s and p, on no card** (`hessian.md`, "The
 DF Hessians on HGP"): `spec.HESSIAN_OFF_NATIVE` = `{metric.hgp, eri3.hgp}`

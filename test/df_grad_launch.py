@@ -334,7 +334,8 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
                span: bool = False, window: int | None = None,
                bra_slots: int | None = None,
                engine: Engine = Engine.MMD, threads: int = 7,
-               spherical: bool = False, pair_lane: bool | None = None):
+               spherical: bool = False, pair_lane: bool | None = None,
+               max_dens: int = 1):
     """The d2 `(mn|P)` kernels on `geri3`'s arrays, into `H[n_atom, 3,
     n_atom, 3]`, one warp of `lanes` per cell (`kernel_d2eri3.launch_shape`);
     `lowstack`, `compact`, `shared`, `span`, `window`, `bra_slots` and
@@ -343,12 +344,16 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
     Engine.HGP` launches the HGP twin (`hessian.kernel_hgd2eri3`, one
     form) on the same arrays, one thread per cell (`kernel_hgeri3`'s
     mapping, `threads` a block). `spherical=True` runs `ssd2eri3_`, `Gam`
-    spherical on all three indices (THE SPHERICAL-GAMMA INPUT)."""
+    spherical on all three indices (THE SPHERICAL-GAMMA INPUT).
+    `max_dens > 1` builds SEVERAL DENSITIES' kernel and launches it at
+    `n_dens = len(Gam)`, `Gam[d]` into `H[d, n_atom, 3, n_atom, 3]`."""
     if engine is Engine.HGP and lowstack is not None:
         raise ValueError("the HGP d2eri3 twin has one form")
     want = None if classes is None else set(classes)
     n = len(nuclei)
-    H = np.zeros((n, 3, n, 3)) if H is None else H
+    many = max_dens > 1
+    if H is None:
+        H = np.zeros(((len(Gam),) if many else ()) + (n, 3, n, 3))
     ran = []
     for cls in eri3_classes(basis, aux):
         c = (cls.la, cls.lb, cls.lP)
@@ -366,7 +371,8 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
                                          span=span, window=window,
                                          bra_slots=bra_slots,
                                          spherical=spherical,
-                                         pair_lane=pair_lane)
+                                         pair_lane=pair_lane,
+                                         max_dens=max_dens)
         arrs = eri3_arrays(cls, basis, aux, nuclei)
         n_ao, n_aux = basis.n_ao, aux.n_ao
         if spherical:
@@ -375,7 +381,8 @@ def run_d2eri3(basis, aux, nuclei, Gam, *, boys,
         H = Interpreter(kernel, launch=launch, boys=boys).run(
             n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
             n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_aux=n_aux,
-            n_atom=n, M=np.asarray(Gam, dtype=float), H=H, **arrs)["H"]
+            n_atom=n, M=np.asarray(Gam, dtype=float), H=H,
+            **({"n_dens": len(Gam)} if many else {}), **arrs)["H"]
         ran.append(c)
     return H, tuple(ran)
 
