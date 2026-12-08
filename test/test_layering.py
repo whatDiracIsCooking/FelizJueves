@@ -5752,6 +5752,18 @@ EDGES["gradient.kernel_gjab"] = EDGES["gradient.kernel_gjab"] | {
     "eri.density_fit.kernel_eri3", "mmd.e_fragment"}
 
 
+# #797: the spherical K gradient. `kernel_gk`'s spherical input carries each
+# ket record's two straddling density blocks to Cartesians over the same
+# solid-harmonic CSR tables (`kernel_eri3.ToSpherical`).
+RULES["gk_builder"] = Rule(RULES["gk_builder"].why + ", and `eri.density_"
+                           "fit.kernel_eri3` (#797: the spherical tables)",
+                           RULES["gk_builder"].may
+                           | frozenset(("eri.density_fit.kernel_eri3",)),
+                           RULES["gk_builder"].must_not)
+EDGES["gradient.kernel_gk"] = EDGES["gradient.kernel_gk"] | {
+    "eri.density_fit.kernel_eri3"}
+
+
 if __name__ == "__main__":
     import sys
 

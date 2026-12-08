@@ -98,6 +98,11 @@
 #                   reads (to L = 17): source, compile, RSS,
 #                   registers, spill, stack, a 300 s budget a
 #                   unit (#795; a compiler, no card)   FJ_GJAB_G_STORE
+#     gk-g-compile  the spherical K gradient through g: every
+#                   ssgk_ class, each l <= 4 (625, [r] to
+#                   L + 1 = 17): source, compile, RSS,
+#                   registers, spill, stack, a 300 s budget a
+#                   unit (#797; a compiler, no card)   FJ_GK_G_STORE
 #     gk-compile    every gk class through (ff|ff) rolled,
 #                   and the unrolled form level by level in L
 #                   to the first inadmissible level: source,
@@ -197,6 +202,7 @@ SWEEPS=(
   "g1e-compile|compile|gs/gt/gv one-electron gradients through (ff), unrolled and gv low-stack compile (#614) -> g1e.json"
   "gjab-compile|compile|gjab Coulomb gradient through (ff), unrolled and low-stack compile (#619) -> gjab.json"
   "gjab-g-compile|compile|ssgjab/dq_sph spherical J gradient through g and the [p|q] classes it reads, compile (#795) -> gjab_g.json"
+  "gk-g-compile|compile|ssgk spherical K gradient through (gg|gg), every class, compile (#797) -> gk_g.json"
   "gk-compile|compile|gk exchange gradient through (ff|ff), rolled and unrolled-to-the-floor compile, 10 s a unit (#618) -> gk.json"
   "kx-compile|compile|kx1/kxc exchange derivative matrix through (ff|ff), compile, 30 s a unit (#689) -> kx.json"
   "hkx-compile|compile|hkx exchange Hessian through (ff|ff), default form and s/p other form, compile, 120 s a unit (#691) -> hkx.json"
@@ -317,6 +323,8 @@ case $sweep in
                 envs=("FJ_GJAB_STORE=${FJ_GJAB_STORE:-$MEASURE_GJAB_STORE}") ;;
   gjab-g-compile) files=("$M/measure_gjab_g.py"); select=(-k gjab_g_compile)
                 envs=("FJ_GJAB_G_STORE=${FJ_GJAB_G_STORE:-$MEASURE_GJAB_G_STORE}") ;;
+  gk-g-compile) files=("$M/measure_gk_g.py"); select=(-k gk_g_compile)
+                envs=("FJ_GK_G_STORE=${FJ_GK_G_STORE:-$MEASURE_GK_G_STORE}") ;;
   gk-compile)   files=("$M/measure_gk.py"); select=(-k gk_compile)
                 envs=("FJ_GK_STORE=${FJ_GK_STORE:-$MEASURE_GK_STORE}") ;;
   kx-compile)   files=("$M/measure_kx.py"); select=(-k kx_compile)

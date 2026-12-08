@@ -297,6 +297,25 @@ unchanged.
   #796 holds the `[p|q]` past one batch, several densities sharing
   `[p|q]`, and the ket-derivative (a)/(b) measurement. #797 is `gk` at g,
   #798 the Gamma-gather.
+**`gk` takes a spherical density through (gg|gg) (#797, #795 part 2)**
+(`docs/implementation/gradient.md`, "The spherical input (`ssgk_`,
+#797)"). `build_gk_kernel(cls, spherical=True)` emits
+`ssgk_{la}{lc}_{lb}{ld}`, the rolled form only: per record the Cartesian
+blocks `Dab` / `Dcd` of `Cᵀ M C` (`kernel_eri3.ToSpherical`), then the
+rolled `gk` body. The Cartesian `gk_` text is unchanged.
+- **Interpreted** (`test_kernel_gk_spherical.py`): against the rolled
+  `gk_` over `Cᵀ Ms C` (every class with each l <= 2, eleven g classes,
+  `==` at s and p); against `host.exchange_gradient` at SPD (L <= 4) and
+  (gs|gs), (sg|ps); libcint's `int2e_ip1_cart` (`oracle`, `slow`) at
+  (gs|gs), (sg|sp), gate 1e-12.
+- **Ladder** `--grad-k-sph-l` (0..4, bare 2); nvcc and hipcc compile every
+  unit (`test_emit_grad_k_sph.py`).
+- **Measured**: `data/measured/gk_g.json` (`devtools/measure.sh
+  gk-g-compile`, rule declared before any row: 300 s, 41,120 B; device-less
+  cloud container, 2026-12-08). All 625 units admissible on both arches
+  (`SPH_REFUSED` empty); worst `ssgk_44_44`, 28,304 B on `sm_86`
+  (25,056 B on `gfx1200`).
+- **Not done:** no card run, no clock.
 **`gmetric` has an HGP twin, interpreted and compiled, on no card**
 (`docs/implementation/hgp_df.md`, "The metric's nuclear gradient on HGP"):
 `gradient/kernel_hgmetric.py`'s `hgmetric_{lP}{lQ}`, keyed

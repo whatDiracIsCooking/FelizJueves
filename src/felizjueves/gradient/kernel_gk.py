@@ -124,6 +124,7 @@ from __future__ import annotations
 
 from dataclasses import fields, is_dataclass, replace
 
+from felizjueves.eri.density_fit.kernel_eri3 import ToSpherical
 from felizjueves.eri.k_exchange.kernel_k import k_class_spec
 from felizjueves.eri.k_exchange.kernel_k import launch_shape as _k_launch_shape
 from felizjueves.eri.k_exchange.levers.seams import KET, absent, bindings
@@ -166,6 +167,8 @@ from felizjueves.spec import Operator, Spec, Target
 
 __all__ = [
     "LOWSTACK_MIN_L",
+    "SPHERICAL_NOTE",
+    "SPH_REFUSED",
     "PARAMS",
     "build_gk_kernel",
     "gk_lowstack",
@@ -216,10 +219,11 @@ def _class(cls: Spec | Am) -> Am:
     return la, lc, lb, ld
 
 
-def gk_name(cls: Spec | Am) -> str:
-    """The name `build_gk_kernel(cls)` gives its kernel, unbuilt."""
+def gk_name(cls: Spec | Am, *, spherical: bool = False) -> str:
+    """The name `build_gk_kernel(cls, spherical=)` gives its kernel,
+    unbuilt: `gk_{la}{lc}_{lb}{ld}`, `ssgk_...` with THE SPHERICAL INPUT."""
     la, lc, lb, ld = _class(cls)
-    return f"gk_{la}{lc}_{lb}{ld}"
+    return f"{'ss' if spherical else ''}gk_{la}{lc}_{lb}{ld}"
 
 
 def launch_shape(n_bra: int, lanes: int) -> tuple[int, tuple[int, int]]:
@@ -291,14 +295,20 @@ def _raised_rows(la: int, lc: int):
 
 
 def build_gk_kernel(cls: Spec | Am, *, name: str | None = None,
-                    lowstack: bool | None = None) -> Kernel:
+                    lowstack: bool | None = None,
+                    spherical: bool = False) -> Kernel:
     """The exchange-energy gradient kernel of one K class (module
     docstring). `cls` is a d1 `Target.K` `Spec` or `(la, lc, lb, ld)`,
     the Hermite pairing, bra first. `lowstack=None` takes
     `gk_lowstack(cls)`'s choice; `True` / `False` force THE ROLLED FORM /
     the unrolled one at any class (the name, parameters, launch and `G`
-    contract the same)."""
+    contract the same). `spherical=True` is THE SPHERICAL INPUT (#797),
+    the rolled form only: `lowstack=False` is refused with it."""
     la, lc, lb, ld = _class(cls)
+    if spherical:
+        if lowstack is False:
+            raise ValueError("the spherical input has the rolled form only")
+        return _build_lowstack((la, lc, lb, ld), name, spherical=True)
     if lowstack is None:
         lowstack = gk_lowstack((la, lc, lb, ld))
     if lowstack:
@@ -646,12 +656,18 @@ def _ket_signs(lb: int, ld: int) -> For:
             For("st", Lit(1), _iadd(_iadd(i, j), Lit(1)), Lit(2), flips),)),))
 
 
-def _build_lowstack(am: Am, name: str | None) -> Kernel:
+def _build_lowstack(am: Am, name: str | None, *,
+                    spherical: bool = False) -> Kernel:
     """`build_gk_kernel`'s kernel ROLLED (module docstring, THE ROLLED
-    FORM): the same parameters, launch and `G` contract."""
+    FORM): the same parameters, launch and `G` contract. `spherical`: THE
+    SPHERICAL INPUT, `W` read from the per-ket-record Cartesian blocks
+    `Dab`, `Dcd` that `_sph_blocks` carries from the spherical `M`."""
     la, lc, lb, ld = am
+    kname = name or gk_name(am, spherical=spherical)
+    tabs = ToSpherical(kname)
     lp, lq = la + lc, lb + ld
     L1 = lp + lq + 1
+    na, nc, nb, nd = (len(ef.cartesians(x)) for x in am)
     (dag,) = builder_plan(gk_pq_spec(la, lc, lb, ld)).dags
     order = tuple(schedule(dag))
     targets = frozenset(hermite_targets(L1))
@@ -695,13 +711,21 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
     def row_ac(b, d):
         def row_a(a):
             def elem(c):
-                out: list[Stmt] = [
-                    Decl("rc", Scalar.I32, init=ef.cartesian_index("c")),
-                    Decl("wt", Scalar.F64, init=_mul(
+                if spherical:
+                    w = _mul(
+                        Index(DAB, (_iadd(_mul(Var("ra"), Lit(nb)),
+                                          Var("rb")),)),
+                        Index(DCD, (_iadd(_mul(Var("rc"), Lit(nd)),
+                                          Var("rd")),)))
+                else:
+                    w = _mul(
                         Index("M", (_iadd(Var("oa"), Var("ra")),
                                     _iadd(Var("ob"), Var("rb")))),
                         Index("M", (_iadd(Var("oc"), Var("rc")),
-                                    _iadd(Var("od"), Var("rd")))))),
+                                    _iadd(Var("od"), Var("rd")))))
+                out: list[Stmt] = [
+                    Decl("rc", Scalar.I32, init=ef.cartesian_index("c")),
+                    Decl("wt", Scalar.F64, init=w),
                 ]
                 for side, two in (("A", "ea2"), ("C", "ec2")):
                     x = a if side == "A" else c
@@ -765,6 +789,7 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
         Decl("sq", Scalar.F64, init=Index("s_bd", (ket,))),
         Decl("ob", Scalar.I32, init=Index("off_b", (ket,))),
         Decl("od", Scalar.I32, init=Index("off_d", (ket,))),
+        *(_sph_blocks(am, tabs) if spherical else ()),
         ef.cartesian_loops(lb, ("bx", "by", "bz"), row_b, tag="b"),
     ]
     head: list[Stmt] = [
@@ -789,6 +814,9 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
         Decl(I_ARRAY, Scalar.F64, (Lit(len(hermite_targets(lp + 1))),)),
         *(Decl(arr, Scalar.F64, (Lit(compact_extent(lb, ld)),))
           for arr in KET_TABLES),
+        *((Note(SPHERICAL_NOTE),
+           Decl(DAB, Scalar.F64, (Lit(na * nb),)),
+           Decl(DCD, Scalar.F64, (Lit(nc * nd),))) if spherical else ()),
     ]
     tail: list[Stmt] = [Note("reduce across the warp: every lane sees the "
                              "sum")]
@@ -811,6 +839,9 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
         *tail,
     ]
     body: tuple[Stmt, ...] = (
+        *((Note("SPHERICAL INPUT (#797): M in real solid harmonics, n_ao "
+                "the spherical width, off_* spherical offsets"),)
+          if spherical else ()),
         Note(f"gradient of E_K = 1/2 SUM D_ab D_cd (ac|bd), K class "
              f"(la,lc|lb,ld) = ({la},{lc}|{lb},{ld}), ROLLED (#618): G[X, k] "
              "+= s_ac SUM D_ab D_cd SUM_p (dX_k E^ac)_p SUM_q [p|q] s_bd "
@@ -825,4 +856,64 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, bra, Var("n_bra")), tuple(per_bra)),
     )
-    return Kernel(name or gk_name(am), _params(), body)
+    return Kernel(kname, _params(), body, tabs.consts())
+
+
+# ---------------------------------------------------------------------------
+# THE SPHERICAL INPUT (#797)
+# ---------------------------------------------------------------------------
+
+DAB, DCD = "Dab", "Dcd"  # the straddling Cartesian blocks of one ket record
+
+# The ssgk_ classes, each l <= 4, that data/measured/gk_g.json's rows refuse
+# on either arch under its declared rule (over the 300 s compile budget or
+# FreeBreakfast's 41,120 B stack bar): not emitted by `--grad-k-sph-l`
+# (gradient.md). None: the worst is (gg|gg) (the store).
+SPH_REFUSED: tuple[tuple[int, int, int, int], ...] = ()
+
+SPHERICAL_NOTE = (
+    "SPHERICAL INPUT (#797): M in real solid harmonics at spherical "
+    "offsets (kernel_eri3.aux_harmonics' convention, FreeBreakfast's "
+    "spherical_transform_matrix); per ket record the two straddling blocks "
+    "are carried to Cartesians once, Dab[a, b] = SUM c^la[mu][a] "
+    "c^lb[nu][b] M[oa + mu, ob + nu] and Dcd likewise, rolled over the CSR "
+    "tables {kernel}_sc{l}_*, and W = Dab[a, b] Dcd[c, d] is read from them")
+
+
+def _term(c: Expr | None, x: Expr) -> Expr:
+    """`c x`, or `x` itself where the transform is the identity."""
+    return x if c is None else _mul(c, x)
+
+
+def _sph_blocks(am: Am, tabs: ToSpherical) -> tuple[Stmt, ...]:
+    """`Dab[i nb + j] = SUM_mu SUM_nu c^la[mu][i] c^lb[nu][j] M[oa + mu,
+    ob + nu]` and `Dcd` likewise (SPHERICAL_NOTE): one loop over each
+    block's Cartesian rows, each element a CSR walk over its two rows'
+    nonzero terms, the inner walk first (`kernel_gjab`'s order)."""
+    la, lc, lb, ld = am
+    out: list[Stmt] = []
+    for arr, (l1, o1, t1), (l2, o2, t2) in (
+            (DAB, (la, "oa", "a"), (lb, "ob", "b")),
+            (DCD, (lc, "oc", "c"), (ld, "od", "d"))):
+        n2 = len(ef.cartesians(l2))
+        i, j = Var(f"s{t1}{t2}_i"), Var(f"s{t1}{t2}_j")
+        acc, inner = f"w{t1}{t2}", f"v{t1}{t2}"
+
+        def over_1(mu: Expr, c1: Expr | None, *, l2=l2, o1=o1, o2=o2,
+                   j=j, acc=acc, inner=inner, t1=t1,
+                   t2=t2) -> tuple[Stmt, ...]:
+            return (
+                Decl(inner, Scalar.F64, init=Lit(0.0)),
+                *tabs.over_terms(l2, j, f"s{t2}{t1}", lambda nu, c2: (
+                    Assign(Var(inner), _add(Var(inner), _term(c2, Index(
+                        "M", (_iadd(Var(o1), mu), _iadd(Var(o2), nu)))))),)),
+                Assign(Var(acc), _add(Var(acc), _term(c1, Var(inner)))),
+            )
+
+        out.append(For(i.name, Lit(0), Lit(len(ef.cartesians(l1))), Lit(1), (
+            For(j.name, Lit(0), Lit(n2), Lit(1), (
+                Decl(acc, Scalar.F64, init=Lit(0.0)),
+                *tabs.over_terms(l1, i, f"s{t1}{t2}", over_1),
+                Assign(Index(arr, (_iadd(_mul(i, Lit(n2)), j),)), Var(acc)),
+            )),)))
+    return tuple(out)
