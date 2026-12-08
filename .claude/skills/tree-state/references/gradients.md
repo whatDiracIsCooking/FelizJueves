@@ -260,6 +260,43 @@ clang process at 100 % CPU throughout); with sccache warm the call is
 10 s (35 s wall, collection included). The RTX 3080's after-time is
 unmeasured: the card was lost in that container (NVML init failed),
 so #639 stays open for it.
+**The spherical input, several densities (#795, part 1)**
+(`docs/implementation/gradient.md`, "The spherical input and several
+densities"). This adds `ssgjab_{la}{lb}[_d{N}]`
+(`build_gjab_kernel(cls, spherical=True, max_dens=N)`, low-stack only) and
+`dq_{lc}_{ld}_sph` (`build_dq_kernel(cls, density="sph")`, low-stack
+only). Both read a density in real solid harmonics on
+`kernel_eri3.aux_harmonics`' convention and compute in Cartesians.
+`ToSpherical` moved from `gradient/kernel_geri3.py` to
+`eri/density_fit/kernel_eri3.py`. The Cartesian `gjab_`/`dq_` text is
+unchanged.
+- **Several densities** share each record's E tables. Each density's `G`
+  is bitwise that density's launch alone. `DQ` and `[p|q]` are still
+  launched per density.
+- **Interpreted** (`test_kernel_gjab_spherical.py`):
+  - against the Cartesian kernels over `Cᵀ M C`, every class through
+    (gg), at 0.58 / 0.26 eps;
+  - the whole chain against the host at SPD and at (sg), (pg), (gg),
+    worst 5.78 eps of the split-centre scale;
+  - libcint's `int2e_ip1_cart` (`oracle`, `slow`) at (sg), (pg), (gg),
+    within 3.3e-14 of `max|G|`.
+- **Ladder** `--grad-j-sph-l` / `--grad-j-max-dens`. nvcc and hipcc compile
+  it (`test_emit_grad_j_sph.py`).
+- **Measured**: `data/measured/gjab_g.json` (`measure/measure_gjab_g.py`,
+  `devtools/measure.sh gjab-g-compile`, rule declared before any row:
+  300 s, 41,120 B of stack, 48 KiB of `J_p` shared at 32 lanes;
+  device-less cloud container, 2026-12-08).
+  - Every `ssgjab_` / `dq_*_sph` unit is admissible. The worst is
+    `ssgjab_44_d8` at 13,472 B on `sm_86`.
+  - Eleven of the 81 raised `[p|q]` classes are refused
+    (`kernel_gjab.PQ_REFUSED`): (7,8) and (8,8) on stack, every lp = 9 on
+    shared memory, and (9,8) on the budget too.
+  - So 18 of the 120 quartet classes at g are **not claimed**: every
+    (gg|cd), plus (dg|gg), (ff|gg) and (fg|gg).
+- **Not done:** no card run and no clock (#795 does not gate timing).
+  #796 holds the `[p|q]` past one batch, several densities sharing
+  `[p|q]`, and the ket-derivative (a)/(b) measurement. #797 is `gk` at g,
+  #798 the Gamma-gather.
 **`gmetric` has an HGP twin, interpreted and compiled, on no card**
 (`docs/implementation/hgp_df.md`, "The metric's nuclear gradient on HGP"):
 `gradient/kernel_hgmetric.py`'s `hgmetric_{lP}{lQ}`, keyed

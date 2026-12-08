@@ -12,8 +12,10 @@ CASES = [
     *ladder("mmd", "j", 0, compile=(0, 1, 4, 8), gpu=range(17),
             cards=dict.fromkeys(BOTH, range(17))),
     # DQ and JAB: every pair class through (ff) on both cards (#157, #586).
-    *ladder("mmd", "dq", 0, compile=range(7), gpu=range(7),
-            cards=dict.fromkeys(BOTH, range(7))),
+    # dq_*_sph, the spherical density (#795), adds compile cases through
+    # (gg), L = 8, interpreted there, on no card.
+    *ladder("mmd", "dq", 0, compile=range(9), gpu=range(7),
+            interpreted=range(9), cards=dict.fromkeys(BOTH, range(7))),
     *ladder("mmd", "jab", 0, compile=range(7), gpu=range(7),
             cards=dict.fromkeys(BOTH, range(7))),
     # PAIR_BOUND on the RTX 3080 only; RECORD_BOUND on the RX 9060 XT only

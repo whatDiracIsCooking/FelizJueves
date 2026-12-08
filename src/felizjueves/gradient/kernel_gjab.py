@@ -74,7 +74,9 @@ nor the interpreter nor `reference/`.
 
 from __future__ import annotations
 
+from felizjueves.eri.density_fit.kernel_eri3 import ToSpherical
 from felizjueves.gradient.kernel_g1e import (
+    ATOMIC_REASON,
     REC,
     ZEROED_G,
     Locals,
@@ -91,10 +93,13 @@ from felizjueves.gradient.kernel_g1e import (
     weights,
 )
 from felizjueves.ir import (
+    Assign,
+    AtomicAdd,
     Call,
     Decl,
     Expr,
     Fn,
+    For,
     If,
     Index,
     Intent,
@@ -106,11 +111,13 @@ from felizjueves.ir import (
     Stmt,
     Var,
 )
+from felizjueves.mmd import e_fragment as ef
 from felizjueves.plan.targets import hermite_targets
 from felizjueves.spec import Operator, Spec, Target
 
 __all__ = [
     "LOWSTACK_MIN_LSUM",
+    "PQ_REFUSED",
     "build_gjab_kernel",
     "gjab_lowstack",
     "gjab_name",
@@ -127,6 +134,20 @@ __all__ = [
 # over the 14,000 B budget; every class through la + lb = 4 fits on both
 # arches (worst (dd), 8,648 B on sm_86).
 LOWSTACK_MIN_LSUM: int | None = 5
+
+# The Hermite [p|q] classes (lp, lq) the chain reads at g that the J
+# chain's one-batch [p|q] kernel cannot serve (#795): the classes
+# data/measured/gjab_g.json's rows refuse on either arch under its declared
+# rule (over the 300 s compile budget, over FreeBreakfast's 41,120 B stack
+# bar, or a J_p accumulator over 48 KiB of shared memory at 32 lanes).
+# Every quartet class reading one is not claimed (gradient.md).
+# (7, 8) and (8, 8) are over the stack bar on sm_86 (45,480 / 58,520 B);
+# every lp = 9 is over 48 KiB of shared memory (220 slots, 56,320 B), and
+# (9, 8) is also over the compile budget on both arches.
+PQ_REFUSED: tuple[tuple[int, int], ...] = (
+    (7, 8), (8, 8), (9, 0), (9, 1), (9, 2), (9, 3), (9, 4), (9, 5),
+    (9, 6), (9, 7), (9, 8),
+)
 
 LOWSTACK_NOTE = (
     "LOW-STACK (#619): no Hermite density is formed; per block row, its "
@@ -161,10 +182,14 @@ def _class(cls: Spec | tuple[int, int]) -> tuple[int, int]:
     return la, lb
 
 
-def gjab_name(cls: Spec | tuple[int, int]) -> str:
-    """The name `build_gjab_kernel(cls)` gives its kernel, unbuilt."""
+def gjab_name(cls: Spec | tuple[int, int], *, spherical: bool = False,
+              max_dens: int = 1) -> str:
+    """The name `build_gjab_kernel(cls, spherical=, max_dens=)` gives its
+    kernel, unbuilt: `gjab_{la}{lb}`; `ssgjab_{la}{lb}` with THE SPHERICAL
+    INPUT, `_d{max_dens}` after it for SEVERAL DENSITIES."""
     la, lb = _class(cls)
-    return f"gjab_{la}{lb}"
+    stem = f"{'ss' if spherical else ''}gjab_{la}{lb}"
+    return stem if max_dens == 1 else f"{stem}_d{max_dens}"
 
 
 def gjab_lowstack(cls: Spec | tuple[int, int]) -> bool:
@@ -230,21 +255,44 @@ def _lowstack_values(la: int, lb: int) -> list[Stmt]:
 
 def build_gjab_kernel(cls: Spec | tuple[int, int], *,
                       name: str | None = None,
-                      lowstack: bool | None = None) -> Kernel:
+                      lowstack: bool | None = None,
+                      spherical: bool = False,
+                      max_dens: int = 1) -> Kernel:
     """The Coulomb-energy gradient kernel of one bra pair class.
 
     `cls` is a d1 `Target.JAB` `Spec` or `(la, lb)`. See the module
     docstring. `lowstack` picks the form: `None` (the default) is
     `gjab_lowstack(cls)`, `True` / `False` force either at any class. Both
     forms have the same name, parameters, launch and `G` contract.
+
+    `spherical=True` is THE SPHERICAL INPUT and `max_dens > 1` SEVERAL
+    DENSITIES (module docstring, #795): the low-stack form only, so
+    `lowstack=False` is refused with either, and `max_dens > 1` needs
+    `spherical`.
     """
     la, lb = _class(cls)
+    if type(max_dens) is not int or max_dens < 1:
+        raise ValueError(f"max_dens is an int of at least 1, not {max_dens!r}")
+    if max_dens > 1 and not spherical:
+        raise ValueError("SEVERAL DENSITIES (max_dens > 1) is a form of the "
+                         "spherical input: pass spherical=True")
+    if spherical and lowstack is False:
+        raise ValueError("the spherical input has the low-stack form only")
     if lowstack is None:
-        lowstack = gjab_lowstack(cls)
+        lowstack = spherical or gjab_lowstack(cls)
+    many = max_dens > 1
+    kname = name or gjab_name((la, lb), spherical=spherical,
+                              max_dens=max_dens)
     head = record_head(la + 1, lb + 1, interleaved=True)
     head.append(Decl("jr", Scalar.I32, init=Index("row", (Var(REC),))))
-    values = (_lowstack_values if lowstack else _unrolled_values)(la, lb)
-    per_rec = (*head, *values, *scatter_gradient())
+    tabs = ToSpherical(kname)
+    if spherical:
+        values = _sph_values(la, lb, max_dens, tabs)
+        scatter = _sph_scatter(max_dens)
+    else:
+        values = (_lowstack_values if lowstack else _unrolled_values)(la, lb)
+        scatter = scatter_gradient()
+    per_rec = (*head, *values, *scatter)
     body: tuple[Stmt, ...] = (
         Note(f"gradient of E_J, bra class (la, lb) = ({la}, {lb}): "
              "G[A, k] += SUM_ab D_ab SUM_t (dA_k E^ab)_t J_t "
@@ -257,6 +305,7 @@ def build_gjab_kernel(cls: Spec | tuple[int, int], *,
     )
     nr, nao, nat, nrows = (Var("n_rec"), Var("n_ao"), Var("n_atom"),
                            Var("n_rows"))
+    nd = (Var("n_dens"),) if many else ()
 
     def f64(nm: str, shape: tuple[Expr, ...]) -> Param:
         return Param(nm, Scalar.F64, array=True, shape=shape)
@@ -268,6 +317,7 @@ def build_gjab_kernel(cls: Spec | tuple[int, int], *,
         Param("n_rec", Scalar.I32),
         Param("n_ao", Scalar.I32),
         Param("n_atom", Scalar.I32),
+        *((Param("n_dens", Scalar.I32),) if many else ()),
         Param("n_rows", Scalar.I32),
         f64("zeta_ab", (nr,)),
         f64("XPA", (nr, Lit(3))),
@@ -280,9 +330,209 @@ def build_gjab_kernel(cls: Spec | tuple[int, int], *,
         i32("row"),
         i32("atom_a"),
         i32("atom_b"),
-        f64("Jp", (nrows, Lit(n_p1(la, lb)))),
-        f64("M", (nao, nao)),
+        f64("Jp", (*nd, nrows, Lit(n_p1(la, lb)))),
+        f64("M", (*nd, nao, nao)),
         Param("G", Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(nat, Lit(3))),
+              shape=(*nd, nat, Lit(3))),
     )
-    return Kernel(name or gjab_name((la, lb)), params, body)
+    return Kernel(kname, params, body, tabs.consts())
+
+
+# ---------------------------------------------------------------------------
+# THE SPHERICAL INPUT and SEVERAL DENSITIES (#795)
+# ---------------------------------------------------------------------------
+
+SPHERICAL_NOTE = (
+    "SPHERICAL INPUT (#795): M in real solid harmonics at spherical oa, ob "
+    "(kernel_eri3.aux_harmonics' convention, FreeBreakfast's "
+    "spherical_transform_matrix); per Cartesian block row (a, b) the weight "
+    "wt = SUM c^la[mu][a] c^lb[nu][b] (Ms[oa + mu, ob + nu] + fd Ms[ob + nu, "
+    "oa + mu]), rolled over the CSR tables {kernel}_sc{l}_*, fd 0 on a "
+    "diagonal shell pair (la == lb), else 1")
+
+MANY_NOTE = (
+    "SEVERAL DENSITIES (#795): n_dens densities a launch, 1 <= n_dens <= "
+    "max_dens; per density d its weight wt{d} from M[d] and its Jp[d] row, "
+    "and six accumulators g{side}{k}_{d}; each rolled sum reads the E "
+    "tables once for every density. A density d >= n_dens reads density "
+    "0's M and Jp (dd{d}), its weight is zeroed (on{d}) and its G slab is "
+    "not touched")
+
+
+def _term(c: Expr | None, x: Expr) -> Expr:
+    """`c x`, or `x` itself where the transform is the identity."""
+    return x if c is None else _c(Fn.MUL, c, x)
+
+
+def _sums(la_t: int, lb_t: int, a: tuple[Expr, Expr, Expr],
+          b: tuple[Expr, Expr, Expr], reads: list, dsts: list[str],
+          tag: str) -> tuple[Stmt, ...]:
+    """`dst_d = SUM_t E^{ab}_t X_d[t]` for every density at once: the
+    loops of `e_fragment.rolled_e_sum` (its order, its partial sums
+    `E_x (E_y (E_z X))`), each table entry read once for all of them, so
+    one density's sum is that function's, bit for bit."""
+    L = la_t + lb_t
+    t = (Var(f"{tag}_tx"), Var(f"{tag}_ty"), Var(f"{tag}_tz"))
+    base = [f"{tag}_b{x}" for x in "xyz"]
+    n = len(dsts)
+    sy = [f"{tag}_sy{d}" if n > 1 else f"{tag}_sy" for d in range(n)]
+    sz = [f"{tag}_sz{d}" if n > 1 else f"{tag}_sz" for d in range(n)]
+
+    def e(d: int) -> Index:
+        return Index(ef.AXIS_ARRAYS[d], (_c(Fn.ADD, Var(base[d]), t[d]),))
+
+    def acc(name: str, value: Expr) -> Assign:
+        return Assign(Var(name), _c(Fn.ADD, Var(name), value))
+
+    def top(d: int) -> Expr:
+        return _c(Fn.ADD, _c(Fn.ADD, a[d], b[d]), Lit(1))
+
+    h = ef.hermite_index(t)
+    z_loop = For(t[2].name, Lit(0), top(2), Lit(1), tuple(
+        acc(sz[i], _c(Fn.MUL, e(2), reads[i](h))) for i in range(n)))
+    y_loop = For(t[1].name, Lit(0), top(1), Lit(1), (
+        *(Decl(sz[i], Scalar.F64, init=Lit(0.0)) for i in range(n)),
+        z_loop,
+        *(acc(sy[i], _c(Fn.MUL, e(1), Var(sz[i]))) for i in range(n)),
+    ))
+    x_loop = For(t[0].name, Lit(0), top(0), Lit(1), (
+        *(Decl(sy[i], Scalar.F64, init=Lit(0.0)) for i in range(n)),
+        y_loop,
+        *(acc(dsts[i], _c(Fn.MUL, e(0), Var(sy[i]))) for i in range(n)),
+    ))
+    return (
+        *(Decl(base[d], Scalar.I32,
+               init=ef.axis_table_index(a[d], b[d], 0, lb_t, L))
+          for d in range(3)),
+        *(Decl(x, Scalar.F64, init=Lit(0.0)) for x in dsts),
+        x_loop,
+    )
+
+
+def _sph_values(la: int, lb: int, max_dens: int,
+                tabs: ToSpherical) -> list[Stmt]:
+    """THE SPHERICAL INPUT (module docstring), `max_dens` densities: the
+    low-stack form's block-row nest, each row's weight carried from the
+    spherical `M`, its six derivative sums taken for every density in one
+    pass over the tables."""
+    many = max_dens > 1
+    dens = range(max_dens)
+
+    def which(d: int) -> Expr:
+        return Lit(0) if d == 0 else Var(f"dd{d}")
+
+    def m_at(d: int, i: Expr, j: Expr) -> Index:
+        return Index("M", (which(d), i, j) if many else (i, j))
+
+    def jp(d: int):
+        def read(h: Expr) -> Expr:
+            return Index("Jp", (which(d), Var("jr"), h) if many
+                         else (Var("jr"), h))
+        return read
+
+    def msym(d: int, mu: Expr, nu: Expr) -> Expr:
+        a = _c(Fn.ADD, Var("oa"), mu)
+        b = _c(Fn.ADD, Var("ob"), nu)
+        mirror: Expr = m_at(d, b, a)
+        if la == lb:
+            mirror = _c(Fn.MUL, Var("fd"), mirror)
+        return _c(Fn.ADD, m_at(d, a, b), mirror)
+
+    def elem(a: tuple[Expr, Expr, Expr], b: tuple[Expr, Expr, Expr]
+             ) -> tuple[Stmt, ...]:
+        rb = Var("rb")
+
+        def over_b(mu: Expr, ca: Expr | None) -> tuple[Stmt, ...]:
+            return (
+                *(Decl(f"wb{d}", Scalar.F64, init=Lit(0.0)) for d in dens),
+                *tabs.over_terms(lb, rb, "sb", lambda nu, cb: tuple(
+                    Assign(Var(f"wb{d}"), _c(Fn.ADD, Var(f"wb{d}"),
+                                             _term(cb, msym(d, mu, nu))))
+                    for d in dens)),
+                *(Assign(Var(f"wt{d}"), _c(Fn.ADD, Var(f"wt{d}"),
+                                           _term(ca, Var(f"wb{d}"))))
+                  for d in dens),
+            )
+
+        out: list[Stmt] = [
+            Decl("rb", Scalar.I32, init=ef.cartesian_index("b")),
+            *(Decl(f"wt{d}", Scalar.F64, init=Lit(0.0)) for d in dens),
+            *tabs.over_terms(la, Var("ra"), "sa", over_b),
+            *(Assign(Var(f"wt{d}"), _c(Fn.MUL, Var(f"on{d}"),
+                                       Var(f"wt{d}")))
+              for d in dens if d > 0),
+        ]
+        for side, ab, two in (("A", a, "ea2"), ("B", b, "eb2")):
+            for k in range(3):
+                def moved(by: int, ab=ab, k=k) -> tuple[Expr, ...]:
+                    step = _c(Fn.ADD if by > 0 else Fn.SUB, ab[k], Lit(1))
+                    return tuple(step if x == k else ab[x] for x in range(3))
+                up, lo = moved(1), moved(-1)
+                ra_, rb_ = (up, b) if side == "A" else (a, up)
+                la_, lb_ = (lo, b) if side == "A" else (a, lo)
+                hi = [f"h{side}{k}_{d}" for d in dens]
+                mm = [f"m{side}{k}_{d}" for d in dens]
+                dn = [f"l{side}{k}_{d}" for d in dens]
+                reads = [jp(d) for d in dens]
+                out += [
+                    *_sums(la + 1, lb + 1, ra_, rb_, reads, hi,
+                           f"p{side}{k}"),
+                    *(Decl(x, Scalar.F64, init=Lit(0.0)) for x in dn),
+                    If(_c(Fn.LT, Lit(0), ab[k]), (
+                        *_sums(la + 1, lb + 1, la_, lb_, reads, mm,
+                               f"q{side}{k}"),
+                        *(Assign(Var(dn[d]), _c(Fn.MUL, ab[k], Var(mm[d])))
+                          for d in dens),
+                    )),
+                    *(Assign(Var(f"g{side}{k}_{d}"), _c(
+                        Fn.ADD, Var(f"g{side}{k}_{d}"), _c(
+                            Fn.MUL, Var(f"wt{d}"), _c(
+                                Fn.SUB, _c(Fn.MUL, Var(two), Var(hi[d])),
+                                Var(dn[d])))))
+                      for d in dens),
+                ]
+        return tuple(out)
+
+    head: list[Stmt] = [Note(SPHERICAL_NOTE), *lowstack_differ(la, lb)]
+    if la == lb:
+        head += [Decl("fd", Scalar.F64, init=Lit(0.0)),
+                 If(Var("differ"), (Assign(Var("fd"), Lit(1.0)),))]
+    if many:
+        head.append(Note(MANY_NOTE))
+        for d in dens:
+            if d == 0:
+                continue
+            live = _c(Fn.LT, Lit(d), Var("n_dens"))
+            head += [
+                Decl(f"dd{d}", Scalar.I32, init=Lit(0)),
+                Decl(f"on{d}", Scalar.F64, init=Lit(0.0)),
+                If(live, (Assign(Var(f"dd{d}"), Lit(d)),
+                          Assign(Var(f"on{d}"), Lit(1.0)))),
+            ]
+    return [
+        *head,
+        *(Decl(f"g{s}{k}_{d}", Scalar.F64, init=Lit(0.0))
+          for d in dens for s in "AB" for k in range(3)),
+        Note("per block row (a, b), its weight carried from the spherical M: "
+             "gA_k += wt SUM_t (dA_k E^{ab})_t Jp[row, t], gB likewise "
+             f"(the Cartesian rule, rolled), Hermite order {la + lb + 1}"),
+        lowstack_rows(la, lb, elem),
+    ]
+
+
+def _sph_scatter(max_dens: int) -> list[Stmt]:
+    """`G[d, atom, k] += sk g{side}{k}_{d}`, density `d >= 1` only while
+    `d < n_dens`."""
+    many = max_dens > 1
+    out: list[Stmt] = [Note(ATOMIC_REASON)]
+    for d in range(max_dens):
+        adds: list[Stmt] = []
+        for side, atom in (("A", "aa"), ("B", "ab")):
+            for k in range(3):
+                at = (Lit(d), Var(atom), Lit(k)) if many else (Var(atom),
+                                                              Lit(k))
+                adds.append(AtomicAdd(Index("G", at), _c(
+                    Fn.MUL, Var("sk"), Var(f"g{side}{k}_{d}"))))
+        out += (adds if d == 0 else
+                [If(_c(Fn.LT, Lit(d), Var("n_dens")), tuple(adds))])
+    return out

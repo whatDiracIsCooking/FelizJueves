@@ -99,6 +99,9 @@ TESTS = {
     # The fully spherical mode (#745): (aa|p), a = 0..3, p = 0..6.
     "test/test_eri3_fully_spherical_device.py::test_X_fully_spherical_eri3_is_the_contracted_host":
         Classes("mmd", "eri3"),
+    # Its sub-cells (FreeBreakfast#2537): (pp|d) and (dd|p) launched split.
+    "test/test_eri3_fully_spherical_device.py::test_X_sub_cells_add_up_to_the_cell":
+        Classes("mmd", "eri3"),
     # Its rolled form (#748): (dd|f) and (ff|i), against the host.
     "test/test_eri3_rolled_device.py::test_X_rolled_eri3_is_the_contracted_host":
         Classes("mmd", "eri3"),

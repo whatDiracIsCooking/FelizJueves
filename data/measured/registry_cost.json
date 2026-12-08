@@ -12,23 +12,23 @@
   "gpu": []
  },
  "counts": {
-  "compile/cuda/measured": 111,
-  "compile/cuda/modelled": 526,
-  "compile/hip/measured": 111,
-  "compile/hip/modelled": 526,
-  "gpu/cuda/modelled": 637,
-  "gpu/hip/modelled": 637
+  "compile/cuda/measured": 106,
+  "compile/cuda/modelled": 535,
+  "compile/hip/measured": 106,
+  "compile/hip/modelled": 535,
+  "gpu/cuda/modelled": 641,
+  "gpu/hip/modelled": 641
  },
  "held_out": {
   "compile/cuda": {
-   "n": 111,
-   "median_factor": 1.326,
-   "p90_factor": 2.485
+   "n": 106,
+   "median_factor": 1.331,
+   "p90_factor": 2.535
   },
   "compile/hip": {
-   "n": 111,
-   "median_factor": 1.291,
-   "p90_factor": 1.961
+   "n": 106,
+   "median_factor": 1.3,
+   "p90_factor": 2.256
   },
   "gpu/cuda": {
    "n": 0,
@@ -384,9 +384,9 @@
    "family": "j-chain",
    "tier": "compile",
    "backend": "cuda",
-   "a": -0.246067,
-   "b": 0.1151,
-   "n": 29,
+   "a": -0.579172,
+   "b": 0.120221,
+   "n": 24,
    "L": [
     0,
     1,
@@ -405,9 +405,9 @@
    "family": "j-chain",
    "tier": "compile",
    "backend": "hip",
-   "a": 0.751683,
-   "b": 0.086654,
-   "n": 29,
+   "a": 0.615442,
+   "b": 0.077378,
+   "n": 24,
    "L": [
     0,
     1,
@@ -420,46 +420,6 @@
     "n": 0,
     "median_factor": null,
     "p90_factor": null
-   }
-  },
-  {
-   "family": "j-chain/mmd/dq/d0",
-   "tier": "compile",
-   "backend": "cuda",
-   "a": 1.062747,
-   "b": 0.233004,
-   "n": 5,
-   "L": [
-    0,
-    1,
-    2,
-    3,
-    4
-   ],
-   "held_out": {
-    "n": 5,
-    "median_factor": 1.24,
-    "p90_factor": 1.458
-   }
-  },
-  {
-   "family": "j-chain/mmd/dq/d0",
-   "tier": "compile",
-   "backend": "hip",
-   "a": 1.191486,
-   "b": 0.242891,
-   "n": 5,
-   "L": [
-    0,
-    1,
-    2,
-    3,
-    4
-   ],
-   "held_out": {
-    "n": 5,
-    "median_factor": 1.28,
-    "p90_factor": 1.631
    }
   },
   {
@@ -1048,9 +1008,9 @@
    "family": "pooled",
    "tier": "compile",
    "backend": "cuda",
-   "a": 0.755835,
-   "b": 0.239696,
-   "n": 111,
+   "a": 0.743468,
+   "b": 0.238884,
+   "n": 106,
    "L": [
     0,
     1,
@@ -1069,9 +1029,9 @@
    "family": "pooled",
    "tier": "compile",
    "backend": "hip",
-   "a": 1.260824,
-   "b": 0.245151,
-   "n": 111,
+   "a": 1.263639,
+   "b": 0.245518,
+   "n": 106,
    "L": [
     0,
     1,
@@ -1623,24 +1583,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -1654,24 +1614,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -1685,24 +1645,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -1716,24 +1676,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -1747,24 +1707,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -1778,24 +1738,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -1809,24 +1769,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2181,24 +2141,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2212,24 +2172,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2243,24 +2203,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2274,24 +2234,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2305,24 +2265,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2770,24 +2730,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2801,24 +2761,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2832,24 +2792,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2863,24 +2823,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2894,24 +2854,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2925,24 +2885,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2956,24 +2916,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -2987,24 +2947,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "compile"
     }
@@ -3018,24 +2978,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "compile"
     }
@@ -3917,24 +3877,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -3948,24 +3908,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -3979,24 +3939,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4010,24 +3970,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4041,24 +4001,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4072,24 +4032,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4103,24 +4063,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4134,24 +4094,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4165,24 +4125,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4568,24 +4528,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4599,24 +4559,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4630,24 +4590,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4661,24 +4621,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -4692,24 +4652,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5095,24 +5055,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5126,24 +5086,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5157,24 +5117,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5188,24 +5148,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5219,24 +5179,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5250,24 +5210,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5281,24 +5241,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5622,24 +5582,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5653,24 +5613,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5684,24 +5644,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5715,24 +5675,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5746,24 +5706,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5777,24 +5737,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -5808,24 +5768,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6149,24 +6109,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6180,24 +6140,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6211,24 +6171,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6242,24 +6202,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6273,24 +6233,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6304,24 +6264,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6335,24 +6295,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6676,24 +6636,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6707,24 +6667,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6738,24 +6698,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6769,24 +6729,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6800,24 +6760,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6831,24 +6791,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -6862,24 +6822,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7327,24 +7287,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7358,24 +7318,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7389,24 +7349,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7420,24 +7380,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7451,24 +7411,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7482,24 +7442,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7513,24 +7473,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7761,24 +7721,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 3.0,
-     "basis": "measured",
-     "source": "1 cases"
+     "s": 0.56,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.381,
-     "basis": "measured",
-     "source": "1 cases"
+     "s": 1.85,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.0,
+     "s": 0.56,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.381,
+     "s": 1.85,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7792,24 +7752,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.852,
-     "basis": "measured",
-     "source": "1 cases"
+     "s": 0.632,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.156,
-     "basis": "measured",
-     "source": "1 cases"
+     "s": 1.999,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.852,
+     "s": 0.632,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.156,
+     "s": 1.999,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7823,24 +7783,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 6.238,
-     "basis": "measured",
-     "source": "3 cases"
+     "s": 0.713,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 7.913,
-     "basis": "measured",
-     "source": "3 cases"
+     "s": 2.16,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 6.238,
+     "s": 0.713,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.913,
+     "s": 2.16,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7854,24 +7814,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 5.799,
-     "basis": "measured",
-     "source": "2 cases"
+     "s": 0.804,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 6.594,
-     "basis": "measured",
-     "source": "2 cases"
+     "s": 2.334,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.799,
+     "s": 0.804,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 6.594,
+     "s": 2.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7885,24 +7845,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 6.745,
-     "basis": "measured",
-     "source": "2 cases"
+     "s": 0.906,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 7.879,
-     "basis": "measured",
-     "source": "2 cases"
+     "s": 2.522,
+     "basis": "modelled",
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 6.745,
+     "s": 0.906,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.879,
+     "s": 2.522,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7916,24 +7876,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 9.279,
+     "s": 1.022,
      "basis": "modelled",
-     "source": "fit:j-chain/mmd/dq/d0, extrapolated past L 4"
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 11.089,
+     "s": 2.725,
      "basis": "modelled",
-     "source": "fit:j-chain/mmd/dq/d0, extrapolated past L 4"
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 9.279,
+     "s": 1.022,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 11.089,
+     "s": 2.725,
      "basis": "modelled",
      "source": "compile"
     }
@@ -7947,24 +7907,86 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 11.714,
+     "s": 1.153,
      "basis": "modelled",
-     "source": "fit:j-chain/mmd/dq/d0, extrapolated past L 4"
+     "source": "fit:j-chain"
     },
     "hip": {
-     "s": 14.138,
+     "s": 2.944,
      "basis": "modelled",
-     "source": "fit:j-chain/mmd/dq/d0, extrapolated past L 4"
+     "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 11.714,
+     "s": 1.153,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 14.138,
+     "s": 2.944,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "dq",
+   "deriv": 0,
+   "L": 7,
+   "family": "j-chain",
+   "compile": {
+    "cuda": {
+     "s": 1.3,
+     "basis": "modelled",
+     "source": "fit:j-chain"
+    },
+    "hip": {
+     "s": 3.181,
+     "basis": "modelled",
+     "source": "fit:j-chain"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 1.3,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 3.181,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "dq",
+   "deriv": 0,
+   "L": 8,
+   "family": "j-chain",
+   "compile": {
+    "cuda": {
+     "s": 1.466,
+     "basis": "modelled",
+     "source": "fit:j-chain"
+    },
+    "hip": {
+     "s": 3.437,
+     "basis": "modelled",
+     "source": "fit:j-chain"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 1.466,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 3.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8195,24 +8217,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8226,24 +8248,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8257,24 +8279,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8288,24 +8310,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8319,24 +8341,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8350,24 +8372,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8381,24 +8403,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8412,24 +8434,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.75,
+     "s": 1.3,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.889,
+     "s": 3.181,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.75,
+     "s": 1.3,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.889,
+     "s": 3.181,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8443,24 +8465,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.964,
+     "s": 1.466,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 4.241,
+     "s": 3.437,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.964,
+     "s": 1.466,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.241,
+     "s": 3.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8474,24 +8496,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.203,
+     "s": 1.653,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 4.625,
+     "s": 3.713,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.203,
+     "s": 1.653,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.625,
+     "s": 3.713,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8505,24 +8527,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.472,
+     "s": 1.865,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 5.044,
+     "s": 4.012,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.472,
+     "s": 1.865,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.044,
+     "s": 4.012,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8536,24 +8558,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.773,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 5.501,
+     "s": 4.334,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.773,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.501,
+     "s": 4.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -8567,24 +8589,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 3.112,
+     "s": 2.371,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 5.999,
+     "s": 4.683,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.112,
+     "s": 2.371,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.999,
+     "s": 4.683,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9001,24 +9023,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9032,24 +9054,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9063,24 +9085,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9094,24 +9116,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9125,24 +9147,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9156,24 +9178,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9187,24 +9209,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9218,24 +9240,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9249,24 +9271,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9280,24 +9302,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 18.414,
+     "s": 18.055,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 32.046,
+     "s": 32.243,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 18.414,
+     "s": 18.055,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 32.046,
+     "s": 32.243,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9311,24 +9333,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 23.401,
+     "s": 22.927,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 40.949,
+     "s": 41.216,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 23.401,
+     "s": 22.927,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 40.949,
+     "s": 41.216,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9342,24 +9364,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 29.74,
+     "s": 29.113,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 52.325,
+     "s": 52.685,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 29.74,
+     "s": 29.113,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 52.325,
+     "s": 52.685,
      "basis": "modelled",
      "source": "compile"
     }
@@ -9373,24 +9395,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 37.795,
+     "s": 36.969,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 66.862,
+     "s": 67.347,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 37.795,
+     "s": 36.969,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 66.862,
+     "s": 67.347,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10737,24 +10759,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10768,24 +10790,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10799,24 +10821,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10830,24 +10852,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10861,24 +10883,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10892,24 +10914,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10923,24 +10945,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10954,24 +10976,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.75,
+     "s": 1.3,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.889,
+     "s": 3.181,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.75,
+     "s": 1.3,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.889,
+     "s": 3.181,
      "basis": "modelled",
      "source": "compile"
     }
@@ -10985,24 +11007,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.964,
+     "s": 1.466,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 4.241,
+     "s": 3.437,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.964,
+     "s": 1.466,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.241,
+     "s": 3.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11016,24 +11038,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.203,
+     "s": 1.653,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 4.625,
+     "s": 3.713,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.203,
+     "s": 1.653,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.625,
+     "s": 3.713,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11047,24 +11069,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.472,
+     "s": 1.865,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 5.044,
+     "s": 4.012,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.472,
+     "s": 1.865,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.044,
+     "s": 4.012,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11078,24 +11100,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 2.773,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 5.501,
+     "s": 4.334,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.773,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.501,
+     "s": 4.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11109,24 +11131,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 3.112,
+     "s": 2.371,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     },
     "hip": {
-     "s": 5.999,
+     "s": 4.683,
      "basis": "modelled",
      "source": "fit:j-chain, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.112,
+     "s": 2.371,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.999,
+     "s": 4.683,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11884,24 +11906,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11915,24 +11937,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11946,24 +11968,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -11977,24 +11999,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12008,24 +12030,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12039,24 +12061,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12070,24 +12092,86 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "jab",
+   "deriv": 1,
+   "L": 7,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 11.197,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 19.732,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 11.197,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 19.732,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "jab",
+   "deriv": 1,
+   "L": 8,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 14.218,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 25.224,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 14.218,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 25.224,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12845,24 +12929,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12876,24 +12960,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12907,24 +12991,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12938,24 +13022,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -12969,24 +13053,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13000,24 +13084,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13031,24 +13115,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13062,24 +13146,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13093,24 +13177,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13124,24 +13208,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 18.414,
+     "s": 18.055,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 32.046,
+     "s": 32.243,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 18.414,
+     "s": 18.055,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 32.046,
+     "s": 32.243,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13155,24 +13239,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 23.401,
+     "s": 22.927,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 40.949,
+     "s": 41.216,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 23.401,
+     "s": 22.927,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 40.949,
+     "s": 41.216,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13186,24 +13270,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 29.74,
+     "s": 29.113,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 52.325,
+     "s": 52.685,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 29.74,
+     "s": 29.113,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 52.325,
+     "s": 52.685,
      "basis": "modelled",
      "source": "compile"
     }
@@ -13217,24 +13301,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 37.795,
+     "s": 36.969,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 66.862,
+     "s": 67.347,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 37.795,
+     "s": 36.969,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 66.862,
+     "s": 67.347,
      "basis": "modelled",
      "source": "compile"
     }
@@ -14860,24 +14944,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -14891,24 +14975,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -14922,24 +15006,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -14953,24 +15037,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -14984,24 +15068,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15015,24 +15099,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15046,24 +15130,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15077,24 +15161,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 11.401,
+     "s": 11.197,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 19.626,
+     "s": 19.732,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15108,24 +15192,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 14.489,
+     "s": 14.218,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 25.079,
+     "s": 25.224,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15139,24 +15223,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 18.414,
+     "s": 18.055,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 32.046,
+     "s": 32.243,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 18.414,
+     "s": 18.055,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 32.046,
+     "s": 32.243,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15170,24 +15254,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 23.401,
+     "s": 22.927,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 40.949,
+     "s": 41.216,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 23.401,
+     "s": 22.927,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 40.949,
+     "s": 41.216,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15201,24 +15285,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 29.74,
+     "s": 29.113,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 52.325,
+     "s": 52.685,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 29.74,
+     "s": 29.113,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 52.325,
+     "s": 52.685,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15232,24 +15316,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 37.795,
+     "s": 36.969,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     },
     "hip": {
-     "s": 66.862,
+     "s": 67.347,
      "basis": "modelled",
      "source": "fit:pooled, extrapolated past L 8"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 37.795,
+     "s": 36.969,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 66.862,
+     "s": 67.347,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15666,24 +15750,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15697,24 +15781,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15728,24 +15812,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15759,24 +15843,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15790,24 +15874,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15821,24 +15905,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15852,24 +15936,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15883,24 +15967,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.75,
+     "s": 1.3,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.889,
+     "s": 3.181,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.75,
+     "s": 1.3,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.889,
+     "s": 3.181,
      "basis": "modelled",
      "source": "compile"
     }
@@ -15914,24 +15998,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.964,
+     "s": 1.466,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 4.241,
+     "s": 3.437,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.964,
+     "s": 1.466,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.241,
+     "s": 3.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16100,24 +16184,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16131,24 +16215,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16162,24 +16246,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16193,24 +16277,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16224,24 +16308,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16255,24 +16339,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16286,24 +16370,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16534,24 +16618,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.782,
+     "s": 0.56,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.121,
+     "s": 1.85,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16565,24 +16649,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.877,
+     "s": 0.632,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.313,
+     "s": 1.999,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16596,24 +16680,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 0.984,
+     "s": 0.713,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.522,
+     "s": 2.16,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16627,24 +16711,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.104,
+     "s": 0.804,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.75,
+     "s": 2.334,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16658,24 +16742,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.239,
+     "s": 0.906,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 2.999,
+     "s": 2.522,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16689,24 +16773,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.39,
+     "s": 1.022,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.271,
+     "s": 2.725,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16720,24 +16804,24 @@
    "family": "j-chain",
    "compile": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "fit:j-chain"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "fit:j-chain"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 1.56,
+     "s": 1.153,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.567,
+     "s": 2.944,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16968,24 +17052,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -16999,24 +17083,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17030,24 +17114,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17061,24 +17145,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17092,24 +17176,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17123,24 +17207,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17154,24 +17238,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17681,24 +17765,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17712,24 +17796,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17743,24 +17827,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17774,24 +17858,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17805,24 +17889,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17836,24 +17920,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -17867,24 +17951,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18301,24 +18385,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.129,
+     "s": 2.103,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 3.528,
+     "s": 3.538,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18332,24 +18416,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 2.706,
+     "s": 2.671,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 4.509,
+     "s": 4.523,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18363,24 +18447,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 3.439,
+     "s": 3.391,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 5.761,
+     "s": 5.782,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18394,24 +18478,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 4.371,
+     "s": 4.306,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 7.362,
+     "s": 7.39,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18425,24 +18509,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 5.555,
+     "s": 5.468,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 9.407,
+     "s": 9.447,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18456,24 +18540,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 7.059,
+     "s": 6.944,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 12.02,
+     "s": 12.076,
      "basis": "modelled",
      "source": "compile"
     }
@@ -18487,24 +18571,24 @@
    "family": "gradients",
    "compile": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "fit:pooled"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "fit:pooled"
     }
    },
    "gpu": {
     "cuda": {
-     "s": 8.971,
+     "s": 8.818,
      "basis": "modelled",
      "source": "compile"
     },
     "hip": {
-     "s": 15.359,
+     "s": 15.437,
      "basis": "modelled",
      "source": "compile"
     }

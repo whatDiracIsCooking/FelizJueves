@@ -1275,6 +1275,7 @@
    "one_electron.potential"
   ],
   "eri.j_coulomb.kernel_dq": [
+   "eri.density_fit.kernel_eri3",
    "ir",
    "mmd.e_fragment",
    "plan.targets",
@@ -2054,8 +2055,10 @@
    "spec"
   ],
   "gradient.kernel_gjab": [
+   "eri.density_fit.kernel_eri3",
    "gradient.kernel_g1e",
    "ir",
+   "mmd.e_fragment",
    "plan",
    "plan.__main__",
    "plan.batching",

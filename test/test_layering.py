@@ -5731,6 +5731,27 @@ def test_the_full_eri_builders_reach_neither_their_witness_nor_a_machine(
             assert not hit, f"{start} reaches {hit}"
 
 
+# ---------------------------------------------------------------------------
+# #795: the spherical J gradient. `kernel_dq`'s spherical density and
+# `kernel_gjab`'s spherical input read the solid-harmonic CSR tables
+# (`kernel_eri3.ToSpherical`, which moved there from `kernel_geri3` so the J
+# chain's builder need not import the gradient package), and `kernel_gjab`
+# rolls its several-density sums over `e_fragment`'s per-axis tables.
+# ---------------------------------------------------------------------------
+
+for _rule_name, _mod in (("dq_builder", "eri.density_fit.kernel_eri3"),
+                         ("gjab_builder", "eri.density_fit.kernel_eri3"),
+                         ("gjab_builder", "mmd.e_fragment")):
+    RULES[_rule_name] = Rule(RULES[_rule_name].why + f", and `{_mod}` "
+                             "(#795: the spherical tables / the rolled sums)",
+                             RULES[_rule_name].may | frozenset((_mod,)),
+                             RULES[_rule_name].must_not)
+EDGES["eri.j_coulomb.kernel_dq"] = EDGES["eri.j_coulomb.kernel_dq"] | {
+    "eri.density_fit.kernel_eri3"}
+EDGES["gradient.kernel_gjab"] = EDGES["gradient.kernel_gjab"] | {
+    "eri.density_fit.kernel_eri3", "mmd.e_fragment"}
+
+
 if __name__ == "__main__":
     import sys
 

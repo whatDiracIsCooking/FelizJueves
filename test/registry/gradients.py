@@ -8,9 +8,13 @@ BOTH = ("rtx3080", "rx9060xt")
 
 CASES = [
     # gs, gt, gv and the gjab chain through (ff) on both cards (#614, #619).
-    *(case for q in ("s", "t", "v", "jab") for case in ladder(
+    *(case for q in ("s", "t", "v") for case in ladder(
         "mmd", q, 1, compile=range(5), gpu=range(7),
         cards=dict.fromkeys(BOTH, range(7)))),
+    # gjab likewise; its spherical twin ssgjab_ (#795) adds compile cases
+    # through (gg), L = 8, interpreted there, on no card.
+    *ladder("mmd", "jab", 1, compile=range(9), gpu=range(7),
+            interpreted=range(9), cards=dict.fromkeys(BOTH, range(7))),
     # hgs, S on HGP (kernel_hgs): compiled through (ff), not run on a card.
     *ladder("hgp", "s", 1, compile=range(7), gpu=range(7)),
     # gk: H2O/STO-3G and CO/cc-pVTZ's 256 classes on both cards (#618).
@@ -115,6 +119,10 @@ PATHS = (
 
 TESTS = {
     "test/test_emit_grad.py::test_X_compiles_the_gradient_unit": Classes("mmd", "s", 1),
+    "test/test_emit_grad_j_sph.py::test_X_compiles_the_unit":
+        Classes("mmd", "jab", 1),
+    "test/test_emit_grad_j_sph.py::test_X_compiles_several_densities":
+        Classes("mmd", "jab", 1),
     "test/test_emit_grad_mu.py::test_X_compiles_the_unit":
         Classes("mmd", "dipole", 1),
     "test/test_emit_hgs.py::test_X_compiles_the_unit": Classes("hgp", "s", 1),
