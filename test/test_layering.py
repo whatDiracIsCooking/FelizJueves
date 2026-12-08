@@ -5763,6 +5763,52 @@ RULES["gk_builder"] = Rule(RULES["gk_builder"].why + ", and `eri.density_"
 EDGES["gradient.kernel_gk"] = EDGES["gradient.kernel_gk"] | {
     "eri.density_fit.kernel_eri3"}
 
+# ---------------------------------------------------------------------------
+# #798: the Gamma-gather. `kernel_ggather` is `kernel_gk`'s rolled form
+# (its tables, signs and sums reused) over a packed spherical slab, so it
+# reads the solid-harmonic tables (`kernel_eri3`); `host_gather`, its
+# witness, reads the slab's layout from `eri.full_eri.packed` and
+# `gradient.host`'s shell-to-atom map. Neither reads the other.
+# ---------------------------------------------------------------------------
+
+RULES["ggather_builder"] = _rule(
+    "kernel_ggather.py: the Gamma-gather -- `d/dR SUM Gam . G` straight "
+    "from the packed spherical slab, `kernel_gk`'s rolled tables and sums, "
+    "the K class's plan one bra order up, the solid-harmonic tables",
+    ("spec", "=ir", "plan", "mmd.e_fragment", "mmd.recurrence",
+     "mmd.kernel", "eri.k_exchange.kernel_k", "eri.k_exchange.levers.seams",
+     "eri.density_fit.kernel_eri3", "gradient.kernel_g1e",
+     "gradient.kernel_gk"),
+    ao=_GRAD_WITNESS, **{"gradient.host": _GRAD_WITNESS,
+                         "gradient.host_gather": _GRAD_WITNESS},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULES["gradient_host_gather"] = _rule(
+    "host_gather.py: the gather's host -- the slab's weight carried to "
+    "four indices (`eri.full_eri.packed`'s layout), all four centres "
+    "differentiated analytically (`mmd.hermite`)",
+    ("ao", "mmd.hermite", "one_electron.potential", "eri.full_eri.packed",
+     "gradient.host"),
+    **{"=ir": "a host reference is arithmetic, not instructions",
+       "gradient.kernel_ggather": "the kernel is what this module checks"})
+RULE_OF |= {"gradient.kernel_ggather": "ggather_builder",
+            "gradient.host_gather": "gradient_host_gather"}
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Gamma-gather "
+                       "ladder (#798)",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_ggather",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_ggather"}
+EDGES |= {k: frozenset(v) for k, v in {
+    "gradient.kernel_ggather": (
+        "eri.density_fit.kernel_eri3", "eri.k_exchange.kernel_k",
+        "eri.k_exchange.levers.seams", "gradient.kernel_g1e",
+        "gradient.kernel_gk", "ir", "mmd.e_fragment", "mmd.kernel",
+        "mmd.recurrence", "plan.schedule", "plan.targets", "spec"),
+    "gradient.host_gather": (
+        "ao.pairs", "ao.shell", "eri.full_eri.packed", "gradient.host",
+        "mmd.hermite", "one_electron.potential"),
+}.items()}
+
 
 if __name__ == "__main__":
     import sys

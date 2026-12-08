@@ -784,7 +784,9 @@ _HIGHER_ORDER_REFUSAL = (
 # (`gradient.kernel_gf`); and `JX`, the matrix form of `JAB`'s bra
 # derivative, `J1[k, m, n]` (`hessian.kernel_jx`, d1 only); and `DIPOLE`
 # and `QUADRUPOLE`, `SUM_mn M_mn dMU^c_mn/dR` per component about a fixed
-# origin (`gradient.kernel_gmu`). Each on its
+# origin (`gradient.kernel_gmu`); and `ERI`, the full ERI's packed
+# spherical slab contracted with a weight `Gam` over one scatter pass's
+# tasks, the Gamma-gather (`gradient.kernel_ggather`, #798). Each on its
 # native engine (MMD; HGP for `F`),
 # and `J`, `K`, `T`, `S`, `V`, `ERI3`, `METRIC`, `DIPOLE` and `QUADRUPOLE`
 # on HGP too
@@ -792,7 +794,8 @@ _HIGHER_ORDER_REFUSAL = (
 GRADIENT_TARGETS = frozenset((Target.S, Target.T, Target.V, Target.JAB,
                               Target.K, Target.METRIC, Target.ERI3,
                               Target.DQ, Target.F, Target.KX1, Target.KXC,
-                              Target.JX, Target.DIPOLE, Target.QUADRUPOLE))
+                              Target.JX, Target.DIPOLE, Target.QUADRUPOLE,
+                              Target.ERI))
 
 # The targets that exist at d1 ONLY: a derivative matrix, whose d0 is the
 # matrix itself and whose d2 nothing asks for -- the exchange derivative
@@ -833,7 +836,7 @@ GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
 
 _GRADIENT_REFUSAL = (
     "a first derivative is built for S, T, V, DIPOLE, QUADRUPOLE, JAB, JX, "
-    "K, KX1, KXC, METRIC, ERI3 and DQ on "
+    "K, KX1, KXC, METRIC, ERI3, ERI and DQ on "
     "the MMD engine, and for F, J, K, T, S, V, ERI3, METRIC, DIPOLE and "
     "QUADRUPOLE on the HGP engine "
     "(felizjueves.gradient, "

@@ -315,6 +315,27 @@ rolled `gk` body. The Cartesian `gk_` text is unchanged.
   cloud container, 2026-12-08). All 625 units admissible on both arches
   (`SPH_REFUSED` empty); worst `ssgk_44_44`, 28,304 B on `sm_86`
   (25,056 B on `gfx1200`).
+
+**The Gamma-gather `gsxeri_` (#798, #795 part 3)**
+(`docs/implementation/gradient.md`, "The Gamma-gather"). This is
+`gradient/kernel_ggather.py`, the adjoint of a `sxeri_` scatter pass: `G
++= scale SUM Gam[place] d(ab|cd)/dR` over `sxeri_`'s own tasks, roles,
+guard and row range. One warp per task, the reduction before 12 atomics.
+A, B and C come by the Cartesian rule and D by invariance (option (b),
+the only one for a general `Gam`). Its key is `Spec(COULOMB, 1, am,
+Target.ERI)`.
+- **Host** `gradient/host_gather.py`: from the slab, all four centres. It
+  is held to central differences (`slow`) and to invariance.
+- **Interpreted** (`test_kernel_ggather.py`): every class with L <= 4 on
+  an s, p, d basis, each term, whole slab and a row range; (ss|sg),
+  (sg|sg), (ps|pg) (`slow`); libcint's `int2e_ip1_cart` at (sg|sg)
+  (`oracle`, `slow`, 1e-12).
+- **Ladder** `--grad-gather-l` (0..4, bare 2, 225 classes at 4); nvcc and
+  hipcc compile every unit (`test_emit_grad_gather.py`).
+- **Measured**: `data/measured/gather.json` (`devtools/measure.sh
+  gather-compile`, rule declared before any row: 300 s, 41,120 B).
+  All 225 units admissible on both arches (`REFUSED` empty); worst
+  `gsxeri_4444`, 32,768 B on `sm_86` and 30,496 B on `gfx1200`.
 - **Not done:** no card run, no clock.
 **`gmetric` has an HGP twin, interpreted and compiled, on no card**
 (`docs/implementation/hgp_df.md`, "The metric's nuclear gradient on HGP"):
