@@ -166,6 +166,7 @@ __all__ = [
     "DENSITIES",
     "DENSITY_AO",
     "DENSITY_SPH",
+    "SPH",
     "LOWSTACK_MIN_PAIR_L",
     "LOWSTACK_NOTE",
     "PARAMS",
@@ -189,7 +190,10 @@ AO_PARAMS = ("n_rec", "n_ao", "eta", "XPA", "XPB", "s", "w", "off_c", "off_d",
 # Where the kernel reads D_cd from: "pairs", the host's gathered block per
 # ket shell pair (`Dcd[pair[k], r]`, the default and the specification's), or
 # "ao", the symmetric AO density (`Dao[off_c[k] + i, off_d[k] + j]`).
-DENSITIES = ("pairs", "ao", "sph")
+# These two have both forms; "sph" (DENSITY_SPH, #795) has the low-stack
+# form only, so it is accepted beside them and not listed among them.
+DENSITIES = ("pairs", "ao")
+SPH = "sph"
 
 DENSITY_AO = (
     "density='ao': D_cd is read from the AO density itself, "
@@ -271,8 +275,9 @@ def dq_name(cls: tuple[int, int] | Spec, *, density: str = "pairs") -> str:
 
 
 def _density(density: object) -> str:
-    if density not in DENSITIES:
-        raise ValueError(f"density is one of {DENSITIES}, not {density!r}")
+    if density not in (*DENSITIES, SPH):
+        raise ValueError(f"density is one of {(*DENSITIES, SPH)}, "
+                         f"not {density!r}")
     return density  # type: ignore[return-value]
 
 

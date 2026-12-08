@@ -284,9 +284,15 @@ def test_an_ancestor_shells_flock_is_this_runs(tmp_path) -> None:
 
 def test_a_non_ancestors_flock_is_not_this_runs(tmp_path) -> None:
     lock = tmp_path / "card.lock"
+    # The holder calls flock(2) itself: /proc/locks names the process that
+    # called it (held_by_this_run), and a shell's `flock "$fd"` is a child
+    # that exits, which some kernels (6.18) then name in place of the shell.
     holder = subprocess.Popen(
-        ["bash", "-c", f'exec {{fd}}>>"{lock}" && flock -n "$fd" && '
-         'echo held && exec sleep 30'], stdout=subprocess.PIPE, text=True)
+        [sys.executable, "-c",
+         "import fcntl, sys, time; f = open(sys.argv[1], 'a'); "
+         "fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); "
+         "print('held', flush=True); time.sleep(30)", str(lock)],
+        stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == "held"
         assert not conftest.held_by_this_run(lock)
