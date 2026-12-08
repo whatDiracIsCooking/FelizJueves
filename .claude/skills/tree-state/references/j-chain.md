@@ -112,7 +112,7 @@ stage 2): `build_dq_kernel(cls)` / `build_jab_kernel(cls)` pick it when
 `la + lb >= LOWSTACK_MIN_PAIR_L = 6`: (ff), and past f (gd) up). The
 mixed f classes stay unrolled: their frames are 0 to 936 B with no
 spill, and the low-stack form is slower there. `lowstack=` forces either
-form, and `density="ao"` takes both. Name, parameters, launch and output
+form, and `density="ao"` takes both; `density="sph"` (`dq_{la}_{lb}_sph`, #795, a spherical `Ds` for the gradient chain's `ssgjab_`, `gradient.md`) is low-stack only. Name, parameters, launch and output
 contract are the same, so free-breakfast's emitter calls the same
 builders. Per-axis `E` tables (`axis_tables_fragment`), the rows as
 `cartesian_loops`, the Hermite index in closed form -- but NOT

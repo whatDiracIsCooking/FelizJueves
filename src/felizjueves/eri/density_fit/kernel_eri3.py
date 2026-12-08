@@ -337,6 +337,7 @@ __all__ = [
     "OUT",
     "PACKED_CELL_ARRAYS",
     "PARAM_OF",
+    "ToSpherical",
     "aux_harmonics",
     "build_bra_transform_kernel",
     "build_warp_eri3_kernel",
@@ -1017,6 +1018,71 @@ def aux_harmonics(l: int) -> tuple[tuple[float, ...], ...]:  # noqa: E741
         inv = 1.0 / math.sqrt(norm2)
         out.append(tuple(c * inv * scale for c in col))
     return tuple(out)
+
+
+def _mul(x: Expr, y: Expr) -> Call:
+    return _c(Fn.MUL, x, y)
+
+
+class ToSpherical:
+    """`aux_harmonics(l)` transposed, as `ir.Const` CSR tables keyed by the
+    Cartesian row (THE SPHERICAL-GAMMA INPUT, the low-stack form):
+    `{kernel}_sc{l}_off` (I32, `ncart + 1`: Cartesian `i`'s terms are
+    `off[i] .. off[i+1]`), `..._idx` (I32, the harmonic `m + l`) and
+    `..._val` (F64, `c[m][i]`), each row's nonzero terms in harmonic order.
+    In global memory (`Const(global_memory=True)`, #766): a separately
+    compiled library's units share one 64 KiB constant bank, which three
+    families of 70 classes' tables overflowed (FreeBreakfast#2151). Named
+    after the kernel, as when they were `__constant__` with external
+    linkage, so no two units' tables share a name either way."""
+
+    def __init__(self, kernel: str) -> None:
+        self.kernel = kernel
+        self.tables: dict[str, Const] = {}
+
+    def at(self, l: int, part: str, k: Expr) -> Index:  # noqa: E741
+        n = f"{self.kernel}_sc{l}_{part}"
+        if n not in self.tables:
+            c = aux_harmonics(l)
+            rows = [[(mu, col[i]) for mu, col in enumerate(c) if col[i] != 0.0]
+                    for i in range(len(ef.cartesians(l)))]
+            flat = [t for row in rows for t in row]
+            off, acc = [0], 0
+            for row in rows:
+                acc += len(row)
+                off.append(acc)
+            vals = {"off": tuple(off), "idx": tuple(m for m, _ in flat),
+                    "val": tuple(float(v) for _, v in flat)}[part]
+            self.tables[n] = Const(n, Scalar.F64 if part == "val"
+                                   else Scalar.I32, vals, global_memory=True)
+        return Index(n, (k,))
+
+    def row_sum(self, l: int, row: Expr, term, acc: str,  # noqa: E741
+                tag: str) -> tuple[Stmt, ...]:
+        """`acc = SUM_k val[k] term(idx[k])` over Cartesian `row`'s terms."""
+        k = Var(f"{tag}_k")
+        return (Decl(acc, Scalar.F64, init=Lit(0.0)),
+                For(k.name, self.at(l, "off", row),
+                    self.at(l, "off", _iadd(row, Lit(1))), Lit(1),
+                    (Assign(Var(acc), _iadd(Var(acc), _mul(
+                        self.at(l, "val", k), term(self.at(l, "idx", k))))),)))
+
+    def over_terms(self, l: int, row: Expr, tag: str,  # noqa: E741
+                   body) -> tuple[Stmt, ...]:
+        """`body(m, c)`'s statements once per nonzero `c^l[m][row]` of
+        Cartesian `row`: `m` the harmonic (I32), `c` its coefficient (F64),
+        rolled over the CSR tables. At s and p the transform is the
+        identity, so `body(row, None)` once, straight-line: no table, no
+        loop (#795)."""
+        if l <= 1:
+            return tuple(body(row, None))
+        k = Var(f"{tag}_k")
+        return (For(k.name, self.at(l, "off", row),
+                    self.at(l, "off", _iadd(row, Lit(1))), Lit(1),
+                    tuple(body(self.at(l, "idx", k), self.at(l, "val", k)))),)
+
+    def consts(self) -> tuple[Const, ...]:
+        return tuple(self.tables.values())
 
 
 def _shifted(t: tuple[Expr, Expr, Expr], tau: tuple[int, int, int]

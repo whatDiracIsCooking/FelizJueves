@@ -221,6 +221,24 @@ for CUDA, `.hip` for HIP):
   is NEVER in the no-flag default nor in KERNEL_GEN_CMD. Every name
   starts `gmu_` or `gquad_`, so none collides with another ladder's.
 
+- the spherical J-gradient ladder, `--grad-j-sph-l [LMAX]`
+  (`gradient.kernel_gjab` THE SPHERICAL INPUT, #795): for every pair class
+  `(la, lb)`, `la <= lb <= LMAX` (2 when the flag is given bare),
+  `ssgjab_{la}{lb}` (the d1 `gjab` over a density in real solid
+  harmonics, the low-stack form) and the spherical ket pre-contraction
+  `dq_{la}_{lb}_sph` (`kernel_dq`, `density="sph"`); with
+  `--grad-j-max-dens N` (default 1) the gradient units are SEVERAL
+  DENSITIES, `ssgjab_{la}{lb}_d{N}` (`n_dens` densities a launch, 1 to
+  N). Accepted 0..`GRAD_J_SPH_L_MAX` = 4 (interpreted against the
+  Cartesian kernels over `Cᵀ Ms C` through (gg) and the host at (gg);
+  every unit compiled by nvcc and hipcc, data/measured/gjab_g.json); above
+  it is a 2. The `[p|q]` classes `gjab` reads are the J chain's, written by
+  `--class`, not by this flag, and the one-batch form cannot serve the top
+  ones (`kernel_gjab.PQ_REFUSED`, docs/implementation/gradient.md). It ADDS
+  units beside the J ladders, as `--grad-l` does, and is NEVER in the
+  no-flag default nor in KERNEL_GEN_CMD. Every name starts `ssgjab_` or
+  ends `_sph`, so none collides with another ladder's.
+
 - the exchange-gradient ladder, `--grad-k-l [LMAX]`
   (`gradient.kernel_gk`): for every K class `(la, lc | lb, ld)`, the
   Hermite pairing, each `l <= LMAX` (1 when the flag is given bare: the
@@ -867,6 +885,8 @@ DEFAULT_QUAD_L = 2  # `--quad-l` given bare: (ss) through (dd), 6 units
 QUAD_L_MAX = 2  # the quadrupole is validated through (dd) only
 DEFAULT_GRAD_L = 2  # `--grad-l` given bare: (ss) through (dd), 24 units
 GRAD_L_MAX = 3  # the gradient kernels are validated through (ff) interpreted
+DEFAULT_GRAD_J_SPH_L = 2  # `--grad-j-sph-l` given bare: (ss) through (dd)
+GRAD_J_SPH_L_MAX = 4  # ssgjab_ / dq_*_sph through (gg) (#795)
 DEFAULT_GRAD_MU_L = 2  # `--grad-mu-l` given bare: (ss) through (dd), 12 units
 GRAD_MU_L_MAX = 3  # gmu_ / gquad_ are validated through (ff) interpreted
 DEFAULT_GRAD_K_L = 1  # `--grad-k-l` given bare: every s / p K class, 16 units
@@ -1364,6 +1384,26 @@ def grad_mu_classes(lmax: int) -> list[tuple[int, int]]:
         raise ValueError(f"--grad-mu-l {lmax!r} is outside "
                          f"0..{GRAD_MU_L_MAX}")
     return [(la, lb) for la in range(lmax + 1) for lb in range(la, lmax + 1)]
+
+
+def grad_j_sph_classes(lmax: int) -> list[tuple[int, int]]:
+    """Every pair class `(la, lb)`, `la <= lb <= lmax`, over
+    `0..GRAD_J_SPH_L_MAX`."""
+    if type(lmax) is not int or not 0 <= lmax <= GRAD_J_SPH_L_MAX:
+        raise ValueError(f"--grad-j-sph-l {lmax!r} is outside "
+                         f"0..{GRAD_J_SPH_L_MAX}")
+    return [(la, lb) for la in range(lmax + 1) for lb in range(la, lmax + 1)]
+
+
+def generate_grad_j_sph(backend: str, arch: Arch, out: Path, lmax: int,
+                        max_dens: int = 1) -> list[Path]:
+    """Emit `ssgjab_{la}{lb}[_d{max_dens}]` and `dq_{la}_{lb}_sph` of every
+    pair class through `lmax` into `out` (#795); return the paths."""
+    kernels = [k for c in grad_j_sph_classes(lmax) for k in (
+        build_gjab_kernel(c, spherical=True, max_dens=max_dens),
+        build_dq_kernel(c, density="sph"))]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
 
 
 def generate_grad_mu(backend: str, arch: Arch, out: Path,
@@ -2272,6 +2312,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.eri3_l is not None or args.mu_l is not None
             or args.quad_l is not None
             or args.grad_l is not None or args.grad_k_l is not None
+            or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
             or args.grad_f_l is not None
@@ -2303,7 +2344,8 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--hgp-eri3-l / --hgp-grad-eri3-l / --hgp-grad-metric-l / "
               "--hgp-hess-eri3-l / --hgp-hess-metric-l / "
               "--rys-metric-l / --rys-eri3-l / "
-              "--mu-l / --quad-l / --grad-l / --grad-mu-l / --grad-k-l / "
+              "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
+              "--grad-mu-l / --grad-k-l / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2412,6 +2454,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_QUAD_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-l", dest="grad_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_L, default=None, metavar="LMAX")
+    ap.add_argument("--grad-j-sph-l", dest="grad_j_sph_l", type=int,
+                    nargs="?", const=DEFAULT_GRAD_J_SPH_L, default=None,
+                    metavar="LMAX")
+    ap.add_argument("--grad-j-max-dens", dest="grad_j_max_dens", type=int,
+                    default=None, metavar="N")
     ap.add_argument("--grad-mu-l", dest="grad_mu_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_MU_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-df-l", dest="grad_df_l", type=int, nargs="?",
@@ -2552,6 +2599,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                  or args.eri3_l is not None or args.mu_l is not None
             or args.quad_l is not None
             or args.grad_l is not None or args.grad_k_l is not None
+            or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
             or args.grad_f_l is not None
@@ -2583,7 +2631,8 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hgp-eri3-l / --hgp-grad-eri3-l / --hgp-grad-metric-l / "
               "--hgp-hess-eri3-l / --hgp-hess-metric-l / "
               "--rys-metric-l / --rys-eri3-l / "
-              "--mu-l / --quad-l / --grad-l / --grad-mu-l / --grad-k-l / "
+              "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
+              "--grad-mu-l / --grad-k-l / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2619,6 +2668,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                      or args.eri3_l is not None or args.mu_l is not None
             or args.quad_l is not None
             or args.grad_l is not None or args.grad_k_l is not None
+            or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
             or args.grad_f_l is not None
@@ -2647,7 +2697,8 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--dense-eri-l / --sx-l / "
               "--metric-l / --eri3-l / --hgp-metric-l / --hgp-eri3-l / "
               "--rys-metric-l / --rys-eri3-l / "
-              "--mu-l / --quad-l / --grad-l / --grad-mu-l / --grad-k-l / "
+              "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
+              "--grad-mu-l / --grad-k-l / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2730,6 +2781,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.quad_l is not None and not 0 <= args.quad_l <= QUAD_L_MAX:
         print(f"emit: --quad-l {args.quad_l} is outside 0..{QUAD_L_MAX}: the "
               "quadrupole is validated through (dd) only",
+              file=sys.stderr)
+        return 2
+    if (args.grad_j_sph_l is not None
+            and not 0 <= args.grad_j_sph_l <= GRAD_J_SPH_L_MAX):
+        print(f"emit: --grad-j-sph-l {args.grad_j_sph_l} is outside "
+              f"0..{GRAD_J_SPH_L_MAX}: the spherical J gradient is built "
+              "through (gg) only", file=sys.stderr)
+        return 2
+    if args.grad_j_max_dens is not None and (
+            args.grad_j_sph_l is None or args.grad_j_max_dens < 1):
+        print("emit: --grad-j-max-dens N (N >= 1) is the spherical J "
+              "gradient's density count: it needs --grad-j-sph-l",
               file=sys.stderr)
         return 2
     if args.grad_l is not None and not 0 <= args.grad_l <= GRAD_L_MAX:
@@ -3004,6 +3067,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         written += generate_quad(args.backend, arch, args.out, args.quad_l)
     if args.grad_l is not None:  # beside the J chain, never by default
         written += generate_grad(args.backend, arch, args.out, args.grad_l)
+    if args.grad_j_sph_l is not None:  # beside the J chain, never by default
+        written += generate_grad_j_sph(args.backend, arch, args.out,
+                                       args.grad_j_sph_l,
+                                       args.grad_j_max_dens or 1)
     if args.grad_mu_l is not None:  # beside the J chain, never by default
         written += generate_grad_mu(args.backend, arch, args.out,
                                     args.grad_mu_l)

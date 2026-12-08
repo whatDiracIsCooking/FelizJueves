@@ -9,6 +9,12 @@ against the host, kernel classes at L <= 4 only, except the DF terms,
 through (ff|i) and (i|i) since #613, `gs`, `gt`, `gv` through (ff)
 since #614, `gk` through `(ff|ff)` since #618 and the whole `gjab` chain
 (`DQ`, raised `[p|q]`, `gjab`) through (ff) since #619; which inputs, per kernel, in the tables below).
+The `gjab` chain also takes a SPHERICAL density, several at once
+(`ssgjab_`, `dq_*_sph`, #795, "The spherical input and several
+densities"). It is interpreted through (gg|gg) against the host and libcint
+and compiled by nvcc and hipcc. The `[p|q]` classes of 18 quartet classes
+at g are refused by the measured rule, so those quartets are not claimed.
+It has run on no card.
 The Coulomb gradient on the HGP recurrence (`ghj_`, "The Coulomb gradient
 on the HGP recurrence") is generated and interpreted only; the exchange
 gradient on it (`ghk`, "The exchange gradient on HGP") is interpreted
@@ -258,6 +264,99 @@ zeroed by the caller.
   4` it fits both (worst (dd), 8,648 B on `sm_86`), so those classes stay
   unrolled, their text and goldens unchanged. Every low-stack unit fits
   both, worst (ff) 6,352 B (`sm_86`) / 5,424 B (`gfx1200`), under 3 s.
+
+### The spherical input and several densities (`ssgjab_`, `dq_*_sph`, #795)
+
+The J gradient's chain takes its density in **real solid harmonics**
+and computes in Cartesians: `build_gjab_kernel(cls, spherical=True,
+max_dens=N)` emits `ssgjab_{la}{lb}` (`..._d{N}` for `N > 1`), and
+`build_dq_kernel(cls, density="sph")` emits `dq_{lc}_{ld}_sph`. Both are
+the low-stack forms (a spherical unrolled `gjab` is refused) and change
+nothing in the Cartesian kernels: `gjab_{la}{lb}` and `dq_*` text is
+byte-identical.
+
+- **The convention** is `kernel_eri3.aux_harmonics`, the one the
+  spherical `(mn|P)` modes use (`speri3_`, `ssgeri3_`): the spherical
+  matrix `Ms` (and `Ds`) of shape `[n_sph, n_sph]` is read as the
+  Cartesian `Cᵀ Ms C` of each shell block, `C` the shell's `c[m][i]`.
+  The coefficients are CSR tables `{kernel}_sc{l}_off/idx/val` in global
+  memory (`ToSpherical.over_terms`, one row per spherical function, s and
+  p taken as the identity). `ToSpherical` moved from
+  `gradient/kernel_geri3.py` to `eri/density_fit/kernel_eri3.py` (still
+  re-exported) so that `eri` does not import `gradient`.
+- **`ssgjab_`** reads the record's spherical offsets, forms each
+  Cartesian weight `wt = SUM_{m,n} c_m c_n (M[m,n] + fd M[n,m])` (the
+  mirror term times `fd`, zero on a diagonal pair of equal shells, the
+  Cartesian kernel's rule) and then runs the Cartesian low-stack body.
+- **Several densities.** With `max_dens = N > 1` the kernel takes
+  `n_dens <= N` after `n_atom`; `Jp`, `M` and `G` gain a leading
+  `n_dens` extent. Each record's E tables are built once and shared:
+  every rolled sum reads one E product and folds it into `N`
+  accumulators. A density past `n_dens` is clamped for its reads and
+  zeroed, and its scatter is guarded. Each density's `G` is **bitwise**
+  the same launch with that density alone, interpreted at `(ss)`,
+  `(pd)`, `(dd)`, `(fg)` and `(gg)`. Several densities share the E
+  tables only. Each one still needs its own `DQ` and `[p|q]` launches.
+  A `[p|q]` that shares the ket over several densities is not built
+  (follow-up issue).
+- **`dq_{lc}_{ld}_sph`** contracts `x = SUM c_m c_n Ds[oc+m, od+n]` per
+  Cartesian pair element, which is the `ao` density's gather done in
+  spherical form.
+- **Interpreted** (`test/test_kernel_gjab_spherical.py`):
+  - `ssgjab_` against the Cartesian low-stack `gjab` over `Cᵀ Ms C`,
+    every `la <= lb <= 4`: worst 0.58 eps of the scale, `==` at s and p.
+  - `dq_*_sph` against `dq_*_ao` over `Cᵀ Ds C`, all 25 ordered classes:
+    worst 0.26 eps.
+  - The whole chain against `host.coulomb_grad` (16 eps of the
+    split-centre scale) on the SPD set (worst 1.31, (sd)), and on the
+    slow SPDG classes (sg), (pg) and (gg) (worst 5.78, (gg|gg)).
+  - Witnessed against libcint's `int2e_ip1_cart` (an `oracle`, `slow`
+    test on two H atoms with s, p and g shells) at (sg), (pg) and (gg):
+    6.6e-15, 2.4e-15 and 3.3e-14 of `max|G|`, gate 1e-12.
+- **Ladder** `--grad-j-sph-l [LMAX]` (0..4, bare 2) emits `ssgjab_` and
+  `dq_*_sph`, and `--grad-j-max-dens N` sets `max_dens`. Neither is in the
+  bare default or `KERNEL_GEN_CMD`. `test/test_emit_grad_j_sph.py` holds
+  nvcc and hipcc compiles (`max_dens` 1 and 8).
+- **Measured** (`data/measured/gjab_g.json`, `measure/measure_gjab_g.py`,
+  `devtools/measure.sh gjab-g-compile`, a compiler and no card,
+  nvcc 13.0 `sm_86` and hipcc 7.2.4 `gfx1200`, device-less cloud
+  container, 2026-12-08).
+  - The rule was declared before any row. Every unit is compiled alone,
+    with a 300 s kill. A unit is admissible at <= 41,120 B of stack on
+    both arches (FreeBreakfast's bar, #779 / #789). A `[p|q]` unit must
+    also keep its one-batch `J_p` accumulator (`n_p x 32 x 8` B) within
+    48 KiB of shared memory.
+  - Every `ssgjab_` unit (both `max_dens`) and every `dq_*_sph` unit is
+    admissible. The worst is `ssgjab_44_d8`: 13,472 B on `sm_86` (2.7 s) and 10,224 B on `gfx1200`. The worst `dq_*_sph` is `dq_4_4_sph`: 7,824 / 6,752 B.
+  - Of the 81 `[p|q]` classes the chain reads over the 120 quartet
+    classes `la <= lb`, `lc <= ld` to (gg|gg), eleven are refused
+    (`kernel_gjab.PQ_REFUSED`, held to the rows by the store's check):
+    - `(7, 8)` and `(8, 8)` are over the stack bar on `sm_86` (45,480 and
+      58,520 B; `gfx1200` fits them, 11,132 B at `(8, 8)`).
+    - Every `lp = 9` class, `(9, 0)` through `(9, 8)`, holds 220 Hermite
+      slots, 56,320 B of shared memory at 32 lanes, over 48 KiB.
+    - `(9, 8)` is also killed at 300 s on both arches.
+    - `(9, 7)` compiles in 221 s (`sm_86`) and 229 s (`gfx1200`), and
+      takes 65,056 B of `sm_86` stack.
+    - Everything else fits. The worst admissible class is `(7, 7)` at
+      28,224 B and 38 s on `sm_86`; the slowest is `(8, 7)` at 105 s,
+      38,272 B.
+  - **Every quartet class reading one of those is not claimed** on a card
+    at g. That is 18 of the 120 quartet classes:
+    - every (gg|cd);
+    - (dg|gg), (ff|gg) and (fg|gg).
+
+    The other 102 classes have every unit admissible. The interpreted
+    checks above run the whole chain, refused classes included, because
+    the interpreter has no shared-memory or stack limit.
+- **Not done:**
+  - A `[p|q]` form past the one-batch reach.
+  - The ket-derivative choice #795 asks for, (a) bra-only (today's
+    `gjab`) against (b) the canonical half on three centres. Neither is
+    measured, and (b) is not built.
+  - Any card run or clock. #795 does not gate timing, and this container
+    has no card.
+  - Follow-up issues: #796 (this part's remainder: the `[p|q]` past one batch, several densities sharing `[p|q]`, the (a)/(b) measurement), #797 (`gk` through g, #795 part 2) and #798 (the Gamma-gather, part 3).
 
 `gradient/kernel_gk.py` builds `gk_{la}{lc}_{lb}{ld}` (`build_gk_kernel`),
 one per K class, on `kernel_k`'s mapping: **one warp per bra record**, the

@@ -203,7 +203,7 @@ A builder: vendor-neutral IR. It imports neither `ao/` nor `gradient.host_df`
 
 from __future__ import annotations
 
-from felizjueves.eri.density_fit.kernel_eri3 import aux_harmonics
+from felizjueves.eri.density_fit.kernel_eri3 import ToSpherical, aux_harmonics
 from felizjueves.eri.density_fit.kernel_metric import S_AUX
 from felizjueves.gradient.kernel_g1e import (
     ATOMIC_REASON,
@@ -759,53 +759,6 @@ def bra_tables(la_t: int, lb_t: int, compact: bool):
 
     return (tables_fragment(la_t, lb_t, ef.AXIS_ARRAYS),
             compact_extent(la_t, lb_t), e_sum)
-
-
-class ToSpherical:
-    """`aux_harmonics(l)` transposed, as `ir.Const` CSR tables keyed by the
-    Cartesian row (THE SPHERICAL-GAMMA INPUT, the low-stack form):
-    `{kernel}_sc{l}_off` (I32, `ncart + 1`: Cartesian `i`'s terms are
-    `off[i] .. off[i+1]`), `..._idx` (I32, the harmonic `m + l`) and
-    `..._val` (F64, `c[m][i]`), each row's nonzero terms in harmonic order.
-    In global memory (`Const(global_memory=True)`, #766): a separately
-    compiled library's units share one 64 KiB constant bank, which three
-    families of 70 classes' tables overflowed (FreeBreakfast#2151). Named
-    after the kernel, as when they were `__constant__` with external
-    linkage, so no two units' tables share a name either way."""
-
-    def __init__(self, kernel: str) -> None:
-        self.kernel = kernel
-        self.tables: dict[str, Const] = {}
-
-    def at(self, l: int, part: str, k: Expr) -> Index:  # noqa: E741
-        n = f"{self.kernel}_sc{l}_{part}"
-        if n not in self.tables:
-            c = aux_harmonics(l)
-            rows = [[(mu, col[i]) for mu, col in enumerate(c) if col[i] != 0.0]
-                    for i in range(len(ef.cartesians(l)))]
-            flat = [t for row in rows for t in row]
-            off, acc = [0], 0
-            for row in rows:
-                acc += len(row)
-                off.append(acc)
-            vals = {"off": tuple(off), "idx": tuple(m for m, _ in flat),
-                    "val": tuple(float(v) for _, v in flat)}[part]
-            self.tables[n] = Const(n, Scalar.F64 if part == "val"
-                                   else Scalar.I32, vals, global_memory=True)
-        return Index(n, (k,))
-
-    def row_sum(self, l: int, row: Expr, term, acc: str,  # noqa: E741
-                tag: str) -> tuple[Stmt, ...]:
-        """`acc = SUM_k val[k] term(idx[k])` over Cartesian `row`'s terms."""
-        k = Var(f"{tag}_k")
-        return (Decl(acc, Scalar.F64, init=Lit(0.0)),
-                For(k.name, self.at(l, "off", row),
-                    self.at(l, "off", _iadd(row, Lit(1))), Lit(1),
-                    (Assign(Var(acc), _iadd(Var(acc), _mul(
-                        self.at(l, "val", k), term(self.at(l, "idx", k))))),)))
-
-    def consts(self) -> tuple[Const, ...]:
-        return tuple(self.tables.values())
 
 
 MQ_ARRAY = "Mq"  # one Cartesian aux row's spherical (mu, nu) weights

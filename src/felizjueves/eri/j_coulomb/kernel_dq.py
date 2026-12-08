@@ -128,6 +128,7 @@ A builder: vendor-neutral IR, no `reference/`, no interpreter, no AO layer.
 
 from __future__ import annotations
 
+from felizjueves.eri.density_fit.kernel_eri3 import ToSpherical
 from felizjueves.ir import (
     Assign,
     Call,
@@ -164,6 +165,8 @@ __all__ = [
     "AO_PARAMS",
     "DENSITIES",
     "DENSITY_AO",
+    "DENSITY_SPH",
+    "SPH",
     "LOWSTACK_MIN_PAIR_L",
     "LOWSTACK_NOTE",
     "PARAMS",
@@ -187,7 +190,10 @@ AO_PARAMS = ("n_rec", "n_ao", "eta", "XPA", "XPB", "s", "w", "off_c", "off_d",
 # Where the kernel reads D_cd from: "pairs", the host's gathered block per
 # ket shell pair (`Dcd[pair[k], r]`, the default and the specification's), or
 # "ao", the symmetric AO density (`Dao[off_c[k] + i, off_d[k] + j]`).
+# These two have both forms; "sph" (DENSITY_SPH, #795) has the low-stack
+# form only, so it is accepted beside them and not listed among them.
 DENSITIES = ("pairs", "ao")
+SPH = "sph"
 
 DENSITY_AO = (
     "density='ao': D_cd is read from the AO density itself, "
@@ -196,6 +202,15 @@ DENSITY_AO = (
     "is the same product in the same order. PRECONDITION: Dao is symmetric "
     "and off_c / off_d are the record's own shells' first AOs, c the shell "
     "of momentum lc -- a pair stored swapped reads its own orientation"
+)
+
+DENSITY_SPH = (
+    "density='sph' (#795): Dao in real solid harmonics, off_c / off_d and "
+    "n_ao counting spherical functions; Cartesian row r = (i, j)'s D_cd is "
+    "SUM_mu c^lc[mu][i] SUM_nu c^ld[nu][j] Dao[oc + mu, od + nu] "
+    "(kernel_eri3.aux_harmonics, FreeBreakfast's spherical_transform_matrix), "
+    "rolled over the CSR tables {kernel}_sc{l}_*: the Cartesian D = C^T Ds C "
+    "of the shell pair's block, never stored"
 )
 
 REC = "k"  # the record index: one thread per record
@@ -255,12 +270,14 @@ def dq_name(cls: tuple[int, int] | Spec, *, density: str = "pairs") -> str:
     building it (#419): `dq_{lc}_{ld}`, and `dq_{lc}_{ld}_ao` for the
     AO-density variant, whose parameters differ."""
     lc, ld = _spec_of(cls).am
-    return f"dq_{lc}_{ld}" + ("_ao" if _density(density) == "ao" else "")
+    return f"dq_{lc}_{ld}" + {"pairs": "", "ao": "_ao",
+                               "sph": "_sph"}[_density(density)]
 
 
 def _density(density: object) -> str:
-    if density not in DENSITIES:
-        raise ValueError(f"density is one of {DENSITIES}, not {density!r}")
+    if density not in (*DENSITIES, SPH):
+        raise ValueError(f"density is one of {(*DENSITIES, SPH)}, "
+                         f"not {density!r}")
     return density  # type: ignore[return-value]
 
 
@@ -298,12 +315,15 @@ def build_dq_kernel(cls: tuple[int, int] | Spec, *,
     docstring, THE LOW-STACK FORM); `True` / `False` force either, at any
     class. Both have the same name, parameters, launch and output."""
     spec = _spec_of(cls)
-    ao = _density(density) == "ao"
+    sph = _density(density) == "sph"
+    ao = density != "pairs"
+    if sph and lowstack is False:
+        raise ValueError("density='sph' has the low-stack form only")
     if lowstack is None:
-        lowstack = dq_lowstack(spec)
+        lowstack = sph or dq_lowstack(spec)
     if lowstack:
         return _build_lowstack(spec, ao,
-                               name or dq_name(spec, density=density))
+                               name or dq_name(spec, density=density), sph)
     lc, ld = spec.am
     n_cd, n_q = dq_shape(lc, ld)
     n_d = (ld + 1) * (ld + 2) // 2  # ncart(ld): row r = i * n_d + j
@@ -455,7 +475,8 @@ def _position(tag: str) -> Expr:
                          Lit(2)), w)
 
 
-def _build_lowstack(spec: Spec, ao: bool, name: str) -> Kernel:
+def _build_lowstack(spec: Spec, ao: bool, name: str,
+                    sph: bool = False) -> Kernel:
     """`build_dq_kernel`'s kernel with no `E` block (module docstring, THE
     LOW-STACK FORM): the same parameters, launch and output, the same bits."""
     lc, ld = spec.am
@@ -483,6 +504,25 @@ def _build_lowstack(spec: Spec, ao: bool, name: str) -> Kernel:
         read = [Decl("pk", Scalar.I32, init=rec("pair"))]
     extent = Lit(ef.axis_table_extent(lc, ld))
     q = Var("q")
+
+    tabs = ToSpherical(name)
+
+    def sph_x() -> tuple[Stmt, ...]:
+        """`x = SUM c^lc[mu][i] SUM c^ld[nu][j] Dao[oc + mu, od + nu]`."""
+        def over_d(mu: Expr, cm: Expr | None) -> tuple[Stmt, ...]:
+            def add(nu: Expr, cn: Expr | None) -> tuple[Stmt, ...]:
+                v: Expr = Index("Dao", (_c(Fn.ADD, Var("oc"), mu),
+                                        _c(Fn.ADD, Var("od"), nu)))
+                if cn is not None:
+                    v = _c(Fn.MUL, cn, v)
+                return (Assign(Var("xd"), _c(Fn.ADD, Var("xd"), v)),)
+            xd: Expr = Var("xd")
+            return (Decl("xd", Scalar.F64, init=Lit(0.0)),
+                    *tabs.over_terms(ld, _position("d"), "sd", add),
+                    Assign(Var("x"), _c(Fn.ADD, Var("x"), xd if cm is None
+                                        else _c(Fn.MUL, cm, xd))))
+        return (Decl("x", Scalar.F64, init=Lit(0.0)),
+                *tabs.over_terms(lc, _position("c"), "sc", over_d))
 
     def row(c: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
         def cell(d: tuple[Expr, Expr, Expr]) -> tuple[Stmt, ...]:
@@ -515,7 +555,7 @@ def _build_lowstack(spec: Spec, ao: bool, name: str) -> Kernel:
                 z_loop,
             ))
             return (
-                Decl("x", Scalar.F64, init=x),
+                *(sph_x() if sph else (Decl("x", Scalar.F64, init=x),)),
                 *(Decl(base[dd], Scalar.I32,
                        init=ef.axis_table_index(c[dd], d[dd], 0, ld, L))
                   for dd in range(3)),
@@ -534,7 +574,7 @@ def _build_lowstack(spec: Spec, ao: bool, name: str) -> Kernel:
              "block is formed, and the dressing s arrives as a host scalar"),
         *(Decl(n, Scalar.F64, (extent,)) for n in ef.AXIS_ARRAYS),
         Inline(frag, bindings),
-        *((Note(DENSITY_AO),) if ao else ()),
+        *((Note(DENSITY_SPH if sph else DENSITY_AO),) if ao else ()),
         Note(("acc_q += Dao[oc + i, od + j] * (s[k] * E[r, q])" if ao
               else "acc_q += Dcd[pair[k], r] * (s[k] * E[r, q])")
              + ": r outer (block_rows order), the host's order "
@@ -570,4 +610,4 @@ def _build_lowstack(spec: Spec, ao: bool, name: str) -> Kernel:
             Fn.MUL, Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, k, Var("n_rec")), tuple(per_rec)),
     )
-    return Kernel(name, _params(ao, n_cd, n_q), body)
+    return Kernel(name, _params(ao, n_cd, n_q), body, tabs.consts())
