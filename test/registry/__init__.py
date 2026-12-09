@@ -174,6 +174,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "ssgjab": ("mmd", "jab", 1),
     "ssgk": ("mmd", "k", 1),
     "gsxeri": ("mmd", "eri", 1),
+    "gjb": ("mmd", "eri", 1),  # the gather's J option (b), #796
     "gmu": ("mmd", "dipole", 1), "gquad": ("mmd", "quadrupole", 1),
     "gmetric": ("mmd", "metric", 1), "geri3": ("mmd", "eri3", 1),
     "ipmetric": ("mmd", "metric", 1), "xeri3": ("mmd", "eri3", 1),

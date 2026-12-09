@@ -2,6 +2,8 @@
 
     build_pq_kernel(L | spec) -> Kernel              n_batches = 1
     build_pq_kernels(spec)    -> tuple[Kernel, ...]  one per batch, atomized
+    build_pq_split(spec, n_chunks, max_dens=1)
+                              -> tuple[Kernel, ...]  batch x slot chunk, atomized
     pq_name(L | spec)         -> str                 build_pq_kernel's name, unbuilt
 
 `build_pq_kernel` is one kernel per class, ONE BATCH (n_batches = 1), no
@@ -64,10 +66,38 @@ lanes -- under the 48 KiB both of this box's cards give a block. A bra-heavy
 split such as (16,0|0,0) needs 969 slots per lane and does not fit; that is a
 launch-time limit, not an IR one, and the kernel tier is where it is measured.
 
+PAST THE ONE-BATCH REACH (#796). `build_pq_split(spec, n_chunks)` cuts
+each batch's touched `p` (`batch_contraction`) into `n_chunks` contiguous
+near-equal CHUNKS and builds one kernel per (batch, chunk): the whole
+batch's recurrence, the contraction of that chunk's `p` alone (a target no
+chunk `p` reads, and every node only such targets feed, is dropped:
+`_drop_dead`),
+the shared accumulator `n_chunk * blockDim.y * 8` bytes, the write
+atomized as a batch kernel's is. The launch is `build_pq_kernels'`: every
+kernel, one `J` the caller zeroes. Batches shrink each kernel's DAG (the
+stack and the compile), chunks its shared footprint; `kernel_gjab`'s
+measured choice (`PQ_SPLIT`) names one pair per class it needs.
+
+SEVERAL DENSITIES (#796). `max_dens = C > 1` (on `build_pq_kernel` and
+`build_pq_split`) carries `n_dens <= C` densities a launch (`n_dens` a
+run-time I32 after `n_ket`): `D[n_dens, n_ket, n_q]`, `J[n_dens, n_bra,
+n_p]`. One recurrence a (bra, ket) pair serves every density: the
+contraction is a rolled loop over `d < n_dens` into a PER-THREAD LOCAL
+accumulator `Jl[C * n_slot]` (the shared one would grow C-fold), reduced
+and written per density after the ket loop. The screen reads one `Dmax`
+a ket: the caller's max over the launch's densities. Each density's `J` is
+the one-density kernel's arithmetic in the same order, so it is BITWISE
+that density's `max_dens = 1` launch. Its text does not grow with `C`; the
+local array does (`C * n_slot * 8` bytes of stack), which is what the
+measured rule bounds.
+
 Nothing here is CUDA- or HIP-specific, and nothing here imports `reference/`.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import fields, is_dataclass
 
 from felizjueves.eri.j_coulomb.levers import fused, mixed
 from felizjueves.ir import (
@@ -114,6 +144,9 @@ __all__ = [
     "lever_notes",
     "build_pq_kernel",
     "build_pq_kernels",
+    "build_pq_split",
+    "chunks",
+    "pq_shared_bytes",
     "pq_name",
     "bra_functions",
     "ket_functions",
@@ -229,7 +262,8 @@ def _f64(name: str, *, array: bool = True, intent: Intent = Intent.IN,
 # ---------------------------------------------------------------------------
 
 
-def build_pq_kernel(cls: int | Spec, *, name: str | None = None) -> Kernel:
+def build_pq_kernel(cls: int | Spec, *, name: str | None = None,
+                    max_dens: int = 1) -> Kernel:
     """The [p|q] kernel of `[JEngine, v2, Alg. 1]` for one class, one batch.
 
     `cls` is a total L (the class `pq_spec(L)`) or a `Spec`. The recurrence is
@@ -253,10 +287,74 @@ def build_pq_kernel(cls: int | Spec, *, name: str | None = None) -> Kernel:
             f"n_batches = {spec.n_batches}: a split class writes J_p from "
             "several kernels and needs atomics ([JEngine, v2, §5]); "
             "build_pq_kernels builds it")
+    _max_dens(spec, max_dens)
     (dag,) = builder_plan(spec).dags
     if name is None:
-        name = pq_name(spec)
-    return _pq_kernel(spec, dag, name, "one batch")
+        name = pq_name(spec) + (f"_d{max_dens}" if max_dens > 1 else "")
+    return _pq_kernel(spec, dag, name, "one batch", max_dens=max_dens)
+
+
+def _max_dens(spec: Spec, max_dens: int) -> None:
+    if type(max_dens) is not int or max_dens < 1:
+        raise ValueError(f"max_dens is an int of at least 1, not {max_dens!r}")
+    if max_dens > 1 and spec.kernel_body_levers():
+        raise ValueError("SEVERAL DENSITIES (max_dens > 1) takes no "
+                         "kernel-body lever: it is a form of the literal body")
+
+
+def chunks(touched: tuple, n_chunks: int) -> tuple[tuple, ...]:
+    """`touched` cut into `n_chunks` contiguous pieces, the first
+    `len % n_chunks` one longer; refused when a piece would be empty."""
+    if type(n_chunks) is not int or not 1 <= n_chunks <= len(touched):
+        raise ValueError(f"n_chunks = {n_chunks!r} is not in 1..{len(touched)}")
+    q, r = divmod(len(touched), n_chunks)
+    out, at = [], 0
+    for c in range(n_chunks):
+        n = q + (c < r)
+        out.append(touched[at:at + n])
+        at += n
+    return tuple(out)
+
+
+def build_pq_split(spec: Spec, n_chunks: int, *,
+                   max_dens: int = 1) -> tuple[Kernel, ...]:
+    """PAST THE ONE-BATCH REACH (#796): one kernel per (batch of
+    `plan(spec)`, chunk of that batch's touched `p`), in partition order
+    then chunk order, each atomized; launched as `build_pq_kernels`' are,
+    into one `J` the caller zeroes. Named `pq_name(spec)`, the batch's
+    `_{direction}{a}_{b}` when `n_batches > 1`, then `_c{i}of{n_chunks}`
+    and `_d{max_dens}` for SEVERAL DENSITIES. `n_chunks = 1` with one
+    batch is still atomized: it is the split form, not the one-batch one."""
+    if not isinstance(spec, Spec):
+        raise TypeError(f"build_pq_split takes a Spec, not {spec!r}")
+    _max_dens(spec, max_dens)
+    out = []
+    for b, dag in enumerate(builder_plan(spec).dags):
+        stem = pq_name(spec)
+        if spec.n_batches > 1:
+            direction, a, c = dag.batch
+            stem += f"_{direction}{a}_{c}"
+        parts = chunks(batch_contraction(spec, dag), n_chunks)
+        for i, part in enumerate(parts):
+            name = (f"{stem}_c{i}of{n_chunks}"
+                    + (f"_d{max_dens}" if max_dens > 1 else ""))
+            head = (f"batch {b + 1} of {spec.n_batches}, chunk {i + 1} of "
+                    f"{n_chunks} ({len(part)} p)")
+            out.append(atomize(_pq_kernel(spec, dag, name, head,
+                                          touched=part, max_dens=max_dens)))
+    return tuple(out)
+
+
+def pq_shared_bytes(kernel: Kernel, lanes: int) -> int:
+    """The shared `J_p` accumulator's bytes at `lanes` lanes: 0 for a
+    SEVERAL DENSITIES kernel (its accumulator is local)."""
+    from felizjueves.ir import walk
+    decl = [s for s in walk(kernel.body) if isinstance(s, Decl)
+            and s.name == JSH]
+    if not decl:
+        return 0
+    (d,) = decl
+    return d.shape[0].value * lanes * 8
 
 
 def build_pq_kernels(spec: Spec) -> tuple[Kernel, ...]:
@@ -341,6 +439,49 @@ def batch_contraction(spec: Spec, dag: BatchDag) -> Contraction:
     return tuple(out)
 
 
+def _names_read(obj: object) -> Iterator[str]:
+    """Every identifier `obj` (a statement, an expression, or a tuple of
+    them) mentions, nested bodies included -- a superset of what it reads,
+    which is all `_drop_dead` needs to stay safe."""
+    if isinstance(obj, Var):
+        yield obj.name
+    elif isinstance(obj, (tuple, list)):
+        for x in obj:
+            yield from _names_read(x)
+    elif is_dataclass(obj) and not isinstance(obj, type):
+        if isinstance(obj, Index):
+            yield obj.array
+        for f in fields(obj):
+            if f.name != "name":
+                yield from _names_read(getattr(obj, f.name))
+        if hasattr(obj, "name_in_kernel") and obj.name_in_kernel is not None:
+            yield obj.name_in_kernel
+
+
+def _drop_dead(body: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+    """`body` less every local scalar `Decl` nothing after it reads (#796).
+
+    A chunk of the split `[p|q]` contracts only its own `p`, so targets of
+    the batch's recurrence no chunk `p` reads -- and the nodes only they
+    feed -- are formed and never read. The device compiler would drop them
+    anyway, but nvcc warns on each (#177-D), and a warning in generated
+    text fails the compile phase (#92): so the emitter drops them. Only a
+    straight-line `Decl` with an initialiser is ever removed; every other
+    statement is kept, and everything it mentions is live."""
+    live: set[str] = set()
+    kept: list[Stmt] = []
+    for s in reversed(body):
+        if (isinstance(s, Decl) and not s.shape and s.space is Space.LOCAL
+                and s.init is not None):
+            if s.name not in live:
+                continue
+            live.update(_names_read(s.init))
+        else:
+            live.update(_names_read(s))
+        kept.append(s)
+    return tuple(reversed(kept))
+
+
 def _contraction(touched, jsh, ket, target=Var) -> list[Stmt]:
     """The contraction block: one shared update per touched `p`, reading
     each target `[p+q]^(0)` as `target(name)` (a plain `Var`, or `mixed`'s
@@ -394,12 +535,18 @@ def _pair_region(spec, dag, order, operands, touched, jsh,
     return (*head, *body, *_contraction(touched, jsh, ket, target))
 
 
-def _pq_kernel(spec: Spec, dag: BatchDag, name: str, head: str) -> Kernel:
-    """The [p|q] kernel over one batch's DAG, with the plain lane-0 write."""
+def _pq_kernel(spec: Spec, dag: BatchDag, name: str, head: str, *,
+               touched: tuple | None = None, max_dens: int = 1) -> Kernel:
+    """The [p|q] kernel over one batch's DAG, with the plain lane-0 write;
+    `touched` (a chunk of `batch_contraction`'s) narrows the contraction."""
+    if max_dens > 1:
+        return _pq_kernel_dens(spec, dag, name, head, touched, max_dens)
     lp, lq = split(spec)
     ps, qs = bra_functions(spec), ket_functions(spec)
     order = schedule(dag)
-    touched = batch_contraction(spec, dag)
+    prune = touched is not None  # a chunk: drop what it never reads
+    if touched is None:
+        touched = batch_contraction(spec, dag)
     if not touched:
         raise ValueError(f"batch {dag.batch} of {spec.key()} contracts nothing")
 
@@ -435,6 +582,8 @@ def _pq_kernel(spec: Spec, dag: BatchDag, name: str, head: str) -> Kernel:
         If(_c(Fn.LT, Var("bound"), Var("tau")), (Break(),)),
         *_pair_region(spec, dag, order, operands, touched, jsh, ket),
     )
+    if prune:
+        ket_body = _drop_dead(ket_body)
 
     # --- one bra index: zero, strip-mine the kets, reduce, write ------------
     per_bra: list[Stmt] = [
@@ -483,5 +632,111 @@ def _pq_kernel(spec: Spec, dag: BatchDag, name: str, head: str) -> Kernel:
         _f64("Iq", shape=(nk,)), _f64("Dmax", shape=(nk,)),
         _f64("D", shape=(nk, Lit(len(qs)))),
         _f64("J", intent=Intent.OUT, shape=(nb, Lit(len(ps)))),
+    )
+    return Kernel(name, params, body)
+
+
+JL = "Jl"  # SEVERAL DENSITIES: the per-thread local J_p accumulator
+DENS = "d"
+
+DENS_NOTE = (
+    "SEVERAL DENSITIES (#796): n_dens <= max_dens densities a launch, "
+    "D[n_dens, n_ket, n_q] -> J[n_dens, n_bra, n_p]; one recurrence a "
+    "(bra, ket) pair, the contraction a rolled loop over the densities into "
+    "a per-thread local accumulator, reduced per density after the kets; "
+    "Dmax is the caller's max over the launch's densities")
+
+
+def _pq_kernel_dens(spec: Spec, dag: BatchDag, name: str, head: str,
+                    touched: tuple | None, max_dens: int) -> Kernel:
+    """`_pq_kernel` carrying `n_dens <= max_dens` densities (#796)."""
+    lp, lq = split(spec)
+    ps, qs = bra_functions(spec), ket_functions(spec)
+    order = schedule(dag)
+    prune = touched is not None  # a chunk: drop what it never reads
+    if touched is None:
+        touched = batch_contraction(spec, dag)
+    if not touched:
+        raise ValueError(f"batch {dag.batch} of {spec.key()} contracts nothing")
+    nt = len(touched)
+
+    k, ty, d = Var(KET), Call(Fn.THREAD_Y), Var(DENS)
+    bra = Var("bra")
+
+    def jl(slot: int) -> Index:
+        return Index(JL, (_c(Fn.ADD, _c(Fn.MUL, d, Lit(nt)), Lit(slot)),))
+
+    def ket(arr: str, *more: Expr) -> Index:
+        if arr == "D":
+            return Index("D", (d, k, *more))
+        return Index(arr, (k, *more))
+
+    operands: tuple[Stmt, ...] = (
+        *(Decl(n, Scalar.F64, init=_c(Fn.SUB, Var(f"P{x}"), ket("Q", Lit(x))))
+          for x, n in enumerate(PQ_PARAMS)),
+        Decl("et", Scalar.F64, init=ket("eta")),
+        Decl(THETA, Scalar.F64, init=_c(Fn.SQRT, _c(
+            Fn.DIV, _c(Fn.MUL, Var("ze"), Var("et")),
+            _c(Fn.ADD, Var("ze"), Var("et"))))),
+    )
+    ms = [m for (r, m) in order if not any(r)]
+    prelude, fundamental = fundamental_prelude(ms)
+    nd = Var("n_dens")
+    ket_body: tuple[Stmt, ...] = (
+        Decl("bound", Scalar.F64,
+             init=_c(Fn.MUL, Var("Ib"), _c(Fn.MUL, ket("Iq"), ket("Dmax")))),
+        Note("screen: Dmax * Ip * Iq < tau (Dmax over the launch's "
+             "densities), every later ket under it too (sorted) -- so break"),
+        If(_c(Fn.LT, Var("bound"), Var("tau")), (Break(),)),
+        *operands, *prelude, *recurrence_body(dag, order, fundamental),
+        Note("one recurrence, every density: a rolled loop over d"),
+        For(DENS, Lit(0), nd, Lit(1),
+            tuple(_contraction(touched, jl, ket))),
+    )
+    if prune:
+        ket_body = _drop_dead(ket_body)
+    per_bra: list[Stmt] = [
+        Note("accumulate J_p per density in a per-thread local array"),
+        For("i", Lit(0), Lit(max_dens * nt), Lit(1),
+            (Assign(Index(JL, (Var("i"),)), Lit(0.0)),)),
+        *(Decl(f"P{x}", Scalar.F64, init=Index("P", (bra, Lit(x))))
+          for x in range(3)),
+        Decl("ze", Scalar.F64, init=Index("zeta", (bra,))),
+        Decl("Ib", Scalar.F64, init=Index("Ip", (bra,))),
+        Note("kets strip-mined over threadIdx.y, stride blockDim.y"),
+        For(KET, ty, Var("n_ket"), Call(Fn.BLOCK_DIM_Y), ket_body),
+    ]
+    reduce: list[Stmt] = [Note("reduce J_p across the warp, per density")]
+    for slot, (i, _, _) in enumerate(touched):
+        reduce += [Decl(f"Jp{i}", Scalar.F64),
+                   WarpReduce(Var(f"Jp{i}"), jl(slot))]
+    reduce.append(If(_c(Fn.LT, ty, Lit(1)), tuple(
+        Assign(Index("J", (d, bra, Lit(i))), Var(f"Jp{i}"))
+        for i, _, _ in touched)))
+    per_bra.append(For(DENS, Lit(0), nd, Lit(1), tuple(reduce)))
+
+    body: tuple[Stmt, ...] = (
+        Note(f"[JEngine, v2, Alg. 1]: J_p = SUM_q [p|q] D_q, class lp={lp} "
+             f"lq={lq} (L={lp + lq}), {head}, no atomics"),
+        Note(DENS_NOTE),
+        Note(SORTED_KETS),
+        Note("launch: blockDim = (1, warp width), one warp per bra index"),
+        Decl("bra", Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _c(
+            Fn.MUL, Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
+        Decl(JL, Scalar.F64, (Lit(max_dens * nt),)),
+        If(_c(Fn.LT, bra, Var("n_bra")), tuple(per_bra)),
+    )
+    nb, nk = Var("n_bra"), Var("n_ket")
+    params = (
+        Param("n_bra", Scalar.I32),
+        Param("n_ket", Scalar.I32),
+        Param("n_dens", Scalar.I32),
+        _f64("tau", array=False),
+        _f64("P", shape=(nb, Lit(3))), _f64("zeta", shape=(nb,)),
+        _f64("Ip", shape=(nb,)),
+        _f64("Q", shape=(nk, Lit(3))), _f64("eta", shape=(nk,)),
+        _f64("Iq", shape=(nk,)), _f64("Dmax", shape=(nk,)),
+        _f64("D", shape=(nd, nk, Lit(len(qs)))),
+        _f64("J", intent=Intent.OUT, shape=(nd, nb, Lit(len(ps)))),
     )
     return Kernel(name, params, body)

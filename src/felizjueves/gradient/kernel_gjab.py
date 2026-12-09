@@ -117,7 +117,9 @@ from felizjueves.spec import Operator, Spec, Target
 
 __all__ = [
     "LOWSTACK_MIN_LSUM",
+    "PQ_MAX_DENS",
     "PQ_REFUSED",
+    "PQ_SPLIT",
     "build_gjab_kernel",
     "gjab_lowstack",
     "gjab_name",
@@ -148,6 +150,27 @@ PQ_REFUSED: tuple[tuple[int, int], ...] = (
     (7, 8), (8, 8), (9, 0), (9, 1), (9, 2), (9, 3), (9, 4), (9, 5),
     (9, 6), (9, 7), (9, 8),
 )
+
+# PAST THE ONE-BATCH REACH (#796): each class of PQ_REFUSED that a split
+# [p|q] serves, (lp, lq) -> (n_batches, n_chunks) of
+# `mmd.kernel.build_pq_split`: data/measured/j_g.json's rows under its
+# declared split rule (the first admissible of its candidates on both
+# arches; measure/measure_j_g.py). A quartet class whose [p|q] is here is
+# claimed by the split form.
+# One batch in two chunks serves every class but (9, 8), which needs four:
+# a chunk's unread targets are dropped by the compiler, so the stack falls
+# with the chunk (worst (8, 8), 39,832 B on sm_86).
+PQ_SPLIT: dict[tuple[int, int], tuple[int, int]] = {
+    (7, 8): (1, 2), (8, 8): (1, 2), (9, 0): (1, 2), (9, 1): (1, 2),
+    (9, 2): (1, 2), (9, 3): (1, 2), (9, 4): (1, 2), (9, 5): (1, 2),
+    (9, 6): (1, 2), (9, 7): (1, 2), (9, 8): (1, 4),
+}
+
+# SEVERAL DENSITIES a [p|q] launch (#796): the largest `max_dens` of the
+# store's ladder admissible at each measured class, its PQ_SPLIT form (or
+# one batch); not emitted by any ladder.
+PQ_MAX_DENS: dict[tuple[int, int], int] = {(5, 4): 64, (9, 4): 16,
+                                           (9, 8): 16}
 
 LOWSTACK_NOTE = (
     "LOW-STACK (#619): no Hermite density is formed; per block row, its "

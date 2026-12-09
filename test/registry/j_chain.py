@@ -9,7 +9,10 @@ BOTH = ("rtx3080", "rx9060xt")
 
 CASES = [
     # [p|q]: the last full kernel tier on both cards was #157's, every L.
-    *ladder("mmd", "j", 0, compile=(0, 1, 4, 8), gpu=range(17),
+    # The split form past the one-batch reach (#796, kernel_gjab.PQ_SPLIT)
+    # adds compile cases L = 9..17, interpreted there, on no card.
+    *ladder("mmd", "j", 0, compile=(0, 1, 4, 8, *range(9, 18)),
+            gpu=range(17), interpreted=range(9, 18),
             cards=dict.fromkeys(BOTH, range(17))),
     # DQ and JAB: every pair class through (ff) on both cards (#157, #586).
     # dq_*_sph, the spherical density (#795), adds compile cases through

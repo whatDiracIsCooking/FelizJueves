@@ -13,8 +13,10 @@ The `gjab` chain also takes a SPHERICAL density, several at once
 (`ssgjab_`, `dq_*_sph`, #795, "The spherical input and several
 densities"). It is interpreted through (gg|gg) against the host and libcint
 and compiled by nvcc and hipcc. The `[p|q]` classes of 18 quartet classes
-at g are refused by the measured rule, so those quartets are not claimed.
-It has run on no card.
+at g are past the one-batch form; a split `[p|q]` serves them (#796, "Past
+the one-batch `[p|q]`"), so every quartet class through (gg|gg) is claimed.
+Option (b) of the ket derivative (`gjb_`) and a several-density `[p|q]` are
+built and measured there too. It has run on no card.
 The exchange gradient `gk` takes a spherical density too (`ssgk_`, #797,
 "The spherical input (`ssgk_`, #797)"), every K class through (gg|gg),
 interpreted against the rolled Cartesian kernel, the host and libcint, and
@@ -357,14 +359,140 @@ byte-identical.
     The other 102 classes have every unit admissible. The interpreted
     checks above run the whole chain, refused classes included, because
     the interpreter has no shared-memory or stack limit.
-- **Not done:**
+- **Not done** (at #795; #796 took the first two, "Past the one-batch
+  `[p|q]`, several densities, and the ket derivative"):
   - A `[p|q]` form past the one-batch reach.
   - The ket-derivative choice #795 asks for, (a) bra-only (today's
-    `gjab`) against (b) the canonical half on three centres. Neither is
-    measured, and (b) is not built.
+    `gjab`) against (b) the canonical half on three centres.
   - Any card run or clock. #795 does not gate timing, and this container
     has no card.
   - Follow-up issues: #796 (this part's remainder: the `[p|q]` past one batch, several densities sharing `[p|q]`, the (a)/(b) measurement), #797 (`gk` through g, #795 part 2: "The spherical input (`ssgk_`, #797)") and #798 (the Gamma-gather, part 3).
+
+### Past the one-batch `[p|q]`, several densities, and the ket derivative (#796)
+
+#796 takes the three things #795 left open. The rule for all three was
+declared before the first row, in `data/measured/j_g.json`
+(`measure/measure_j_g.py`, `devtools/measure.sh j-g-compile`, a compiler
+and no card, nvcc 13.0 `sm_86` and hipcc 7.2.4 `gfx1200`, device-less
+cloud container, 2026-12-08; the split and density rows re-measured
+2026-12-09 once the emitter dropped the unread values, every stack and
+register count unchanged). A unit is admissible when it compiles within
+300 s, its stack is at most 41,120 B, and its `J_p` shared accumulator at
+32 lanes is at most 48 KiB, on both arches.
+
+**1. The split `[p|q]` (`mmd.kernel.build_pq_split`).**
+- **The form.** Each batch of the plan (`n_batches`, as
+  `build_pq_kernels`) has its touched `p` cut into `n_chunks` contiguous
+  chunks, one kernel per (batch, chunk). Each kernel runs the whole
+  batch's recurrence and contracts only its chunk's `p`. The emitter drops
+  every recurrence value the chunk never reads (`mmd.kernel._drop_dead`):
+  nvcc warns on each one left declared (#177-D), which fails the compile
+  phase (#92).
+  - The shared accumulator is the chunk's, `n_chunk x 32 x 8` B.
+  - Writes are atomized, and every kernel adds into one `J` the caller
+    zeroes (`build_pq_kernels`' launch).
+- **The choice.** For each class of `PQ_REFUSED` the rule takes the first
+  of `CANDIDATES` (fewest units first) that is admissible on both arches.
+  The result is `kernel_gjab.PQ_SPLIT`, held to the rows by the store's
+  check:
+
+  | `(lp, lq)` | form | worst stack `sm_86` / `gfx1200` | slowest compile | shared |
+  |---|---|---|---|---|
+  | `(9, 0)`..`(9, 6)` | one batch, 2 chunks | 17,720 / 7,656 B at `(9, 6)` | 43.8 s | 28,160 B |
+  | `(9, 7)` | one batch, 2 chunks | 37,640 / 9,616 B | 74.1 s | 28,160 B |
+  | `(7, 8)` | one batch, 2 chunks | 31,016 / 9,296 B | 42.3 s | 15,360 B |
+  | `(8, 8)` | one batch, 2 chunks | 39,832 / 10,448 B | 71.8 s | 21,248 B |
+  | `(9, 8)` | one batch, 4 chunks | 34,232 / 9,884 B | 126.1 s | 14,080 B |
+
+  `(9, 8)` in 2 chunks is over the bar on `sm_86` (50,280 B) and in 3 too
+  (47,168 B). Every chosen unit compiles well inside 300 s, where the
+  one-batch `(9, 8)` was killed at 300 s. Chunking alone was enough: the
+  stack falls with the chunk because a chunk's unread targets are dropped,
+  so no class needed batches.
+- **Interpreted** (`test/test_kernel_pq_split.py`):
+  - one batch in any number of chunks is `==` the one-batch kernel;
+  - batches with chunks are within 16 eps of `reference.pq` and of the
+    batch kernels;
+  - every `PQ_SPLIT` class with `lq <= 4` is checked against the
+    reference (`slow`).
+- **Ladder** `--pq-split` emits every unit of every `PQ_SPLIT` class.
+  `test/test_emit_j_g.py` compiles each one by nvcc and hipcc.
+- **What this claims.** The quartets refused at #795 are claimed: the
+  chain's `ssgjab_` and `dq_*_sph` were already admissible, and each
+  refused `[p|q]` class now has an admissible form.
+  So all 120 quartet classes `la <= lb`, `lc <= ld` through (gg|gg) are
+  claimed for the spherical J gradient, the 18 that read a split `[p|q]`
+  through `--pq-split`. As before, there is no card run.
+
+**2. Several densities a `[p|q]` launch (`max_dens = C` on
+`build_pq_kernel` / `build_pq_split`).**
+- **The form.** `n_dens <= C` densities per launch: `D[n_dens, n_ket,
+  n_q]` and `J[n_dens, n_bra, n_p]`.
+  - One recurrence per (bra, ket) pair serves every density. The
+    contraction is a rolled loop over the densities into a per-thread
+    local accumulator `Jl[C x n_slot]`, reduced per density after the
+    kets.
+  - The text does not grow with `C`; the stack does.
+  - Each density's `J` is **bitwise** that density's one-density launch,
+    interpreted for the one-batch and the split forms.
+  - `Dmax` is the caller's maximum over the launch's densities.
+- **Measured.** At `(5, 4)`, `(9, 4)` and `(9, 8)`, in their forms, `C`
+  went up the ladder 4, 16, 64, 256 to the first inadmissible value. The
+  last admissible one is `kernel_gjab.PQ_MAX_DENS`:
+
+  | `(lp, lq)`, form | `C = 4` | 16 | 64 | 256 | `PQ_MAX_DENS` |
+  |---|---|---|---|---|---|
+  | `(5, 4)`, one batch | 4,752 B | 10,144 B | 31,632 B | 117,648 B (over) | 64 |
+  | `(9, 4)`, 2 chunks | 10,464 B | 21,024 B | 63,264 B (over) | -- | 16 |
+  | `(9, 8)`, 4 chunks | 23,744 B | 28,656 B | 49,776 B (over) | -- | 16 |
+
+  These are `sm_86` stacks, the larger arch at every row. Compile times
+  stay flat in `C` (3.3-3.7 s at `(5, 4)`, 14-27 s a unit at `(9, 8)`), since the
+  text does not grow.
+  Hundreds of densities are ceil(n / C) launches, each sharing the
+  recurrence `C` ways.
+- **Not emitted by any ladder**: only the measured classes have a known
+  `C`, and the chain's `DQ` is still launched once per density.
+
+**3. The ket derivative: option (b), `gjb_` (`kernel_ggather`,
+`density=True`).**
+- **The form.** Option (b) is the Gamma-gather's kernel with the weight
+  formed from a spherical density instead of read from a slab. Over the
+  Coulomb pass's canonical tasks it uses `f_mn f_ls M[m, n] M[l, s]`,
+  `f = 2` off a pair's diagonal, halved on `pr == pc`. The sum over the
+  places is `E_J = 1/2 SUM M M (mn|ls)` with each unordered quartet once.
+  A, B and C come by the Cartesian rule, D by invariance, and the tower
+  goes to `L + 1`.
+- **Interpreted** (`test/test_kernel_ggather.py`):
+  - against the host gather over the J weight's slab, every class with
+    L <= 3, 16 eps;
+  - summed over every class of the s, p, d basis, against
+    `host.coulomb_gradient` (option (a)'s host) within 1e-13 of
+    `max|G|`, and invariant.
+- **Ladder** `--grad-j-b-l` (0..4, bare 2, 225 classes at 4, less
+  `kernel_ggather.J_REFUSED`), compiled by nvcc and hipcc.
+- **(a) against (b)**, side by side at the top classes. Option (a) is
+  `ssgjab_` of the bra, `dq_*_sph` of the ket, and the `[p|q]` in its
+  form. Option (b) is one `gjb_` unit:
+
+  | quartet | (a) units (`sm_86` stack, compile) | (b) `gjb_` (`sm_86` / `gfx1200`) |
+  |---|---|---|
+  | (gg\|gg) | `ssgjab_44` 13,440 B 4.7 s; `dq_4_4_sph` 7,824 B 1.8 s; `[p\|q]` (9, 8) in 4 chunks, worst 34,232 B, 17.5 s | `gjb_4444` 32,768 / 30,496 B, 17.8 / 9.5 s |
+  | (fg\|gg) | `ssgjab_34` 9,184 B 3.6 s; `dq_4_4_sph`; `[p\|q]` (8, 8) in 2 chunks, worst 39,832 B, 39.9 s | `gjb_3444` 26,976 / 26,064 B, 16.4 / 6.8 s |
+  | (gg\|dd) | `ssgjab_44`; `dq_2_2_sph` 1,360 B 1.2 s; `[p\|q]` (9, 4) in 2 chunks, worst 7,336 B, 10.8 s | `gjb_4422` 20,176 / 16,320 B, 17.6 / 5.8 s |
+
+  Both options fit the bar on both arches at every top class.
+  - The structural difference: (a) runs every ordered quartet
+    (`J_p`-factorized, the ket contracted once per bra record, 2x the
+    tasks) and needs three launches.
+  - (b) runs each unordered quartet once, in one launch, contracting a
+    four-index weight per item.
+  - Which is faster is a clock question. **This store does not choose:**
+    the clock is owed on a card, at molecule scale.
+- **All 225 `gjb_` units**: admissible on both arches (`J_REFUSED` empty);
+  worst `gjb_4444`, 32,768 B on `sm_86` (17.8 s) and 30,496 B on `gfx1200`.
+- **Not done:** the clock that would choose between (a) and (b), and any
+  card run. #796 does not gate timing; this container has no card.
 
 `gradient/kernel_gk.py` builds `gk_{la}{lc}_{lb}{ld}` (`build_gk_kernel`),
 one per K class, on `kernel_k`'s mapping: **one warp per bra record**, the
