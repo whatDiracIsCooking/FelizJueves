@@ -202,7 +202,7 @@ def test_each_class_is_the_host_in_a_window(case) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("case", [
     ((3, 3, 3, 3), "mn|ls", "diag"), ((3, 3, 3, 3), "ml|ns", "below"),
-    ((0, 3, 1, 3), "ms|nl", "below"), ((0, 3, 0, 3), "mn|ls", "diag"),
+    ((0, 3, 1, 3), "ms|nl", "below"), ((0, 3, 0, 3), "mn|ls", "below"),
     ((1, 3, 3, 3), "ml|ns", "below")],
     ids=lambda c: _id(*c))
 def test_an_f_class_is_the_host_in_a_window(case) -> None:
