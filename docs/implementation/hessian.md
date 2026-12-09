@@ -31,8 +31,8 @@ the derived note for the first `derivative_order = 2` key: the skeleton
 Coulomb part of an SCF Hessian, `d2 E_J / dR dR` for a fixed density. Its
 exchange twin `d2 E_K / dR dR` runs on both cards through (ff|ff) (#691)
 and has its own status line ("The exchange Hessian"); its twin over a
-spherical density, `sshkx_` (#802 part 2), is interpreted and compiled
-through (gg|gg) on no card ("The spherical input (`sshkx_`, #802 part
+spherical density, `sshkx_` (#802 part 2), is compiled through (gg|gg)
+and interpreted through (gd|gd), on no card ("The spherical input (`sshkx_`, #802 part
 2)"). It
 says what is generated, what it is checked against, and what is not done.
 The session that built it had no device compiler and no card (the kernel
@@ -399,9 +399,12 @@ Cartesian `hkx_` text unchanged.
 - **Interpreted** (`test/test_kernel_hkx_spherical.py`):
   - against the rolled Cartesian `hkx_` over `Cᵀ Ms C` on synthetic
     records (one ket segment): every K class with each `l <= 2` (81; by
-    `tiers.by_l` on `L + 2`), and ten g classes with the g shell on each
-    centre, two at once and at (gg|gg) (`slow`); `==` at s and p, 16 eps
-    of the `|C|ᵀ |Ms| |C|` scale above;
+    `tiers.by_l` on `L + 2`), and nine g classes with the g shell on each
+    centre, on two at once, (sg|pf) and (gd|gd) (`slow`); `==` at s and
+    p, 16 eps of the `|C|ᵀ |Ms| |C|` scale above. **(gg|gg) is not
+    interpreted**: one bra and one ket record of it ran for over two
+    hours on the 4-core container without finishing (twice, 2026-12-09),
+    so it is held by its compile and the store's rows alone;
   - against `host.exchange_hessian` (16 eps of its `absolute=True` twin)
     over `Cᵀ Ds C`: every K class with `la + lc + lb + ld <= 4` (70, g
     included) on a three-atom basis with an s, p, d, f and g shell on each

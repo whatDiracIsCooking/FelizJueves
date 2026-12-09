@@ -9,9 +9,12 @@ THE WITNESSES:
   geometry only through its records, so random records, one ket segment
   and a random symmetric `Ms` exercise every term). Every K class with
   each `l <= 2` (81; by `tiers.by_l` on the raised `L + 2`), and g classes
-  with the g shell on each of the four centres, two at once and at
-  (gg|gg) (`slow`). At s and p the transform is the identity and the forms
-  are the rolled Cartesian text's arithmetic: `==`.
+  with the g shell on each of the four centres, two at once, (sg|pf) and
+  (gd|gd) (`slow`). Not (gg|gg): one bra and one ket record of it did
+  not finish in over two hours interpreted on a 4-core container
+  (2026-12-09), so it is held by its compile alone. At s and p the
+  transform is the identity and the forms are the rolled Cartesian text's
+  arithmetic: `==`.
 - THE HOST: `hessian.host.exchange_hessian` over the Cartesian `Cᵀ Ds C`,
   against `sshkx_` over the spherical `Ds`, one bra shell pair `(l_a on A,
   l_c on B)` against one ket pair `(l_b on B, l_d on C)` of a three-atom
@@ -192,7 +195,7 @@ SPD_CLASSES = [(a, c, b, d) for a in range(3) for c in range(3)
 # the g shell on each centre alone, on two at once, and the top classes
 G_CLASSES = [(4, 0, 0, 0), (0, 4, 0, 0), (0, 0, 4, 0), (0, 0, 0, 4),
              (4, 4, 0, 0), (4, 0, 4, 0), (0, 4, 0, 4), (2, 4, 1, 3),
-             (4, 2, 4, 2), (4, 4, 4, 4)]
+             (4, 2, 4, 2)]
 
 
 @pytest.mark.parametrize("am", [by_l(c, sum(c) + 2, id=_id(c))
@@ -204,8 +207,8 @@ def test_the_spherical_input_is_the_rolled_kernel_over_ct_ms_c(am) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("am", G_CLASSES, ids=_id)
 def test_a_g_class_is_the_rolled_kernel_over_ct_ms_c(am) -> None:
-    """One bra and one ket record a class: a (gg|gg) pair interprets for
-    many minutes."""
+    """One bra and one ket record a class: (gd|gd) interprets for about an
+    hour (module docstring: (gg|gg) is not run)."""
     _differential(am, 1)
 
 

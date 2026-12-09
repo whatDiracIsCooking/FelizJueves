@@ -279,8 +279,8 @@ per card. With six xdist workers on the RTX 3080 `hkx_33_32` /
 (out of memory) and passed alone: run the `high_l` cases with at most two
 workers. No response term, no whole RHF Hessian, no clock measured, no
 screen.
-**Its spherical twin `sshkx_` through (gg|gg), interpreted and compiled,
-on no card** (#802 part 2; `hessian.md`, "The spherical input
+**Its spherical twin `sshkx_` compiled through (gg|gg), interpreted
+through (gd|gd), on no card** (#802 part 2; `hessian.md`, "The spherical input
 (`sshkx_`, #802 part 2)"): `build_hkx_kernel(cls, spherical=True)`, the
 rolled form over a density in real solid harmonics
 (`kernel_eri3.aux_harmonics`), each ket record's straddling blocks `Dab`,
@@ -288,8 +288,9 @@ rolled form over a density in real solid harmonics
 rolled body; the Cartesian `hkx_` text unchanged. Option (a) only
 (bra-bra + bra-ket over ordered quartets); option (b) and the d2 choice
 are #807. Interpreted (`test_kernel_hkx_spherical.py`): against the rolled
-`hkx_` over `Cᵀ Ms C` (each `l <= 2`, and ten g classes to (gg|gg),
-`slow`), against `host.exchange_hessian` at every class with L <= 4 on
+`hkx_` over `Cᵀ Ms C` (each `l <= 2`, and nine g classes to (gd|gd),
+`slow`; (gg|gg) did not finish interpreted in two hours, so it is not
+run), against `host.exchange_hessian` at every class with L <= 4 on
 a three-atom s-g basis, and the nine g classes of a g/s/s molecule summed
 against libcint's `int2e_ipip1` / `_ipvip1` / `_ip1ip2` (`oracle`,
 `slow`): 1.0e-14 of `max|H|`, gate 1e-12; `H = Hᵀ` and `SUM_A H = 0` to
