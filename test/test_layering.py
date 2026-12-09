@@ -5810,6 +5810,19 @@ EDGES |= {k: frozenset(v) for k, v in {
 }.items()}
 
 
+
+# #802: the spherical K Hessian. `kernel_hkx`'s spherical input carries each
+# ket record's two straddling density blocks to Cartesians over the same
+# solid-harmonic CSR tables (`kernel_eri3.ToSpherical`), by `kernel_gk`'s
+# `_sph_blocks`.
+RULES["hkx_builder"] = Rule(RULES["hkx_builder"].why + ", and `eri.density_"
+                            "fit.kernel_eri3` (#802: the spherical tables)",
+                            RULES["hkx_builder"].may
+                            | frozenset(("eri.density_fit.kernel_eri3",)),
+                            RULES["hkx_builder"].must_not)
+EDGES["hessian.kernel_hkx"] = EDGES["hessian.kernel_hkx"] | {
+    "eri.density_fit.kernel_eri3"}
+
 if __name__ == "__main__":
     import sys
 

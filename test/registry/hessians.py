@@ -22,7 +22,11 @@ CASES = [
             cards=dict.fromkeys(BOTH, range(5))),
     # hkx (#691): interpreted through (dd|dd) and at f, compiled by nvcc
     # and hipcc through (ff|ff), every class on both cards against the host.
-    *ladder("mmd", "k", 2, compile=range(13), gpu=range(13),
+    # Its spherical twin sshkx_ (#802) adds compile cases through (gg|gg),
+    # L = 16, interpreted through L = 12 (the g classes' L are 4, 8, 10,
+    # 12; (gg|gg) is too slow to interpret), on no card.
+    *ladder("mmd", "k", 2, compile=range(17), gpu=range(13),
+            interpreted=range(13),
             cards=dict.fromkeys(BOTH, range(13))),
     # d2metric, d2eri3 through (i|i) / (ff|i) (#694): interpreted, compiled
     # by nvcc and hipcc, and run on both cards against the host (2026-10-31).
@@ -142,6 +146,8 @@ TESTS = {
     "test/test_emit_hess_hgp.py::test_X_compiles_the_hgp_hessian_unit":
         Classes("hgp", "f", 2),
     "test/test_emit_hess_k.py::test_X_compiles_the_exchange_hessian_unit":
+        Classes("mmd", "k", 2),
+    "test/test_emit_hess_k_sph.py::test_X_compiles_the_unit":
         Classes("mmd", "k", 2),
     "test/test_emit_hess_kx.py::test_X_compiles_the_derivative_matrix_unit":
         Classes("mmd", "kx1", 1),

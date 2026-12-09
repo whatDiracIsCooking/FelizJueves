@@ -316,6 +316,7 @@ MEASURE_GJAB_STORE=${MEASURE_GJAB_STORE:-data/measured/gjab.json}
 MEASURE_GJAB_G_STORE=${MEASURE_GJAB_G_STORE:-data/measured/gjab_g.json}
 MEASURE_GK_STORE=${MEASURE_GK_STORE:-data/measured/gk.json}
 MEASURE_GK_G_STORE=${MEASURE_GK_G_STORE:-data/measured/gk_g.json}
+MEASURE_HKX_G_STORE=${MEASURE_HKX_G_STORE:-data/measured/hkx_g.json}
 MEASURE_GATHER_STORE=${MEASURE_GATHER_STORE:-data/measured/gather.json}
 MEASURE_J_G_STORE=${MEASURE_J_G_STORE:-data/measured/j_g.json}
 MEASURE_KX_STORE=${MEASURE_KX_STORE:-data/measured/kx.json}

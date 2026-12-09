@@ -103,6 +103,11 @@
 #                   L + 1 = 17): source, compile, RSS,
 #                   registers, spill, stack, a 300 s budget a
 #                   unit (#797; a compiler, no card)   FJ_GK_G_STORE
+#     hkx-g-compile the spherical K Hessian through g: every
+#                   sshkx_ class, each l <= 4 (625, [r] to
+#                   L + 2 = 18): source, compile, RSS,
+#                   registers, spill, stack, a 300 s budget a
+#                   unit (#802; a compiler, no card)   FJ_HKX_G_STORE
 #     gather-compile the Gamma-gather through g: every
 #                   gsxeri_ class, la <= lb, lc <= ld, each
 #                   l <= 4 (225, [r] to L + 1 = 17): source,
@@ -216,6 +221,7 @@ SWEEPS=(
   "gjab-compile|compile|gjab Coulomb gradient through (ff), unrolled and low-stack compile (#619) -> gjab.json"
   "gjab-g-compile|compile|ssgjab/dq_sph spherical J gradient through g and the [p|q] classes it reads, compile (#795) -> gjab_g.json"
   "gk-g-compile|compile|ssgk spherical K gradient through (gg|gg), every class, compile (#797) -> gk_g.json"
+  "hkx-g-compile|compile|sshkx spherical K Hessian through (gg|gg), every class, compile (#802) -> hkx_g.json"
   "gather-compile|compile|gsxeri Gamma-gather through (gg|gg), every class, compile (#798) -> gather.json"
   "j-g-compile|compile|J gradient at g: split [p|q], several-density [p|q], ket derivative (a)/(b), every gjb_ (#796) -> j_g.json"
   "gk-compile|compile|gk exchange gradient through (ff|ff), rolled and unrolled-to-the-floor compile, 10 s a unit (#618) -> gk.json"
@@ -340,6 +346,8 @@ case $sweep in
                 envs=("FJ_GJAB_G_STORE=${FJ_GJAB_G_STORE:-$MEASURE_GJAB_G_STORE}") ;;
   gk-g-compile) files=("$M/measure_gk_g.py"); select=(-k gk_g_compile)
                 envs=("FJ_GK_G_STORE=${FJ_GK_G_STORE:-$MEASURE_GK_G_STORE}") ;;
+  hkx-g-compile) files=("$M/measure_hkx_g.py"); select=(-k hkx_g_compile)
+                envs=("FJ_HKX_G_STORE=${FJ_HKX_G_STORE:-$MEASURE_HKX_G_STORE}") ;;
   gather-compile) files=("$M/measure_gather.py"); select=(-k gather_compile)
                 envs=("FJ_GATHER_STORE=${FJ_GATHER_STORE:-$MEASURE_GATHER_STORE}") ;;
   j-g-compile)  files=("$M/measure_j_g.py"); select=(-k j_g_compile)

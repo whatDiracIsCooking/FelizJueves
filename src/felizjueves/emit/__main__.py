@@ -377,6 +377,18 @@ for CUDA, `.hip` for HIP):
   starts `hkx_`, so none collides with another ladder's (HGP's `K` is
   `hk_`).
 
+- the spherical exchange-Hessian ladder, `--hess-k-sph-l [LMAX]`
+  (`hessian.kernel_hkx` THE SPHERICAL INPUT, #802 part 2): for every K
+  class `(la, lc | lb, ld)`, each `l <= LMAX` (2 when the flag is given
+  bare), `sshkx_{la}{lc}_{lb}{ld}`, the d2 `hkx` over a density in real
+  solid harmonics (the rolled form), less `kernel_hkx.SPH_REFUSED`.
+  Accepted 0..`HESS_K_SPH_L_MAX` = 4 (interpreted against the rolled
+  Cartesian kernel over `Cᵀ Ms C`, the host and libcint at g; every unit
+  compiled by nvcc and hipcc, data/measured/hkx_g.json); above it is a 2.
+  It ADDS units beside the J ladders, as `--hess-k-l` does, and is NEVER
+  in the no-flag default nor in KERNEL_GEN_CMD. Every name starts
+  `sshkx_`, so none collides with another ladder's.
+
 - the exchange derivative matrix ladder, `--hess-kx-l [LMAX]`
   (`hessian.kernel_kx`, #689): for every K class `(la, lc | lb, ld)`, the
   Hermite pairing, each `l <= LMAX` (1 when the flag is given bare: the
@@ -876,6 +888,7 @@ from felizjueves.hessian.kernel_hgp2 import (
     d2_spec,
 )
 from felizjueves.hessian.kernel_hjab import build_hjab_kernel
+from felizjueves.hessian.kernel_hkx import SPH_REFUSED as HKX_SPH_REFUSED
 from felizjueves.hessian.kernel_hkx import build_hkx_kernel
 from felizjueves.hessian.kernel_ip1e import IP1E, build_ip1e_kernel
 from felizjueves.hessian.kernel_jx import build_jx_kernel
@@ -953,6 +966,8 @@ DEFAULT_JX_L = 2  # `--jx-l` given bare: every ordered class through (dd), 9 uni
 JX_L_MAX = 3  # kernel_jx is validated through (ff) interpreted
 DEFAULT_HESS_K_L = 1  # `--hess-k-l` given bare: every s / p K class, 16 units
 HESS_K_L_MAX = 3  # kernel_hkx through (ff|ff), on both cards (#691)
+DEFAULT_HESS_K_SPH_L = 2  # `--hess-k-sph-l` given bare: (ss|ss) to (dd|dd)
+HESS_K_SPH_L_MAX = 4  # sshkx_ through (gg|gg) (#802)
 DEFAULT_HESS_KX_L = 1  # `--hess-kx-l` bare: every s / p K class, 32 units
 HESS_KX_L_MAX = 3  # kernel_kx is validated through (ff|ff) interpreted
 DEFAULT_HESS_ONE_E_L = 2  # `--hess-one-e-l` bare: (ss) through (dd), 18 units
@@ -1714,6 +1729,27 @@ def generate_hess_k(backend: str, arch: Arch, out: Path,
     return [_write(backend, arch, out, k) for k in kernels]
 
 
+def hess_k_sph_classes(lmax: int) -> list[tuple[int, int, int, int]]:
+    """Every K class `(la, lc, lb, ld)`, each `l <= lmax`, over
+    `0..HESS_K_SPH_L_MAX`, `la` outermost, less `kernel_hkx.SPH_REFUSED`."""
+    if type(lmax) is not int or not 0 <= lmax <= HESS_K_SPH_L_MAX:
+        raise ValueError(f"--hess-k-sph-l {lmax!r} is outside "
+                         f"0..{HESS_K_SPH_L_MAX}")
+    r = range(lmax + 1)
+    return [(la, lc, lb, ld) for la in r for lc in r for lb in r for ld in r
+            if (la, lc, lb, ld) not in HKX_SPH_REFUSED]
+
+
+def generate_hess_k_sph(backend: str, arch: Arch, out: Path,
+                        lmax: int) -> list[Path]:
+    """Emit `sshkx_{la}{lc}_{lb}{ld}` for every K class through `lmax` into
+    `out` (#802); return the paths."""
+    kernels = [build_hkx_kernel(c, spherical=True)
+               for c in hess_k_sph_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
 def hess_kx_classes(lmax: int) -> list[tuple[int, int, int, int]]:
     """Every K class `(la, lc, lb, ld)`, each `l <= lmax`, over
     `0..HESS_KX_L_MAX`, `la` outermost."""
@@ -2449,6 +2485,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.grad_df_l is not None
             or args.grad_dfx_l is not None
             or args.hess_l is not None or args.hess_k_l is not None
+            or args.hess_k_sph_l is not None
             or args.hess_kx_l is not None
             or args.jx_l is not None
             or args.hess_one_e_l is not None
@@ -2481,7 +2518,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
-              "--hess-k-l / --hess-kx-l / "
+              "--hess-k-l / --hess-k-sph-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
@@ -2625,6 +2662,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_JX_L, default=None, metavar="LMAX")
     ap.add_argument("--hess-k-l", dest="hess_k_l", type=int, nargs="?",
                     const=DEFAULT_HESS_K_L, default=None, metavar="LMAX")
+    ap.add_argument("--hess-k-sph-l", dest="hess_k_sph_l", type=int,
+                    nargs="?", const=DEFAULT_HESS_K_SPH_L, default=None,
+                    metavar="LMAX")
     ap.add_argument("--hess-kx-l", dest="hess_kx_l", type=int, nargs="?",
                     const=DEFAULT_HESS_KX_L, default=None, metavar="LMAX")
     ap.add_argument("--hess-one-e-l", dest="hess_one_e_l", type=int,
@@ -2751,6 +2791,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.grad_df_l is not None
             or args.grad_dfx_l is not None
             or args.hess_l is not None or args.hess_k_l is not None
+            or args.hess_k_sph_l is not None
             or args.hess_kx_l is not None
             or args.jx_l is not None
             or args.hess_one_e_l is not None
@@ -2783,7 +2824,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
-              "--hess-k-l / --hess-kx-l / "
+              "--hess-k-l / --hess-k-sph-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
@@ -2825,6 +2866,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.grad_df_l is not None
             or args.grad_dfx_l is not None
             or args.hess_l is not None or args.hess_k_l is not None
+            or args.hess_k_sph_l is not None
             or args.hess_kx_l is not None
             or args.jx_l is not None
             or args.hess_one_e_l is not None
@@ -2854,7 +2896,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
-              "--hess-k-l / --hess-kx-l / "
+              "--hess-k-l / --hess-k-sph-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
@@ -3038,6 +3080,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"emit: --hess-k-l {args.hess_k_l} is outside "
               f"0..{HESS_K_L_MAX}: the exchange-Hessian kernels are "
               "validated through (ff|ff) only", file=sys.stderr)
+        return 2
+    if (args.hess_k_sph_l is not None
+            and not 0 <= args.hess_k_sph_l <= HESS_K_SPH_L_MAX):
+        print(f"emit: --hess-k-sph-l {args.hess_k_sph_l} is outside "
+              f"0..{HESS_K_SPH_L_MAX}: the spherical exchange Hessian is "
+              "built through (gg|gg) only", file=sys.stderr)
         return 2
     if (args.hess_kx_l is not None
             and not 0 <= args.hess_kx_l <= HESS_KX_L_MAX):
@@ -3281,6 +3329,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.hess_k_l is not None:  # beside the J chain, never by default
         written += generate_hess_k(args.backend, arch, args.out,
                                    args.hess_k_l)
+    if args.hess_k_sph_l is not None:  # beside the J chain, never by default
+        written += generate_hess_k_sph(args.backend, arch, args.out,
+                                       args.hess_k_sph_l)
     if args.hess_kx_l is not None:  # beside the J chain, never by default
         written += generate_hess_kx(args.backend, arch, args.out,
                                     args.hess_kx_l)
