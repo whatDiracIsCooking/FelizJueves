@@ -339,6 +339,26 @@ Target.ERI)`.
   `gsxeri_4444`, 32,768 B on `sm_86` and 30,496 B on `gfx1200`.
 - **Not done:** no card run, no clock.
 
+**The d1 scatter `xsxeri_` (#811, FreeBreakfast#3203's FelizJueves half)**
+(`docs/implementation/gradient.md`, "The d1 scatter"). This is
+`gradient/kernel_xsxeri.py`: a `sxeri_` pass's spherical blocks
+differentiated by all four centres (no invariance), UNCONTRACTED, the 12
+values of each owned element `AtomicAdd`-ed at its place and transpose in
+a row and column window, `out[12, n_row, n_col]`, slot-major (m, n, l, s)
+then direction. A diagonal window holds `M^m`, `M^n` whole and leaves l
+and s; the rule is keyed on the window, not on the task's `diag` (the
+doc says why). `sxeri_`'s low-stack form, one thread per spherical bra
+row; through f. Key `Spec(COULOMB, 1, am, Target.ERI)`, the gather's.
+- **Host** `gradient/host_xsxeri.py`: from the square, the gather host's
+  `quartet_derivatives` in solid harmonics.
+- **Interpreted** (`test_kernel_xsxeri.py`, 16 eps of the twin per
+  element): every class with L <= 4 on an s, p, d basis in a below-diagonal
+  and a diagonal window (L = 4 `slow`); (ff|ff) and three mixed f classes
+  (`slow`); whole passes at s, p; the window cut; the slots' zero sum.
+- **Compiled**: all 100 classes through (ff|ff) by nvcc (13.0, `sm_86`)
+  and hipcc (7.2.4, `gfx1200`) (`test_emit_xsxeri.py`); no ladder flag.
+- **Not done:** no card run, no clock, no stack measurement.
+
 **The J gradient at g past #795 (#796)** (`docs/implementation/
 gradient.md`, "Past the one-batch `[p|q]`, several densities, and the ket
 derivative"). One store, `data/measured/j_g.json` (`devtools/measure.sh

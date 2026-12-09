@@ -25,6 +25,10 @@ The Gamma-gather `gsxeri_` (#798, "The Gamma-gather") contracts a packed
 spherical slab weight with the full-ERI derivative, every class through
 (gg|gg); it is interpreted against a host held to central differences and
 libcint, compiled by nvcc and hipcc, and on no card.
+The d1 scatter `xsxeri_` (#811, "The d1 scatter") writes the same
+derivatives UNCONTRACTED, twelve per element of a pass into a row and
+column window; it is interpreted through (ff|ff) against a host defined
+from the packed square, compiled by nvcc and hipcc, and on no card.
 The Coulomb gradient on the HGP recurrence (`ghj_`, "The Coulomb gradient
 on the HGP recurrence") is generated and interpreted only; the exchange
 gradient on it (`ghk`, "The exchange gradient on HGP") is interpreted
@@ -1788,6 +1792,79 @@ d(f)/dR` into `G[n_atom, 3]`.
     6,944 B.
 - **Not done:** any card run or clock (#798 does not gate timing; this
   container has no card).
+
+## The d1 scatter (`gradient/kernel_xsxeri.py`, #811)
+
+`build_xsxeri_kernel(cls)` emits `xsxeri_{la}{lb}{lc}{ld}`: a `sxeri_`
+scatter pass differentiated by its four centres and kept UNCONTRACTED, the
+scatter kernel of FreeBreakfast's conventional-mode gradient
+(`experimental/full_eri_gradient`, Layout A, FreeBreakfast#3203). Where the
+gather contracts `d(ab|cd)/dR` with a weight, this writes the twelve
+derivatives of every target element.
+
+- **The output** is a row and column window `[row0, row0 + n_row) x [col0,
+  col0 + n_col)` of the packed square `M[pidx(m, n), pidx(l, s)]`, `M` the
+  pass's term: twelve rectangles back to back, slot-major (m, n, l, s) then
+  direction, `out[3 X + k, r - row0, c - col0] = scale dM[r, c]/dR_k` of
+  the centre of the function at `X` (that one factor's derivative). The
+  caller zeroes `out`; every write is an `AtomicAdd`; a place outside the
+  window is skipped. A **diagonal window** (`row0 == col0`, `n_row ==
+  n_col`) holds `M^m` and `M^n` whole in the m and n slots, both halves of
+  the square, and its l and s slots are left. Below the diagonal all four
+  slots are written.
+- **The tasks are `sxeri_`'s** (`packed.scatter_classes`, `task_role`, the
+  ownership guard `m >= n`, `l >= s`, `diag => pidx(m, n) >= pidx(l, s)`).
+  Each owned element writes its place `(max, min)` and, off the diagonal,
+  its transpose. The centre at block position `pos` goes to the slot whose
+  role is `pos`, read in the place's orientation (as named when `pidx(m,
+  n) >= pidx(l, s)`, m <-> l and n <-> s otherwise, and swapped again at
+  the transpose). So a diagonal task writes both halves of its square into
+  the m and n slots on a diagonal window, as #811 asks, and every place of
+  the square has one owner per slot.
+- **THE READING THIS TAKES of #811's "diagonal tasks" rule.** The issue
+  states the m/n-only rule for a `diag` task. Keyed on the task, it would
+  leave a diag task's l and s slots empty in a below-diagonal window, where
+  #811's own convention wants all four (`pidx` interleaves within a shell
+  pair, so a diag task's elements do land below the diagonal), and it
+  would leave a non-diag task's transposes out of a diagonal window, where
+  the convention wants `M^m` and `M^n` whole. So the rule is keyed on the
+  WINDOW: both of #811's conventions hold for every task.
+- **The mapping** is `sxeri_`'s low-stack form at every class: one thread
+  per (task, spherical bra row), no accumulator block, every record pair's
+  terms added in place. Per record pair, the tower `[r]^(0)` to `L + 1`
+  (the gather's plan, one bra order up), the bra's compact tables at `(la +
+  1, lb + 1)` and the ket's at `(lc + 1, ld + 1)`, its odd `t` negated.
+  Then per row **the bra's six**: the spherical row's derivative `Ed[p]`
+  (the Cartesian rule, side and axis run-time selectors), `G[q] = SUM_p
+  Ed[p] R[p+q]`, the ket's plain columns. And **the ket's six**: the plain
+  `Emn`, `G0[q]` to `lc + ld + 1`, the rule on the ket's tables. Each
+  Cartesian ket block goes to solid harmonics before its write. All four
+  centres are derived: **no translational invariance**. Through f; 1,842
+  doubles of frame at (ff|ff), the Boys `F_m` included.
+- **The host** (`gradient/host_xsxeri.py`) is defined from the square, not
+  the tasks: each place's oriented target's term, `quartet_derivatives`
+  (the gather's host, held to central differences and libcint) carried to
+  solid harmonics on all four indices.
+- **Interpreted** (`test/test_kernel_xsxeri.py`), within 16 eps of the
+  host's `absolute=True` twin per element and slot:
+  - every class a two-atom s, p, d basis stages with `la + lb + lc + ld <=
+    4`, the three terms in turn, in a below-diagonal and a diagonal window
+    each cutting shell pairs (L = 4 `slow`);
+  - (ff|ff) in both windows, (sf|pf), (sf|sf) and (pf|ff) on an s, p, f
+    basis (`slow`);
+  - every class of each pass of an s, p basis into each window, against
+    the unrestricted host: one owner per place;
+  - a window is a bigger window's launch cut, bit for bit, the bigger
+    holding elements outside it; the four slots sum to zero below the
+    diagonal; the block width changes nothing.
+- **Compiled** (`test/test_emit_xsxeri.py`): all 100 classes through
+  (ff|ff) by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`). No ladder
+  flag: FreeBreakfast emits its units from the builder.
+- **The existing kernels' IR is unchanged**: `kernel_eri`, `kernel_dense`
+  and `kernel_ggather` are untouched, and an IR hash of every `eri_`,
+  `seri_`, `sxeri_`, `xeri_`, `dense_` and `gsxeri_` class through (ff|ff)
+  is the same before and after (recorded in the PR).
+- **Not done:** any card run, clock or stack measurement.
 
 ## What is not done
 

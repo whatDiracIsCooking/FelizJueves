@@ -37,6 +37,9 @@ too): host references and the generated kernels
                        the Cartesian rule on all three centres by VRR/HRR
     kernel_xeri3.py    Target.ERI3 at d1, uncontracted (#692): xeri3_{la}{lb}{lP},
                        the raw (nabla m n|P) of one aux block, not a contraction
+    kernel_xsxeri.py   Target.ERI at d1, uncontracted (#811): xsxeri_{la}{lb}{lc}{ld},
+                       a scatter pass's blocks by all four centres into a window
+    host_xsxeri.py     its host, defined from the packed square
     kernel_hgmetric.py Target.METRIC at d1 on the HGP engine:
                      hgmetric_{lP}{lQ}, the Cartesian rule on the HGP VRR
     rhf.py           dE_RHF/dR assembled from per-term runners (#565):

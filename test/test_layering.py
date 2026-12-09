@@ -5912,6 +5912,45 @@ RULES["hkx_builder"] = Rule(RULES["hkx_builder"].why + ", and `eri.density_"
 EDGES["hessian.kernel_hkx"] = EDGES["hessian.kernel_hkx"] | {
     "eri.density_fit.kernel_eri3"}
 
+# ---------------------------------------------------------------------------
+# #811: the scatter kernel at first derivative. `kernel_xsxeri` is the
+# gather's machinery run the other way (its harmonic tables, decode and the
+# d0 plan one bra order up; `kernel_gk`'s compact tables and sums), writing
+# twelve uncontracted rectangles; `host_xsxeri`, its witness, reads the
+# square's layout from `eri.full_eri.packed` and the four centres'
+# derivatives from `gradient.host_gather`. Neither reads the other.
+# ---------------------------------------------------------------------------
+
+RULES["xsxeri_builder"] = _rule(
+    "kernel_xsxeri.py: the d1 scatter -- each pass's spherical quartet "
+    "blocks differentiated by their four centres into a row and column "
+    "window, the gather's tables and plan, `kernel_gk`'s rolled sums",
+    ("spec", "=ir", "plan", "mmd.e_fragment", "mmd.recurrence",
+     "mmd.kernel", "eri.k_exchange.levers.seams", "gradient.kernel_ggather",
+     "gradient.kernel_gk"),
+    ao=_GRAD_WITNESS, **{"gradient.host": _GRAD_WITNESS,
+                         "gradient.host_gather": _GRAD_WITNESS,
+                         "gradient.host_xsxeri": _GRAD_WITNESS},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULES["gradient_host_xsxeri"] = _rule(
+    "host_xsxeri.py: the d1 scatter's host -- the window defined from the "
+    "square (`eri.full_eri.packed`'s layout), every centre's derivative "
+    "from `gradient.host_gather`'s quartets in solid harmonics",
+    ("ao", "eri.full_eri.packed", "gradient.host_gather"),
+    **{"=ir": "a host reference is arithmetic, not instructions",
+       "gradient.kernel_xsxeri": "the kernel is what this module checks"})
+RULE_OF |= {"gradient.kernel_xsxeri": "xsxeri_builder",
+            "gradient.host_xsxeri": "gradient_host_xsxeri"}
+EDGES |= {k: frozenset(v) for k, v in {
+    "gradient.kernel_xsxeri": (
+        "eri.k_exchange.levers.seams", "gradient.kernel_ggather",
+        "gradient.kernel_gk", "ir", "mmd.e_fragment", "mmd.kernel",
+        "mmd.recurrence", "plan.schedule", "plan.targets", "spec"),
+    "gradient.host_xsxeri": (
+        "ao.pairs", "ao.shell", "eri.full_eri.packed",
+        "gradient.host_gather"),
+}.items()}
+
 if __name__ == "__main__":
     import sys
 
