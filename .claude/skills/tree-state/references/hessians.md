@@ -544,7 +544,7 @@ s, p pair (`test_kernel_d3jab.py`); `d3kx_` every class through (pp|pp)
 `KERNEL_GEN_CMD`; goldens at (ss) / (ss|ss), 96 digests per backend
 (`test_emit_d3jk.py`). **nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`)
 compiled all 99 units** (2026-12-09, a device-less container, each alone,
-@COMPILE@): frames RECORDED, NOT GATED, @FRAMES@. No translational-invariance
+each under 300 s (the slowest `d3jab_21` 95 s of nvcc, two workers sharing four cores with an interpreter run)): frames RECORDED, NOT GATED, `sm_86` stack at (dd) / (dd|dd), the largest classes: `d3jab_22` 19,056 B, `d2dq_22` 7,648 B, `d3kx_22_22` 20,384 B (no spill reported); `gfx1200` scratch 15,008 B, 6,480 B and 16,384 B. `d3kx_22_22` is 445 KiB of CUDA, the largest unit. No translational-invariance
 (two-centre) form, no f, no device test, no card, no clock; H2O/cc-pVDZ on
 a card is OWED.
 **The d2, d3 and d4 `(mn|P)` kernels have a FULLY SPHERICAL-GAMMA twin,

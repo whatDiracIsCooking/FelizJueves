@@ -1680,7 +1680,7 @@ letters (`arrangements`). The canonical, unrolled scatter was ~860
 file cap. `exchange_cubic` is the host.
 
 FRAMES, RECORDED, NOT GATED (`-Xptxas -v`, nvcc 13.0, `sm_86`; hipcc
-7.2.4 `gfx1200` scratch, 2026-12-09): @FRAMES@
+7.2.4 `gfx1200` scratch, 2026-12-09): `sm_86` stack at (dd) / (dd|dd), the largest classes: `d3jab_22` 19,056 B, `d2dq_22` 7,648 B, `d3kx_22_22` 20,384 B (no spill reported); `gfx1200` scratch 15,008 B, 6,480 B and 16,384 B. `d3kx_22_22` is 445 KiB of CUDA, the largest unit.
 
 ### Translational invariance
 
@@ -1715,7 +1715,7 @@ units per backend pinned by digest (`test/golden/d3jk_digests.json`,
   p basis (<= 0.25 eps), and one quartet at (dd|dd) and (dp|pd) on three
   centres (`test_kernel_d3kx.py`; `slow`);
 - nvcc 13.0 and hipcc 7.2.4: all 99 units, each alone, #92's filter,
-  @COMPILE@;
+  each under 300 s (the slowest `d3jab_21` 95 s of nvcc, two workers sharing four cores with an interpreter run);
 - no card; no clock.
 
 ### What is not done
