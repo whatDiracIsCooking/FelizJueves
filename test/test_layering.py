@@ -4445,6 +4445,95 @@ RULES["driver"] = Rule(RULES["driver"].why + ", and the DF derivative "
                        RULES["driver"].must_not)
 EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"hessian.kernel_dneri3"}
 
+# The Coulomb and exchange energies' third derivatives (#809): the host
+# reference `hessian.host_d3` on `hessian.host`'s records and kets, and
+# three builders -- `kernel_d2dq` (DQ at d2), `kernel_d3jab` (JAB at d3)
+# and `kernel_d3kx` (K at d3) -- each `kernel_hdq` / `kernel_hjab` /
+# `kernel_hkx` one order up, checked against `host_d3` in the interpreter.
+_D3_WITNESS = ("`hessian.host_d3` is the witness the kernel is "
+               "interpreted against and `ao` the layer it reads: importing "
+               "either shares ancestry with it (#20)")
+RULES |= {
+    "hessian_host_d3": _rule(
+        "hessian/host_d3.py: the Coulomb and exchange energies' third "
+        "nuclear derivatives -- the d3 kernels' witness -- on "
+        "`hessian.host`'s records, kets and weights, the gradient "
+        "reference's J_p and the nucleus type; `[t]^(0)` injected",
+        ("ao", "mmd.hermite", "gradient.host", "hessian.host",
+         "one_electron.potential"),
+        reference=_GROUND_TRUTH,
+        **{"=ir": "a host reference is arithmetic, not instructions",
+           "plan": "the reference recurses directly; the plan is what the "
+                   "kernels it checks are built on",
+           "hessian.kernel_d2dq": "the kernel is what this module checks",
+           "hessian.kernel_d3jab": "the kernel is what this module checks",
+           "hessian.kernel_d3kx": "the kernel is what this module checks"}),
+    "d2dq_builder": _rule(
+        "kernel_d2dq.py: the ket second-derivative-density kernel -- key "
+        "-> IR, `kernel_hdq`'s rolled form one order up on `kernel_g1e`'s "
+        "record head and `kernel_h1e`'s operated factors",
+        ("spec", "=ir", "plan", "mmd.e_fragment", "gradient.kernel_g1e",
+         "hessian.kernel_h1e", "hessian.kernel_hdq"),
+        ao=_D3_WITNESS, **{"hessian.host": _D3_WITNESS,
+                           "hessian.host_d3": _D3_WITNESS,
+                           "gradient.host": _D3_WITNESS},
+        reference=_GROUND_TRUTH, **_NO_MACHINE),
+    "d3jab_builder": _rule(
+        "kernel_d3jab.py: the Coulomb-energy third-derivative kernel -- key "
+        "-> IR, `kernel_hjab`'s rolled form one order up, `kernel_d2dq`'s "
+        "slots and accumulation",
+        ("spec", "=ir", "plan", "mmd.e_fragment", "gradient.kernel_g1e",
+         "hessian.kernel_h1e", "hessian.kernel_hdq", "hessian.kernel_d2dq"),
+        ao=_D3_WITNESS, **{"hessian.host": _D3_WITNESS,
+                           "hessian.host_d3": _D3_WITNESS,
+                           "gradient.host": _D3_WITNESS},
+        reference=_GROUND_TRUTH, **_NO_MACHINE),
+    "d3kx_builder": _rule(
+        "kernel_d3kx.py: the exchange-energy third-derivative kernel -- key "
+        "-> IR, `kernel_hkx`'s rolled form with the K class's plan three "
+        "bra orders up, `kernel_gk`'s compact tables, `kernel_d3jab`'s "
+        "precondition note",
+        ("spec", "=ir", "plan", "mmd.e_fragment", "mmd.recurrence",
+         "mmd.kernel", "eri.k_exchange.kernel_k",
+         "eri.k_exchange.levers.seams", "hessian.kernel_hkx",
+         "hessian.kernel_d3jab", "gradient.kernel_gk"),
+        ao=_D3_WITNESS, **{"hessian.host": _D3_WITNESS,
+                           "hessian.host_d3": _D3_WITNESS,
+                           "gradient.host": _D3_WITNESS},
+        reference=_GROUND_TRUTH, **_NO_MACHINE),
+}
+RULE_OF |= {
+    "hessian.host_d3": "hessian_host_d3",
+    "hessian.kernel_d2dq": "d2dq_builder",
+    "hessian.kernel_d3jab": "d3jab_builder",
+    "hessian.kernel_d3kx": "d3kx_builder",
+}
+EDGES |= {k: frozenset(v) for k, v in {
+    "hessian.host_d3": ("ao.density", "ao.pairs", "ao.shell",
+                        "gradient.host", "hessian.host", "mmd.hermite",
+                        "one_electron.potential"),
+    "hessian.kernel_d2dq": ("gradient.kernel_g1e", "hessian.kernel_h1e",
+                            "hessian.kernel_hdq", "ir", "mmd.e_fragment",
+                            "plan.targets", "spec"),
+    "hessian.kernel_d3jab": ("gradient.kernel_g1e", "hessian.kernel_d2dq",
+                             "hessian.kernel_h1e", "hessian.kernel_hdq",
+                             "ir", "mmd.e_fragment", "plan.targets", "spec"),
+    "hessian.kernel_d3kx": ("eri.k_exchange.kernel_k",
+                            "eri.k_exchange.levers.seams",
+                            "gradient.kernel_gk", "hessian.kernel_d3jab",
+                            "hessian.kernel_hkx", "ir", "mmd.e_fragment",
+                            "mmd.kernel", "mmd.recurrence", "plan.schedule",
+                            "plan.targets", "spec"),
+}.items()}
+_D3_BUILDERS = ("hessian.kernel_d2dq", "hessian.kernel_d3jab",
+                "hessian.kernel_d3kx")
+_HESS_BUILDERS = (*_HESS_BUILDERS, *_D3_BUILDERS)
+RULES["driver"] = Rule(RULES["driver"].why + ", and the d3 J and K ladders "
+                       "through `kernel_d2dq`, `kernel_d3jab`, `kernel_d3kx`",
+                       RULES["driver"].may | frozenset(_D3_BUILDERS),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(_D3_BUILDERS)
+
 
 def test_the_df_gradient_builders_reach_neither_their_witness_nor_a_machine(
         ) -> None:

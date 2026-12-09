@@ -266,7 +266,9 @@ def test_a_lower_order_key_another_target_or_engine_is_refused() -> None:
         with pytest.raises(ValueError, match="not a d3 or higher"):
             build_dneri3_kernel(spec)
     with pytest.raises(ValueError, match="derivative order 3 on target"):
-        Spec(Operator.COULOMB, 3, (1, 0), Target.JAB)
+        Spec(Operator.COULOMB, 3, (1, 0), Target.DQ)
+    with pytest.raises(ValueError, match="derivative order 4 on target"):
+        Spec(Operator.COULOMB, 4, (1, 0), Target.JAB)
     with pytest.raises(ValueError, match="derivative order 4 on target"):
         Spec(Operator.COULOMB, 4, (1, 0, 0), Target.ERI3, engine=Engine.HGP)
     with pytest.raises(ValueError, match="derivative order 5"):
