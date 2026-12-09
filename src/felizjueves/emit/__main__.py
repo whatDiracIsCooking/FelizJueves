@@ -273,6 +273,22 @@ for CUDA, `.hip` for HIP):
   the J ladders, is NEVER in the no-flag default nor in KERNEL_GEN_CMD, and
   every name starts `gsxeri_`.
 
+- the J gradient's option (b) ladder, `--grad-j-b-l [LMAX]`
+  (`gradient.kernel_ggather`, `density=True`, #796): `--grad-gather-l`'s
+  classes, `gjb_{la}{lb}{lc}{ld}`, `dE_J/dR` over the canonical half of
+  the quartets on three centres, the weight formed from a spherical
+  density, less `kernel_ggather.J_REFUSED`. Accepted 0..4 (bare 2), above
+  it a 2 (interpreted against the host gather and `host.coulomb_gradient`;
+  every unit compiled by nvcc and hipcc, data/measured/j_g.json). NEVER in
+  the bare default nor in KERNEL_GEN_CMD.
+
+- the split `[p|q]` ladder, `--pq-split` (`mmd.kernel.build_pq_split`,
+  #796): for every Hermite class of `kernel_gjab.PQ_SPLIT` (the `[p|q]`
+  classes the spherical J gradient reads at g that the one-batch form
+  cannot serve), its measured split, `pq_L{L}_p{lp}_q{lq}[_{batch}]_c{i}of{n}`
+  (every kernel of the class, atomized, launched into one zeroed `J`).
+  A flag, no level; NEVER in the bare default nor in KERNEL_GEN_CMD.
+
 - the HGP exchange-gradient ladder, `--grad-hk-l [LMAX]`
   (`gradient.kernel_ghk`): `--grad-k-l`'s classes, `dE_K/dR` by the HGP
   recurrence, `ghk_{la}{lc}_{lb}{ld}` (1 bare: 16 units). Accepted
@@ -826,11 +842,12 @@ from felizjueves.eri.kernel_schwarz import build_schwarz_kernel
 from felizjueves.gradient.kernel_g1e import GRADIENT_1E, build_g1e_kernel
 from felizjueves.gradient.kernel_geri3 import build_geri3_kernel
 from felizjueves.gradient.kernel_gf import build_gf_kernel
+from felizjueves.gradient.kernel_ggather import J_REFUSED as GJB_REFUSED
 from felizjueves.gradient.kernel_ggather import REFUSED as GATHER_REFUSED
 from felizjueves.gradient.kernel_ggather import build_gather_kernel
 from felizjueves.gradient.kernel_ghk import build_ghk_kernel
 from felizjueves.gradient.kernel_ghv import build_ghv_kernel
-from felizjueves.gradient.kernel_gjab import build_gjab_kernel
+from felizjueves.gradient.kernel_gjab import PQ_SPLIT, build_gjab_kernel
 from felizjueves.gradient.kernel_gk import SPH_REFUSED, build_gk_kernel
 from felizjueves.gradient.kernel_gmetric import build_gmetric_kernel
 from felizjueves.gradient.kernel_gmu import GRADIENT_MOMENTS, build_gmu_kernel
@@ -868,6 +885,7 @@ from felizjueves.ir.lever_ladder import FOCK, LADDER, LadderFlag, flags, unit_na
 from felizjueves.mmd.kernel import (
     build_pq_kernel,
     build_pq_kernels,
+    build_pq_split,
     k_spec,
     pq_name,
     pq_spec,
@@ -1505,6 +1523,42 @@ def generate_grad_gather(backend: str, arch: Arch, out: Path,
     kernels = [build_gather_kernel(c) for c in grad_gather_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
+
+
+def grad_j_b_classes(lmax: int) -> list[tuple[int, int, int, int]]:
+    """`grad_gather_classes(lmax)` less `kernel_ggather.J_REFUSED`."""
+    if type(lmax) is not int or not 0 <= lmax <= GRAD_GATHER_L_MAX:
+        raise ValueError(f"--grad-j-b-l {lmax!r} is outside "
+                         f"0..{GRAD_GATHER_L_MAX}")
+    r = range(lmax + 1)
+    return [(la, lb, lc, ld) for la in r for lb in r for lc in r for ld in r
+            if la <= lb and lc <= ld
+            and (la, lb, lc, ld) not in GJB_REFUSED]
+
+
+def generate_grad_j_b(backend: str, arch: Arch, out: Path,
+                      lmax: int) -> list[Path]:
+    """Emit `gjb_{la}{lb}{lc}{ld}` for every class through `lmax` into
+    `out` (#796); return the paths."""
+    kernels = [build_gather_kernel(c, density=True)
+               for c in grad_j_b_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+def pq_split_kernels() -> list:
+    """Every kernel of every `kernel_gjab.PQ_SPLIT` class, in its order."""
+    out = []
+    for (lp, lq), (nb, nc) in sorted(PQ_SPLIT.items()):
+        spec = Spec(Operator.COULOMB, 0, (lp, 0, lq, 0), Target.J, (), nb)
+        out += list(build_pq_split(spec, nc))
+    return out
+
+
+def generate_pq_split(backend: str, arch: Arch, out: Path) -> list[Path]:
+    """Emit `pq_split_kernels()` into `out` (#796); return the paths."""
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in pq_split_kernels()]
 
 
 def grad_hk_classes(lmax: int) -> list[tuple[int, int, int, int]]:
@@ -2387,6 +2441,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.grad_l is not None or args.grad_k_l is not None
             or args.grad_k_sph_l is not None
             or args.grad_gather_l is not None
+            or args.grad_j_b_l is not None or args.pq_split
             or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
@@ -2422,6 +2477,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
               "--grad-mu-l / --grad-k-l / --grad-k-sph-l / "
               "--grad-gather-l / "
+              "--grad-j-b-l / --pq-split / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2555,6 +2611,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--grad-gather-l", dest="grad_gather_l", type=int,
                     nargs="?", const=DEFAULT_GRAD_GATHER_L, default=None,
                     metavar="LMAX")
+    ap.add_argument("--grad-j-b-l", dest="grad_j_b_l", type=int,
+                    nargs="?", const=DEFAULT_GRAD_GATHER_L, default=None,
+                    metavar="LMAX")
+    ap.add_argument("--pq-split", dest="pq_split", action="store_true")
     ap.add_argument("--grad-hk-l", dest="grad_hk_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_HK_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-f-l", dest="grad_f_l", type=int, nargs="?",
@@ -2683,6 +2743,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.grad_l is not None or args.grad_k_l is not None
             or args.grad_k_sph_l is not None
             or args.grad_gather_l is not None
+            or args.grad_j_b_l is not None or args.pq_split
             or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
@@ -2718,6 +2779,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
               "--grad-mu-l / --grad-k-l / --grad-k-sph-l / "
               "--grad-gather-l / "
+              "--grad-j-b-l / --pq-split / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2755,6 +2817,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.grad_l is not None or args.grad_k_l is not None
             or args.grad_k_sph_l is not None
             or args.grad_gather_l is not None
+            or args.grad_j_b_l is not None or args.pq_split
             or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
@@ -2787,6 +2850,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
               "--grad-mu-l / --grad-k-l / --grad-k-sph-l / "
               "--grad-gather-l / "
+              "--grad-j-b-l / --pq-split / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2909,6 +2973,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             and not 0 <= args.grad_gather_l <= GRAD_GATHER_L_MAX):
         print(f"emit: --grad-gather-l {args.grad_gather_l} is outside "
               f"0..{GRAD_GATHER_L_MAX}: the Gamma-gather is built through "
+              "(gg|gg) only", file=sys.stderr)
+        return 2
+    if (args.grad_j_b_l is not None
+            and not 0 <= args.grad_j_b_l <= GRAD_GATHER_L_MAX):
+        print(f"emit: --grad-j-b-l {args.grad_j_b_l} is outside "
+              f"0..{GRAD_GATHER_L_MAX}: option (b) is built through "
               "(gg|gg) only", file=sys.stderr)
         return 2
     if (args.grad_hk_l is not None
@@ -3183,6 +3253,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.grad_gather_l is not None:  # beside the J chain, never by default
         written += generate_grad_gather(args.backend, arch, args.out,
                                         args.grad_gather_l)
+    if args.grad_j_b_l is not None:  # beside the J chain, never by default
+        written += generate_grad_j_b(args.backend, arch, args.out,
+                                     args.grad_j_b_l)
+    if args.pq_split:  # beside the J chain, never by default
+        written += generate_pq_split(args.backend, arch, args.out)
     if args.grad_hk_l is not None:  # beside the J chain, never by default
         written += generate_grad_hk(args.backend, arch, args.out,
                                     args.grad_hk_l)

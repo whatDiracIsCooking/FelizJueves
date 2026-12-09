@@ -291,10 +291,11 @@ unchanged.
   - Eleven of the 81 raised `[p|q]` classes are refused
     (`kernel_gjab.PQ_REFUSED`): (7,8) and (8,8) on stack, every lp = 9 on
     shared memory, and (9,8) on the budget too.
-  - So 18 of the 120 quartet classes at g are **not claimed**: every
-    (gg|cd), plus (dg|gg), (ff|gg) and (fg|gg).
+  - So 18 of the 120 quartet classes at g were not claimed at #795:
+    every (gg|cd), plus (dg|gg), (ff|gg) and (fg|gg). #796's split
+    `[p|q]` claims them (below).
 - **Not done:** no card run and no clock (#795 does not gate timing).
-  #796 holds the `[p|q]` past one batch, several densities sharing
+  #796 (below) took the `[p|q]` past one batch, several densities sharing
   `[p|q]`, and the ket-derivative (a)/(b) measurement. #797 is `gk` at g,
   #798 the Gamma-gather.
 **`gk` takes a spherical density through (gg|gg) (#797, #795 part 2)**
@@ -337,6 +338,29 @@ Target.ERI)`.
   All 225 units admissible on both arches (`REFUSED` empty); worst
   `gsxeri_4444`, 32,768 B on `sm_86` and 30,496 B on `gfx1200`.
 - **Not done:** no card run, no clock.
+
+**The J gradient at g past #795 (#796)** (`docs/implementation/
+gradient.md`, "Past the one-batch `[p|q]`, several densities, and the ket
+derivative"). One store, `data/measured/j_g.json` (`devtools/measure.sh
+j-g-compile`, rule declared before any row: 300 s, 41,120 B, 48 KiB
+shared, both arches).
+- **Split `[p|q]`** (`mmd.kernel.build_pq_split`): batches times `p`
+  chunks, atomized. `kernel_gjab.PQ_SPLIT` covers every `PQ_REFUSED` class:
+  one batch in 2 chunks, `(9, 8)` in 4; worst (8, 8) at 39,832 B on
+  `sm_86`. So all 120 quartet classes through (gg|gg) are claimed. Ladder
+  `--pq-split`; held to the one-batch kernel (`==`) and `reference.pq`
+  (`test_kernel_pq_split.py`).
+- **Several densities a `[p|q]`** (`max_dens`): a rolled density loop into
+  a local accumulator, each density bitwise its own launch.
+  `PQ_MAX_DENS` is 64 at (5, 4) and 16 at (9, 4) and (9, 8). Not in any
+  ladder.
+- **Option (b)** `gjb_` (`kernel_ggather`, `density=True`): the canonical
+  half on three centres, held to the host gather and
+  `host.coulomb_gradient` (1e-13). All 225 classes admissible (worst
+  `gjb_4444` 32,768 B); ladder `--grad-j-b-l`. Option (a)'s and (b)'s
+  units are recorded side by side at (gg|gg), (fg|gg), (gg|dd); neither is
+  chosen, the clock is owed.
+- **Not done:** no card, no clock.
 **`gmetric` has an HGP twin, interpreted and compiled, on no card**
 (`docs/implementation/hgp_df.md`, "The metric's nuclear gradient on HGP"):
 `gradient/kernel_hgmetric.py`'s `hgmetric_{lP}{lQ}`, keyed

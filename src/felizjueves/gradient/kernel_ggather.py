@@ -149,6 +149,8 @@ from felizjueves.spec import Operator, Spec, Target
 
 __all__ = [
     "PARAMS",
+    "J_REFUSED",
+    "PARAMS_J",
     "REFUSED",
     "build_gather_kernel",
     "gather_name",
@@ -163,6 +165,10 @@ Am = tuple[int, int, int, int]
 # compile, 41,120 B stack, either arch; measure/measure_gather.py): none.
 REFUSED: tuple[Am, ...] = ()
 
+# THE J GRADIENT, OPTION (b) (#796): the `gjb_` classes data/measured/
+# j_g.json's declared ket rule refuses (measure/measure_j_g.py): none.
+J_REFUSED: tuple[Am, ...] = ()
+
 PARAMS = ("n_task", "n_brec", "n_krec", "n_bpair", "n_kpair", "n_ao",
           "row0", "n_row", "n_col", "n_atom", "scale",
           "zeta_ab", "P", "XPA", "XPB", "s_ab", "ea_ab", "eb_ab",
@@ -170,6 +176,8 @@ PARAMS = ("n_task", "n_brec", "n_krec", "n_bpair", "n_kpair", "n_ao",
           "brec0", "brec1", "off_a", "off_b", "atom_a", "atom_b",
           "krec0", "krec1", "off_c", "off_d", "atom_c", "atom_d",
           "task_bra", "task_ket", "task_role", "pidx", "Gam", "G")
+
+PARAMS_J = (*PARAMS[:-2], "M", "G")  # option (b): the density for Gam
 
 ROLE = "task_role"
 _ROLES = "mnls"
@@ -204,9 +212,10 @@ def _class(cls: Spec | Am) -> Am:
     return la, lb, lc, ld
 
 
-def gather_name(cls: Spec | Am) -> str:
-    """The name `build_gather_kernel(cls)` gives its kernel, unbuilt."""
-    return "gsxeri_" + "".join(map(str, _class(cls)))
+def gather_name(cls: Spec | Am, *, density: bool = False) -> str:
+    """The name `build_gather_kernel(cls, density=)` gives its kernel,
+    unbuilt: `gsxeri_` over a slab, `gjb_` over a density (#796)."""
+    return ("gjb_" if density else "gsxeri_") + "".join(map(str, _class(cls)))
 
 
 def launch_shape(n_task: int, lanes: int) -> tuple[int, tuple[int, int]]:
@@ -339,12 +348,16 @@ def _rule(arrays, l2: int, x, y, side: int, k: int, read, two: str,
     )
 
 
-def build_gather_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
-    """The Gamma-gather of one full-ERI class (module docstring)."""
+def build_gather_kernel(cls: Spec | Am, *, name: str | None = None,
+                        density: bool = False) -> Kernel:
+    """The Gamma-gather of one full-ERI class (module docstring);
+    `density=True` is THE J GRADIENT, OPTION (b) (#796): the weight at each
+    owned place formed from a spherical density `M` instead of read from a
+    slab."""
     la, lb, lc, ld = am = _class(cls)
     lp, lq = la + lb, lc + ld
     L1 = lp + lq + 1
-    kname = name or gather_name(am)
+    kname = name or gather_name(am, density=density)
     sph = ToSpherical(kname)
     hc = _ByHarmonic(kname)
     nsa, nsb, nsc, nsd = (2 * x + 1 for x in am)
@@ -433,7 +446,8 @@ def build_gather_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
             Decl("gp", Scalar.I32, init=_mul(_lt(Var("pr"), Var("pc")),
                                              _sub(Var("pc"), Var("pr")))),
             Decl("hi", Scalar.I32, init=_add(Var("pr"), Var("gp"))),
-            Decl("lo", Scalar.I32, init=_sub(Var("pc"), Var("gp"))),
+            *(() if density else (
+                Decl("lo", Scalar.I32, init=_sub(Var("pc"), Var("gp"))),)),
         ]
         owns = _mul(_mul(_lt(Var("fn"), _add(Var("fm"), Lit(1))),
                          _lt(Var("fs"), _add(Var("fl"), Lit(1)))),
@@ -442,11 +456,23 @@ def build_gather_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
         in_range = _mul(_lt(Var("row0"), _add(Var("hi"), Lit(1))),
                         _lt(Var("hi"), _add(Var("row0"), Var("n_row"))))
         at = _add(_mul(lam, Lit(nsd)), sig)
+        ws = Index(WS_ARRAY, (at,))
+        if density:
+            value: tuple[Stmt, ...] = (
+                Assign(ws, _mul(Index(DENSITY, (Var("fm"), Var("fn"))),
+                                Index(DENSITY, (Var("fl"), Var("fs"))))),
+                If(_lt(Var("fn"), Var("fm")), (Assign(ws, _mul(ws, Lit(2.0))),)),
+                If(_lt(Var("fs"), Var("fl")), (Assign(ws, _mul(ws, Lit(2.0))),)),
+                If(_mul(_lt(Var("pr"), _add(Var("pc"), Lit(1))),
+                        _lt(Var("pc"), _add(Var("pr"), Lit(1)))),
+                   (Assign(ws, _mul(ws, Lit(0.5))),)),
+            )
+        else:
+            value = (Assign(ws, Index("Gam", (_sub(Var("hi"), Var("row0")),
+                                              Var("lo")))),)
         out += [
-            Assign(Index(WS_ARRAY, (at,)), Lit(0.0)),
-            If(_mul(owns, in_range), (Assign(
-                Index(WS_ARRAY, (at,)),
-                Index("Gam", (_sub(Var("hi"), Var("row0")), Var("lo")))),)),
+            Assign(ws, Lit(0.0)),
+            If(_mul(owns, in_range), value),
         ]
         return tuple(out)
 
@@ -728,10 +754,23 @@ def build_gather_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_lt(task, Var("n_task")), tuple(per_task)),
     )
-    return Kernel(kname, _params(), body, (*sph.consts(), *hc.consts()))
+    if density:
+        body = (Note(DENSITY_NOTE), *body)
+    return Kernel(kname, _params(density), body,
+                  (*sph.consts(), *hc.consts()))
 
 
-def _params() -> tuple[Param, ...]:
+DENSITY = "M"
+DENSITY_NOTE = (
+    "THE J GRADIENT, OPTION (b) (#796): the Coulomb pass's tasks, the "
+    "weight at each owned place (m >= n, l >= s, pidx(m, n) >= pidx(l, s) on "
+    "a diagonal block) f_mn f_ls M[m, n] M[l, s], f = 2 off a pair's "
+    "diagonal, halved on pr == pc: SUM over the places is E_J = 1/2 SUM "
+    "M M (mn|ls), each unordered quartet once, on three centres and D by "
+    "invariance; M the spherical density, no slab")
+
+
+def _params(density: bool = False) -> tuple[Param, ...]:
     ntask, nbr, nkr = Var("n_task"), Var("n_brec"), Var("n_krec")
     nbp, nkp, nao = Var("n_bpair"), Var("n_kpair"), Var("n_ao")
 
@@ -755,9 +794,10 @@ def _params() -> tuple[Param, ...]:
                                 "atom_c", "atom_d")),
         i32("task_bra", ntask), i32("task_ket", ntask),
         i32(ROLE, ntask, Lit(5)), i32("pidx", nao, nao),
-        f64("Gam", Var("n_row"), Var("n_col")),
+        (f64(DENSITY, nao, nao) if density
+         else f64("Gam", Var("n_row"), Var("n_col"))),
         Param("G", Scalar.F64, array=True, intent=Intent.OUT,
               shape=(Var("n_atom"), Lit(3))),
     )
-    assert tuple(p.name for p in out) == PARAMS
+    assert tuple(p.name for p in out) == (PARAMS_J if density else PARAMS)
     return out

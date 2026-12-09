@@ -13,11 +13,11 @@
  },
  "counts": {
   "compile/cuda/measured": 106,
-  "compile/cuda/modelled": 556,
+  "compile/cuda/modelled": 557,
   "compile/hip/measured": 106,
-  "compile/hip/modelled": 556,
-  "gpu/cuda/modelled": 662,
-  "gpu/hip/modelled": 662
+  "compile/hip/modelled": 557,
+  "gpu/cuda/modelled": 663,
+  "gpu/hip/modelled": 663
  },
  "held_out": {
   "compile/cuda": {
@@ -12203,6 +12203,37 @@
     },
     "hip": {
      "s": 8.127,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "j",
+   "deriv": 0,
+   "L": 17,
+   "family": "j-chain",
+   "compile": {
+    "cuda": {
+     "s": 4.825,
+     "basis": "modelled",
+     "source": "fit:j-chain/mmd/j/d0, extrapolated past L 8"
+    },
+    "hip": {
+     "s": 9.147,
+     "basis": "modelled",
+     "source": "fit:j-chain/mmd/j/d0, extrapolated past L 8"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 4.825,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 9.147,
      "basis": "modelled",
      "source": "compile"
     }

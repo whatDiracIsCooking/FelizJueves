@@ -342,3 +342,109 @@ def test_a_g_class_is_libcints_int2e_ip1() -> None:
     assert scale > 0.0
     err = float(np.abs(got - want).max())
     assert err <= WITNESS_TOL * scale, f"{err / scale:.2e} of max|G|"
+
+
+# ---------------------------------------------------------------------------
+# THE J GRADIENT, OPTION (b) (#796): the gather over a density
+# ---------------------------------------------------------------------------
+
+
+def _ds(name: str) -> np.ndarray:
+    _, ns = n_functions(CASES[name], True)
+    X = np.random.default_rng(17).standard_normal((ns, ns))
+    return X @ X.T / ns
+
+
+def _j_slab(name: str) -> np.ndarray:
+    """The Coulomb pass's weight of `E_J = 1/2 SUM D D (mn|ls)` as a whole
+    slab: `f_mn f_ls D_mn D_ls`, halved on the diagonal."""
+    Ds = _ds(name)
+    _, ns = n_functions(CASES[name], True)
+    pidx = pair_index(ns)
+    pairs = {pidx[m][n]: (m, n) for m in range(ns) for n in range(m + 1)}
+    n_pp = len(pairs)
+    gam = np.zeros((n_pp, n_pp))
+    for pr in range(n_pp):
+        m, n = pairs[pr]
+        for pc in range(pr + 1):
+            l_, s = pairs[pc]
+            w = Ds[m, n] * Ds[l_, s] * (1 + (n < m)) * (1 + (s < l_))
+            gam[pr, pc] = w * (0.5 if pr == pc else 1.0)
+    return gam
+
+
+def _j_launch(name: str, c) -> np.ndarray:
+    basis = CASES[name]
+    _, ns = n_functions(basis, True)
+    grid, block = launch_shape(c.n_task, 4)
+    n_pp = ns * (ns + 1) // 2
+    return Interpreter(build_gather_kernel(c.am, density=True),
+                       launch=Launch(grid, block, 4), boys=boys).run(
+        n_task=c.n_task, n_brec=c.bra.n_rec, n_krec=c.ket.n_rec,
+        n_bpair=c.bra.n_pair, n_kpair=c.ket.n_pair, n_ao=ns, row0=0,
+        n_row=n_pp, n_col=n_pp, n_atom=len(NUCLEI), scale=1.0,
+        pidx=np.array(pair_index(ns), np.int32), M=_ds(name),
+        G=np.zeros((len(NUCLEI), 3)), **_int_arrays(c, basis))["G"]
+
+
+@pytest.mark.parametrize("am", [
+    by_l(am, sum(am) + 1, id="".join(map(str, am)))
+    for am in SPD_CLASSES if sum(am) <= 3])
+def test_option_b_is_the_gather_over_the_j_weight(am) -> None:
+    """Each class of `gjb_` against the host gather over the slab of the J
+    weight (16 eps of its twin): the weight formed in the kernel from `M`
+    is the slab's, place by place."""
+    (c,) = [c for c in scatter_classes(SPD, "mn|ls", None, True)
+            if c.am == am]
+    gam = _j_slab("spd")
+    got = _j_launch("spd", c)
+    kw = dict(one_centre=one_centre, harmonics=aux_harmonics, am=am)
+    want = hg.gather_gradient(SPD, NUCLEI, "mn|ls", gam, None, 1.0, **kw)
+    scale = float(hg.gather_gradient(SPD, NUCLEI, "mn|ls", gam, None, 1.0,
+                                     absolute=True, **kw).sum(
+        axis=(0, 1)).max())
+    assert scale > 0.0
+    assert np.abs(got - want).max() <= TOL * scale
+
+
+@pytest.mark.slow
+def test_option_b_is_the_coulomb_gradient_over_every_class() -> None:
+    """Every class of the s, p, d basis into one `G`: `host.coulomb_gradient`
+    (the bra-only option (a)'s host, over `Cᵀ Ds C`), within 1e-13 of
+    `max|G|`, and `SUM_A G = 0`."""
+    from felizjueves.gradient import host
+
+    basis = SPD
+    Ds = _ds("spd")
+    C = _cart_of(basis)
+    Dc = C.T @ Ds @ C
+    Dc = (Dc + Dc.T) / 2
+    got = sum(_j_launch("spd", c)
+              for c in scatter_classes(basis, "mn|ls", None, True))
+    want = np.array(host.coulomb_gradient(
+        basis, Dc.tolist(), NUCLEI, one_centre=one_centre))
+    assert np.abs(got - want).max() <= 1e-13 * np.abs(want).max()
+    assert np.abs(got.sum(axis=0)).max() <= 1e-13 * np.abs(want).max()
+
+
+def _cart_of(basis: Basis) -> np.ndarray:
+    """The block-diagonal `C[n_sph, n_cart]` of `aux_harmonics`."""
+    rows = [np.array(aux_harmonics(s.l)) if s.l > 1
+            else np.eye(s.n_cart) for s in basis.shells]
+    out = np.zeros((sum(r.shape[0] for r in rows),
+                    sum(r.shape[1] for r in rows)))
+    i = j = 0
+    for r in rows:
+        out[i:i + r.shape[0], j:j + r.shape[1]] = r
+        i += r.shape[0]
+        j += r.shape[1]
+    return out
+
+
+def test_option_b_names_itself_and_takes_the_density() -> None:
+    from felizjueves.gradient.kernel_ggather import PARAMS_J
+
+    k = build_gather_kernel((0, 1, 2, 3), density=True)
+    assert k.name == "gjb_0123" == gather_name((0, 1, 2, 3), density=True)
+    assert tuple(p.name for p in k.params) == PARAMS_J
+    assert PARAMS_J[-2:] == ("M", "G") and "Gam" not in PARAMS_J
