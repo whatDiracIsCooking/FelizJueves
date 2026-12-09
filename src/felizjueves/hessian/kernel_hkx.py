@@ -9,6 +9,8 @@
     launch_shape(n_bra, lanes)                -> (grid, (1, lanes))
     hkx_lowstack(spec | am)                   -> bool     THE ROLLED FORM's gate
     build_hkx_kernel(..., lowstack=True|False)            either form, forced
+    build_hkx_kernel(..., spherical=True)                 sshkx_..., THE
+                                                          SPHERICAL INPUT
 
 THE ENERGY AND THE SPLIT. `E_K = 1/2 SUM_abcd D_ab D_cd (ac|bd)` (K's
 pairing: bra record `(a, c)` on `A`, `C`; ket record `(b, d)` on `B`,
@@ -145,6 +147,19 @@ ROUND-OFF, NOT BITWISE, against `hessian.host.exchange_hessian`, which
 differentiates before the fold and runs `reference.pq`'s `[r]`; the
 stated bound is in test/test_kernel_hkx.py.
 
+THE SPHERICAL INPUT (#802 part 2, the d2 twin of #797's `ssgk_`):
+`build_hkx_kernel(cls, spherical=True)` emits `sshkx_{la}{lc}_{lb}{ld}`,
+the rolled form over a density `M` in real solid harmonics at spherical
+offsets (`kernel_eri3.aux_harmonics`' convention, FreeBreakfast's
+`spherical_transform_matrix`; `n_ao` the spherical width). Per ket record
+the two straddling blocks are carried to Cartesian weights once, `Dab =
+c^la M[a, b] c^lbᵀ` and `Dcd` likewise, by `kernel_gk._sph_blocks` over
+`ToSpherical`'s CSR tables in global memory (#766), and `W = Dab[a, b]
+Dcd[c, d]` is read from them; everything after is the rolled body,
+unchanged. Name, parameters, launch and `H` contract are the Cartesian
+kernel's; the Cartesian `hkx_` text is byte-identical. Through (gg|gg),
+less `SPH_REFUSED` (data/measured/hkx_g.json).
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor `hessian.host`
 nor the interpreter nor `reference/`.
 """
@@ -153,12 +168,16 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from felizjueves.eri.density_fit.kernel_eri3 import ToSpherical
 from felizjueves.eri.k_exchange.kernel_k import k_class_spec
 from felizjueves.eri.k_exchange.kernel_k import launch_shape as _k_launch_shape
 from felizjueves.eri.k_exchange.levers.seams import KET, absent, bindings
 from felizjueves.gradient.kernel_gk import (
+    DAB,
+    DCD,
     KET_TABLES,
     _ket_signs,
+    _sph_blocks,
     _table_sum,
     compact_extent,
     tables_fragment,
@@ -203,6 +222,8 @@ __all__ = [
     "BB_KINDS",
     "LOWSTACK_MIN_L",
     "PARAMS",
+    "SPHERICAL_NOTE",
+    "SPH_REFUSED",
     "UNROLLED_L_MAX",
     "build_hkx_kernel",
     "hkx_lowstack",
@@ -261,10 +282,12 @@ def _class(cls: Spec | Am) -> Am:
     return la, lc, lb, ld
 
 
-def hkx_name(cls: Spec | Am) -> str:
-    """The name `build_hkx_kernel(cls)` gives its kernel, unbuilt."""
+def hkx_name(cls: Spec | Am, *, spherical: bool = False) -> str:
+    """The name `build_hkx_kernel(cls, spherical=)` gives its kernel,
+    unbuilt: `hkx_{la}{lc}_{lb}{ld}`, `sshkx_...` with THE SPHERICAL
+    INPUT."""
     la, lc, lb, ld = _class(cls)
-    return f"hkx_{la}{lc}_{lb}{ld}"
+    return f"{'ss' if spherical else ''}hkx_{la}{lc}_{lb}{ld}"
 
 
 def launch_shape(n_bra: int, lanes: int) -> tuple[int, tuple[int, int]]:
@@ -453,15 +476,21 @@ def _combine(names: list[tuple[str, int, int]]) -> Expr:
 
 
 def build_hkx_kernel(cls: Spec | Am, *, name: str | None = None,
-                     lowstack: bool | None = None) -> Kernel:
+                     lowstack: bool | None = None,
+                     spherical: bool = False) -> Kernel:
     """The exchange-energy Hessian kernel of one K class (module
     docstring). `cls` is a d2 `Target.K` `Spec` or `(la, lc, lb, ld)`,
     the Hermite pairing, bra first. `lowstack=None` takes
     `hkx_lowstack(cls)`'s choice; `True` / `False` force THE ROLLED FORM /
     the unrolled one (the name, parameters, launch and `H` contract the
     same; the unrolled one is built only with every `l <=
-    UNROLLED_L_MAX`)."""
+    UNROLLED_L_MAX`). `spherical=True` is THE SPHERICAL INPUT (#802), the
+    rolled form only: `lowstack=False` is refused with it."""
     la, lc, lb, ld = _class(cls)
+    if spherical:
+        if lowstack is False:
+            raise ValueError("the spherical input has the rolled form only")
+        return _build_lowstack((la, lc, lb, ld), name, spherical=True)
     if lowstack is None:
         lowstack = hkx_lowstack((la, lc, lb, ld))
     if lowstack:
@@ -775,10 +804,18 @@ def _moved(v: tuple[Expr, Expr, Expr], k: int, by: int):
     return tuple(step if d == k else v[d] for d in range(3))
 
 
-def _build_lowstack(am: Am, name: str | None) -> Kernel:
+def _build_lowstack(am: Am, name: str | None, *,
+                    spherical: bool = False) -> Kernel:
     """`build_hkx_kernel`'s kernel ROLLED (LOWSTACK_NOTE): the same
-    parameters, launch and `H` contract as the unrolled form."""
+    parameters, launch and `H` contract as the unrolled form. `spherical`:
+    THE SPHERICAL INPUT, `W` read from the per-ket-record Cartesian blocks
+    `Dab`, `Dcd` that `kernel_gk._sph_blocks` carries from the spherical
+    `M`."""
     la, lc, lb, ld = am
+    kname = name or hkx_name(am, spherical=spherical)
+    tabs = ToSpherical(kname)
+    nb, nd = len(ef.cartesians(lb)), len(ef.cartesians(ld))
+    na, nc = len(ef.cartesians(la)), len(ef.cartesians(lc))
     lp, lq = la + lc, lb + ld
     L2 = lp + lq + 2
     (dag,) = builder_plan(hkx_pq_spec(la, lc, lb, ld)).dags
@@ -820,13 +857,21 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
     def ac_loop(per_row) -> For:
         def row_a(a):
             def elem(c):
-                return (
-                    Decl("rc", Scalar.I32, init=ef.cartesian_index("c")),
-                    Decl("wt", Scalar.F64, init=_mul(
+                if spherical:
+                    w = _mul(
+                        Index(DAB, (_iadd(_mul(Var("ra"), Lit(nb)),
+                                          Var("rb")),)),
+                        Index(DCD, (_iadd(_mul(Var("rc"), Lit(nd)),
+                                          Var("rd")),)))
+                else:
+                    w = _mul(
                         Index("M", (_iadd(Var("oa"), Var("ra")),
                                     _iadd(Var("ob"), Var("rb")))),
                         Index("M", (_iadd(Var("oc"), Var("rc")),
-                                    _iadd(Var("od"), Var("rd")))))),
+                                    _iadd(Var("od"), Var("rd")))))
+                return (
+                    Decl("rc", Scalar.I32, init=ef.cartesian_index("c")),
+                    Decl("wt", Scalar.F64, init=w),
                     *per_row(a, c),
                 )
             return (Decl("ra", Scalar.I32, init=ef.cartesian_index("a")),
@@ -1028,6 +1073,7 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
         Decl("ed2", Scalar.F64, init=_mul(Lit(2.0), Index("ed_ket", (ket,)))),
         Decl("ob", Scalar.I32, init=Index("off_b", (ket,))),
         Decl("od", Scalar.I32, init=Index("off_d", (ket,))),
+        *(_sph_blocks(am, tabs) if spherical else ()),
         ef.cartesian_loops(lb, ("bx", "by", "bz"), row_b, tag="b"),
     ]
 
@@ -1124,6 +1170,9 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
         Decl(I_ARRAY, Scalar.F64, (Lit(len(hermite_targets(lp + 2))),)),
         *(Decl(arr, Scalar.F64, (Lit(compact_extent(u1, u2)),))
           for arr in KET_TABLES),
+        *((Note(SPHERICAL_NOTE),
+           Decl(DAB, Scalar.F64, (Lit(na * nb),)),
+           Decl(DCD, Scalar.F64, (Lit(nc * nd),))) if spherical else ()),
     ]
     per_bra: list[Stmt] = [
         *head,
@@ -1133,6 +1182,9 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
         *bb_tail,
     ]
     body: tuple[Stmt, ...] = (
+        *((Note("SPHERICAL INPUT (#802): M in real solid harmonics, n_ao "
+                "the spherical width, off_* spherical offsets"),)
+          if spherical else ()),
         Note(f"Hessian of E_K = 1/2 SUM D_ab D_cd (ac|bd), K class "
              f"(la,lc|lb,ld) = ({la},{lc}|{lb},{ld}), ROLLED (#691): H[X, k, "
              "Y, l] += s_ac SUM D_ab D_cd [d_bra d_bra + d_bra d_ket] "
@@ -1149,4 +1201,23 @@ def _build_lowstack(am: Am, name: str | None) -> Kernel:
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, bra, Var("n_bra")), tuple(per_bra)),
     )
-    return Kernel(name or hkx_name(am), _params(), body)
+    return Kernel(kname, _params(), body, tabs.consts())
+
+
+# ---------------------------------------------------------------------------
+# THE SPHERICAL INPUT (#802 part 2)
+# ---------------------------------------------------------------------------
+
+# The sshkx_ classes, each l <= 4, that data/measured/hkx_g.json's rows
+# refuse on either arch under its declared rule (over the 300 s compile
+# budget or FreeBreakfast's 41,120 B stack bar): not emitted by
+# `--hess-k-sph-l` (hessian.md).
+SPH_REFUSED: tuple[tuple[int, int, int, int], ...] = ()
+
+SPHERICAL_NOTE = (
+    "SPHERICAL INPUT (#802): M in real solid harmonics at spherical "
+    "offsets (kernel_eri3.aux_harmonics' convention, FreeBreakfast's "
+    "spherical_transform_matrix); per ket record the two straddling blocks "
+    "are carried to Cartesians once, Dab[a, b] = SUM c^la[mu][a] "
+    "c^lb[nu][b] M[oa + mu, ob + nu] and Dcd likewise, rolled over the CSR "
+    "tables {kernel}_sc{l}_*, and W = Dab[a, b] Dcd[c, d] is read from them")

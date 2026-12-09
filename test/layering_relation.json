@@ -2575,6 +2575,7 @@
    "spec"
   ],
   "hessian.kernel_hkx": [
+   "eri.density_fit.kernel_eri3",
    "eri.k_exchange.kernel_k",
    "eri.k_exchange.levers.seams",
    "gradient.kernel_gk",
