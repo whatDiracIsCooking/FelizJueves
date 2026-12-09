@@ -15,6 +15,10 @@ densities"). It is interpreted through (gg|gg) against the host and libcint
 and compiled by nvcc and hipcc. The `[p|q]` classes of 18 quartet classes
 at g are refused by the measured rule, so those quartets are not claimed.
 It has run on no card.
+The exchange gradient `gk` takes a spherical density too (`ssgk_`, #797,
+"The spherical input (`ssgk_`, #797)"), every K class through (gg|gg),
+interpreted against the rolled Cartesian kernel, the host and libcint, and
+compiled by nvcc and hipcc; on no card.
 The Coulomb gradient on the HGP recurrence (`ghj_`, "The Coulomb gradient
 on the HGP recurrence") is generated and interpreted only; the exchange
 gradient on it (`ghk`, "The exchange gradient on HGP") is interpreted
@@ -356,7 +360,7 @@ byte-identical.
     measured, and (b) is not built.
   - Any card run or clock. #795 does not gate timing, and this container
     has no card.
-  - Follow-up issues: #796 (this part's remainder: the `[p|q]` past one batch, several densities sharing `[p|q]`, the (a)/(b) measurement), #797 (`gk` through g, #795 part 2) and #798 (the Gamma-gather, part 3).
+  - Follow-up issues: #796 (this part's remainder: the `[p|q]` past one batch, several densities sharing `[p|q]`, the (a)/(b) measurement), #797 (`gk` through g, #795 part 2: "The spherical input (`ssgk_`, #797)") and #798 (the Gamma-gather, part 3).
 
 `gradient/kernel_gk.py` builds `gk_{la}{lc}_{lb}{ld}` (`build_gk_kernel`),
 one per K class, on `kernel_k`'s mapping: **one warp per bra record**, the
@@ -460,6 +464,58 @@ one-electron three):
 `n_rec n_ao n_atom`, `zeta_ab pa_* pb_* [p_*: V] s_ab ea_bra eb_ket`,
 `off_a off_b atom_a atom_b`, `M[n_ao, n_ao]`, `[Z Cnuc: V]`,
 `G[n_atom, 3]`. For `V` the atoms are the nuclei.
+
+### The spherical input (`ssgk_`, #797)
+
+`build_gk_kernel(cls, spherical=True)` emits `ssgk_{la}{lc}_{lb}{ld}`,
+the K gradient over a density in **real solid harmonics**, computed in
+Cartesians. It is the rolled form only (`lowstack=False` with `spherical`
+is refused), at every class through (gg|gg), and the Cartesian `gk_`
+text is unchanged.
+
+- **The convention** is `kernel_eri3.aux_harmonics`, as for `ssgjab_`
+  ("The spherical input and several densities"): `M` is the spherical
+  `[n_sph, n_sph]` density, the records' `off_*` are spherical offsets, and
+  the kernel reads it as `Cᵀ M C` per shell block through the CSR tables
+  `{kernel}_sc{l}_off/idx/val` (`ToSpherical`, s and p the identity).
+- **Where the transform sits.** Per bra record the kernel forms
+  `Dab[na, nb]` (`na`, `nb` the Cartesian widths), and per ket record
+  `Dcd[nc, nd]`, each the Cartesian block `SUM c_mu c_nu M[o1 + mu, o2 +
+  nu]` of its two shells, into locals; the rolled body then reads `W =
+  Dab[a, b] Dcd[c, d]` where the Cartesian one reads `M[a, b] M[c, d]`.
+  The tables, the tower (`[r]^(0)` to `L + 1 = 17` at (gg|gg)), the rolled
+  sums and the scatter are the rolled `gk`'s.
+- **Interpreted** (`test/test_kernel_gk_spherical.py`):
+  - against the rolled Cartesian `gk_` over `Cᵀ Ms C` on synthetic
+    records: every K class with each `l <= 2` (81), and eleven g classes
+    with the g shell on each centre, two at once and at (gg|gg) (`slow`);
+    `==` at s and p, 16 eps of the `|C|ᵀ |Ms| |C|` scale above;
+  - against `host.exchange_gradient` (16 eps of its `absolute=True`
+    twin): every class with `la + lc + lb + ld <= 4` on a two-atom s, p,
+    d basis, and (gs|gs) and (sg|ps) on an s, p, g one (`slow`);
+  - witnessed against libcint's `int2e_ip1_cart` contracted with `Gam =
+    D (x) D` as `oracle.generate.k_gradient_build` contracts it
+    (`oracle`, `slow`) at (gs|gs) and (sg|sp), gate 1e-12 of `max|G|`.
+- **Ladder** `--grad-k-sph-l [LMAX]` (0..4, bare 2): every K class with
+  each `l <= LMAX`, less `kernel_gk.SPH_REFUSED`. Not in the bare default
+  or `KERNEL_GEN_CMD`. `test/test_emit_grad_k_sph.py` compiles every unit
+  by nvcc and hipcc (the first in the compile sample, the rest `slow`).
+- **Measured** (`data/measured/gk_g.json`, `measure/measure_gk_g.py`,
+  `devtools/measure.sh gk-g-compile`, a compiler and no card, nvcc 13.0
+  `sm_86` and hipcc 7.2.4 `gfx1200`, device-less cloud container,
+  2026-12-08). The rule was declared before any row: every unit compiled
+  alone, killed at 300 s, admissible at <= 41,120 B of stack on both
+  arches (FreeBreakfast's bar, #779 / #789).
+  - All 625 units are admissible on both arches, so `SPH_REFUSED` is
+    empty (held to the rows by the store's check).
+  - `sm_86`: worst stack `ssgk_44_44` 28,304 B (10.8 s); then
+    `ssgk_44_34` / `ssgk_44_43` 24,784 B; slowest compile 10.9 s; median
+    4.9 s and 5,280 B.
+  - `gfx1200`: worst stack `ssgk_44_44` 25,056 B (8.3 s); then
+    `ssgk_44_43` 21,840 B and `ssgk_44_34` 21,760 B; median 2.6 s and
+    5,248 B.
+- **Not done:** any card run or clock (#797 does not gate timing; this
+  container has no card). The spherical `gk` takes one density a launch.
 
 ## The exchange gradient on HGP (`gradient/kernel_ghk.py`)
 

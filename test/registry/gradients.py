@@ -18,8 +18,10 @@ CASES = [
     # hgs, S on HGP (kernel_hgs): compiled through (ff), not run on a card.
     *ladder("hgp", "s", 1, compile=range(7), gpu=range(7)),
     # gk: H2O/STO-3G and CO/cc-pVTZ's 256 classes on both cards (#618).
-    *ladder("mmd", "k", 1, compile=range(5), gpu=range(13),
-            cards=dict.fromkeys(BOTH, range(13))),
+    # Its spherical twin ssgk_ (#797) adds compile cases through (gg|gg),
+    # L = 16, interpreted there, on no card.
+    *ladder("mmd", "k", 1, compile=range(17), gpu=range(13),
+            interpreted=range(17), cards=dict.fromkeys(BOTH, range(13))),
     # ghk, K at d1 on HGP: interpreted through (dd|dd), compiled at the s / p
     # classes and the d classes test_emit_grad_hk.py names; no card yet.
     *ladder("hgp", "k", 1, compile=(0, 1, 2, 3, 4, 6),
@@ -143,6 +145,8 @@ TESTS = {
     "test/test_ipmetric_device.py::test_X_ipmetric_ladder_through_i":
         ById(_IPLADDER),
     "test/test_emit_grad_k.py::test_X_compiles_the_exchange_gradient_unit":
+        Classes("mmd", "k", 1),
+    "test/test_emit_grad_k_sph.py::test_X_compiles_the_unit":
         Classes("mmd", "k", 1),
     "test/test_emit_hgp_grad.py::test_X_compiles_the_unit": Classes("hgp", "t", 1),
     "test/test_emit_ghv.py::test_X_compiles_the_unit": Classes("hgp", "v", 1),

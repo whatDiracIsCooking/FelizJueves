@@ -13,11 +13,11 @@
  },
  "counts": {
   "compile/cuda/measured": 106,
-  "compile/cuda/modelled": 535,
+  "compile/cuda/modelled": 539,
   "compile/hip/measured": 106,
-  "compile/hip/modelled": 535,
-  "gpu/cuda/modelled": 641,
-  "gpu/hip/modelled": 641
+  "compile/hip/modelled": 539,
+  "gpu/cuda/modelled": 645,
+  "gpu/hip/modelled": 645
  },
  "held_out": {
   "compile/cuda": {
@@ -13319,6 +13319,130 @@
     },
     "hip": {
      "s": 67.347,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "k",
+   "deriv": 1,
+   "L": 13,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 46.944,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    },
+    "hip": {
+     "s": 86.088,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 46.944,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 86.088,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "k",
+   "deriv": 1,
+   "L": 14,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 59.611,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    },
+    "hip": {
+     "s": 110.046,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 59.611,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 110.046,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "k",
+   "deriv": 1,
+   "L": 15,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 75.696,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    },
+    "hip": {
+     "s": 140.669,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 75.696,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 140.669,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "mmd",
+   "quantity": "k",
+   "deriv": 1,
+   "L": 16,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 96.121,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    },
+    "hip": {
+     "s": 179.815,
+     "basis": "modelled",
+     "source": "fit:pooled, extrapolated past L 8"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 96.121,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 179.815,
      "basis": "modelled",
      "source": "compile"
     }
