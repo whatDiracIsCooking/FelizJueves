@@ -1,6 +1,6 @@
 # Analytic nuclear Hessians by McMurchie–Davidson: `E_J`, `E_K`, `S`, `T`, `V`, the dipole and quadrupole, and the DF `(P|Q)` and `(mn|P)`; and `E_J`, `E_K` and the fused `F` by HGP
 
-The Coulomb energy's Hessian is this note's first part. Eleven later
+The Coulomb energy's Hessian is this note's first part. Twelve later
 sections each have their own status line: the one-electron Hessians of
 `S`, `T` and `V` ("The one-electron Hessians", and on HGP "The
 one-electron Hessians on HGP"), the dipole's and
@@ -8,7 +8,9 @@ quadrupole's ("The dipole and quadrupole Hessians", and on HGP "The dipole
 and quadrupole Hessians on HGP"), the DF metric's ("The DF
 metric Hessian"), the three-center DF integral's ("The three-center DF
 Hessian") and its third and fourth nuclear derivatives ("The
-three-center DF third and fourth derivatives"), the HGP twins of the
+three-center DF third and fourth derivatives"), the Coulomb and exchange
+energies' third derivatives ("The Coulomb and exchange third
+derivatives", #809: interpreted and compiled, no card), the HGP twins of the
 metric's and `(mn|P)`'s Hessians ("The DF Hessians on HGP"), the fully
 spherical twins of the MMD `(mn|P)` d2, d3 and d4 kernels (`ssd2eri3_`,
 `ssd3eri3_`, `ssd4eri3_`: `Gam` in solid harmonics, "The spherical-Gamma
@@ -1450,8 +1452,10 @@ cell or floor was added.
 ### Their keys
 
 `spec.DERIVATIVE_ORDERS` is `(0, 1, 2, 3, 4)`; orders 3 and 4 are legal on
-`spec.HIGHER_ORDER_TARGETS` alone, today `ERI3` on its native MMD, every
-other target and engine refusing (`_HIGHER_ORDER_REFUSAL`).
+`spec.HIGHER_ORDER_TARGETS` alone, on MMD: `ERI3` at 3 and 4, and since
+#809 `JAB` and `K` at 3 only ("The Coulomb and exchange third
+derivatives", below), every other target and engine refusing
+(`_HIGHER_ORDER_REFUSAL`).
 ``coulomb/d3/(0,1|2)/b1/eri3/literal`` and
 ``coulomb/d4/(0,1|2)/b1/eri3/literal`` differ from the d2 key in one
 segment. `levers.ORDERS` follows (`test_levers.py` pins the two); the
@@ -1591,6 +1595,136 @@ pinned by digest (`test/golden/dneri3_digests.json`,
   are carried, above); no screen; Cartesian arithmetic (the
   spherical-Gamma input `ssd{3,4}eri3_` is in "The three-center DF
   Hessian" above).
+
+## The Coulomb and exchange third derivatives (`d3jab_`, `d2dq_`, `d3kx_`)
+
+**Status: implemented host-side and as generated kernels through (dd|dd);
+interpreted against the host; compiled by nvcc and hipcc through (dd|dd);
+both cards OWED** (#809). The hosts (`hessian/host_d3.py`) are held to
+central differences of `coulomb_hessian` / `exchange_hessian`; the
+kernels are interpreted against the hosts (16 eps of the absolute twin);
+every unit of both ladders compiles warning-free under nvcc 13.0
+(`sm_86`) and hipcc 7.2.4 (`gfx1200`), each alone, in a device-less
+container (2026-12-09). No device test is written; nothing ran on a card;
+nothing is timed.
+
+**Nothing here is scored.** No published table covers it; the rule is
+McMurchie & Davidson's (`docs/references.md` entry 46) applied three
+times, and the kernels are this repo's own design. No `claims.json`
+record, cell or floor was added.
+
+### Their keys
+
+`Target.JAB` and `Target.K` join `spec.HIGHER_ORDER_TARGETS` at order 3
+on MMD (`spec.THIRD_ORDER_ONLY`: order 4 refused for them), and
+`Target.DQ` joins `HESSIAN_TARGETS` (the ket's second-derivative densities
+are `DQ` at d2): ``coulomb/d3/(2,1)/b1/jab/literal``,
+``coulomb/d2/(2,1)/b1/dq/literal``, ``coulomb/d3/(2,1|0,1)/b1/k/literal``.
+The builders take no lever.
+
+### What they write
+
+    T[X, k, Y, l, Z, m] += d3 E / dR_{X,k} dR_{Y,l} dR_{Z,m}
+
+for `E_J = 1/2 SUM D_ab D_cd (ab|cd)` and `E_K = 1/2 SUM D_ab D_cd (ac|bd)`
+at a FIXED symmetric `D` (no response): the skeleton parts of an SCF
+third derivative, one order above `hjab_` / `hkx_`. `T[n_atom, 3, n_atom,
+3, n_atom, 3]`, ZEROED BY THE CALLER, every entry of the full tensor
+written. The RHF factors and the response terms are the caller's.
+
+### The split
+
+Each `d/dR_X` is the bra's plus the ket's, so a third derivative is eight
+bra/ket assignments; over every ordered quartet the renaming `(ab) <->
+(cd)` (for K `(ac) <-> (bd)`) maps one onto its complement, the half
+cancels, and the four with the first slot on the bra remain:
+
+    T[x, y, z] = BBB(x, y, z) + BBK(x, y; z) + BBK(x, z; y) + BKK(x; y, z)
+
+No one term is symmetric in all three slots; their sum over every quartet
+is (`test_hessian_host_d3.py`).
+
+### Coulomb: the J chain three orders up
+
+- `d2dq_{lc}{ld}` (`hessian/kernel_d2dq.py`): per ket record, the 21
+  densities of the ket's components of two slots, `D2[21, n_rec, n_q2]`,
+  `hdq_`'s rolled form one order up, accumulated in place in the record's
+  slab (a local block was 14 KB of `sm_86` stack at (dd));
+- the d0 `[p|q]` kernel three times per bra class: `Jp3` at `(la + 3, lb |
+  q)` over the plain kets, `Jk1` at `(la + 2, lb | lc + 1, ld)` over
+  `hdq_`'s densities per atom-axis, `Jk2` at `(la + 1, lb | lc + 2, ld)`
+  over `d2dq_`'s gathered per ORDERED pair of atom-axes (slab `((X, k),
+  (Y, l))` is a ket of `((atom_X, k), (atom_Y, l))` and, when the slots
+  differ, of the reverse);
+- `d3jab_{la}{lb}` (`hessian/kernel_d3jab.py`): per bra record, the 56
+  three-slot components against `Jp3` (BBB, scattered into every
+  ordering), the 21 two-slot ones against `Jk1` per `(C, l)` (BBK, one
+  row pass per component so only one `H2[n2]` is live: 44,480 B of stack
+  became 19,056 B at (dd)), and the six one-slot ones against `Jk2` (BKK).
+
+The host (`coulomb_cubic`) is the same split over `reference.pq`'s
+`[r]^(0)`; `coulomb_d2kets` is its gather.
+
+### Exchange: `hkx_` one order up
+
+`d3kx_{la}{lc}_{lb}{ld}` (`hessian/kernel_d3kx.py`) is `kernel_hkx`'s
+rolled form with the bra raised by three (`d3kx_pq_spec =
+k_class_spec(la + 3, lc, lb, ld)`): per bra, `B3[108]` (kind `AAA AAC
+ACC CCC` x three axes); per ket segment `B2K[162]` and `BK2[162]`; every
+derivative the rule `2e [x + 1_k] - x_k [x - 1_k]` composed at run time on
+the row the previous one moved, the axes loop variables. EVERY ordered
+axis tuple is accumulated (about twice the canonical work) so the scatter
+is rolled: each value goes once into each arrangement of its kind's
+letters (`arrangements`). The canonical, unrolled scatter was ~860
+`AtomicAdd`s and 531 KiB of CUDA at (dd|dd), over the repo's 512 KiB
+file cap. `exchange_cubic` is the host.
+
+FRAMES, RECORDED, NOT GATED (`-Xptxas -v`, nvcc 13.0, `sm_86`; hipcc
+7.2.4 `gfx1200` scratch, 2026-12-09): `sm_86` stack at (dd) / (dd|dd), the largest classes: `d3jab_22` 19,056 B, `d2dq_22` 7,648 B, `d3kx_22_22` 20,384 B (no spill reported); `gfx1200` scratch 15,008 B, 6,480 B and 16,384 B. `d3kx_22_22` is 445 KiB of CUDA, the largest unit.
+
+### Translational invariance
+
+`SUM_X T[X k, ., .] = 0` is checked, not used: a two-centre form (one
+centre's slots by `d/dC = -(d/dA + d/dB)`, as `d3eri3_`'s opt-in) is not
+built. The issue asked for it only if cheap; on four centres every
+eliminated slot still needs the other three's products, so it is left
+for a measured need.
+
+### The generator
+
+`--d3-jab-l [LMAX]` (`d3jab_` and `d2dq_` for every ordered pair class)
+and `--d3-k-l [LMAX]` (`d3kx_` for every K class), 1 bare, accepted 0..2,
+a 2 above; never in the bare default nor in `KERNEL_GEN_CMD`. Goldens
+`test/golden/{cuda,hip}/{d3jab_00,d2dq_00,d3kx_00_00}.*`; the other 96
+units per backend pinned by digest (`test/golden/d3jk_digests.json`,
+`test_emit_d3jk.py`).
+
+### Witnesses, and what ran where
+
+- the hosts (`test_hessian_host_d3.py`) against the central difference
+  (`h = 1e-4`) of the d2 hosts, held to 1e-7 of `max|T|`: the two-atom
+  s, p basis (measured 1.2e-8 J, 9.2e-9 K), H2O/STO-3G (6.0e-9 J) and
+  H2O/STO-3G with a d shell (`slow`); symmetric under every permutation
+  and translationally invariant to 1e-13; the parts sum to the whole;
+- `d2dq_` against `ket_second_derivative_records`, every ordered class
+  through (dd) (bitwise; held to 4 eps); `d3jab_` against `coulomb_cubic`,
+  every class through (dd), the host's `J`s (<= 0.08 eps of the twin);
+  the whole chain through the interpreted `[p|q]` kernel on the s, p
+  basis (`test_kernel_d3jab.py`);
+- `d3kx_` against `exchange_cubic` every class through (pp|pp) on the s,
+  p basis (<= 0.25 eps), and one quartet at (dd|dd) and (dp|pd) on three
+  centres (`test_kernel_d3kx.py`; `slow`);
+- nvcc 13.0 and hipcc 7.2.4: all 99 units, each alone, #92's filter,
+  each under 300 s (the slowest `d3jab_21` 95 s of nvcc, two workers sharing four cores with an interpreter run);
+- no card; no clock.
+
+### What is not done
+
+- both cards: a device test and driver, H2O/cc-pVDZ against the host on
+  a card (the issue's last acceptance line);
+- f and above (`D3_*_L_MAX = 2`), a two-centre form, a spherical input,
+  HGP or Rys twins;
+- the response terms and RHF assembly of an SCF third derivative.
 
 ## The DF Hessians on HGP (`hgd2metric`, `hgd2eri3`)
 

@@ -396,13 +396,25 @@ and ``coulomb/d2/(0,1|1)/b1/eri3.hgp/literal``.
 
 A THIRD OR FOURTH DERIVATIVE CLASS is its integral's class at
 `derivative_order = 3` or `4`, legal on `HIGHER_ORDER_TARGETS` alone --
-`ERI3` on MMD -- every other target and engine refusing it
+`ERI3`, `JAB` and `K` on MMD, the last two at order 3 only
+(`THIRD_ORDER_ONLY`) -- every other target, engine and order refusing it
 (`_HIGHER_ORDER_REFUSAL`). Like a d2 kernel it writes a contraction, not
 the derivative integrals: `T[X, k, Y, l, Z, m] += SUM_mnP Gam_mnP
 d3(mn|P) / dR_{X,k} dR_{Y,l} dR_{Z,m}` at d3, one more index at d4,
 over the three centres (`hessian.kernel_dneri3`, `d3eri3_` / `d4eri3_`),
 `am` the triple, so ``coulomb/d3/(0,1|2)/b1/eri3/literal`` differs from
-the d2 key in one segment.
+the d2 key in one segment. `JAB` and `K` at d3 are the Coulomb and
+exchange energies' third derivatives for a fixed symmetric `D` (#809),
+`T[X, k, Y, l, Z, m] += d3 E / dR_{X,k} dR_{Y,l} dR_{Z,m}`: `JAB` the J
+chain three orders up (`hessian.kernel_d3jab`, reading `J_p` of the bra
+raised by three, and of the first- and second-derivative ket densities,
+`DQ` at d1 and d2: `hessian.kernel_hdq`, `hessian.kernel_d2dq`), `K` one
+kernel per K class (`hessian.kernel_d3kx`, the plan of the d0 K class
+with the bra raised by three). Their keys, ``coulomb/d3/(2,1)/b1/jab/literal``
+and ``coulomb/d3/(1,0|0,0)/b1/k/literal``, differ from the d2 keys in the
+`d` segment alone. `DQ` at d2 is the ket pre-contraction differentiated
+twice on the ket's centres, what the d3 `JAB`'s bra-ket-ket term reads
+(`HESSIAN_TARGETS`).
 
 A JX CLASS IS A PAIR THAT EXISTS ONLY AS A DERIVATIVE (#688). `Target.JX`
 is the ip1 bra half of the Coulomb derivative matrix the RHF Hessian's
@@ -763,12 +775,19 @@ DERIVATIVE_ORDERS = (0, 1, 2, 3, 4)
 # The targets whose third and fourth derivatives are built
 # (`hessian.kernel_dneri3`): `ERI3`, `SUM_mnP Gam_mnP d^n(mn|P)/dR...dR`
 # over its three centres, on MMD only, low-stack only.
-HIGHER_ORDER_TARGETS = frozenset((Target.ERI3,))
+# `JAB` and `K` (#809): the Coulomb and exchange energies' third
+# derivatives (`hessian.kernel_d3jab`, `hessian.kernel_d3kx`), at order 3
+# only (`THIRD_ORDER_ONLY`).
+HIGHER_ORDER_TARGETS = frozenset((Target.ERI3, Target.JAB, Target.K))
+
+# The higher-order targets built at order 3 and not 4.
+THIRD_ORDER_ONLY = frozenset((Target.JAB, Target.K))
 
 _HIGHER_ORDER_REFUSAL = (
     "a third or fourth derivative is built for ERI3 (the three-center DF "
-    "integral's, hessian.kernel_dneri3) on the MMD engine only; this "
-    "target's is a follow-up"
+    "integral's, hessian.kernel_dneri3), and a third for JAB and K (the "
+    "Coulomb and exchange energies', hessian.kernel_d3jab / kernel_d3kx), "
+    "on the MMD engine only; this target's, at this order, is a follow-up"
 )
 
 # The targets whose first derivative is built (`felizjueves.gradient`):
@@ -855,10 +874,13 @@ _GRADIENT_REFUSAL = (
 # (`hessian.kernel_d2mu`), each on MMD, the two moments, `S`, `T`, `V`,
 # `METRIC` and `ERI3` on HGP too (`HESSIAN_OFF_NATIVE`); and `F`, the fused
 # Fock build's two-electron energy `E_J - 1/2 E_K`, on its native HGP engine
-# (`hessian.kernel_hgp2`, `d2f_`).
+# (`hessian.kernel_hgp2`, `d2f_`); and `DQ`, the ket pre-contraction
+# differentiated twice on the ket's centres, which the d3 `JAB`'s
+# bra-ket-ket term reads (`hessian.kernel_d2dq`, #809).
 HESSIAN_TARGETS = frozenset((Target.JAB, Target.S, Target.T, Target.V,
                              Target.K, Target.METRIC, Target.ERI3,
-                             Target.DIPOLE, Target.QUADRUPOLE, Target.F))
+                             Target.DIPOLE, Target.QUADRUPOLE, Target.F,
+                             Target.DQ))
 
 # The (target, engine) pairs off the native engine whose second derivative
 # is built: `DIPOLE` and `QUADRUPOLE` on HGP, the moments' Hessians about a
@@ -887,8 +909,9 @@ _HESSIAN_REFUSAL = (
     "a second derivative is built for JAB (the Coulomb energy's Hessian), "
     "S, T, V (the one-electron Hessians), K (the exchange energy's), "
     "METRIC (the DF metric's), ERI3 (the three-center DF integral's) and "
-    "DIPOLE, QUADRUPOLE (the moments' about a fixed origin) on "
-    "the MMD engine, DIPOLE, QUADRUPOLE, S, T, V, METRIC and ERI3 on the "
+    "DIPOLE, QUADRUPOLE (the moments' about a fixed origin) and DQ (the "
+    "ket densities' second derivative) on the MMD engine, DIPOLE, "
+    "QUADRUPOLE, S, T, V, METRIC and ERI3 on the "
     "HGP engine too, and F, J and K (the two-electron energies') on the HGP "
     "engine "
     "(felizjueves.hessian); this target's Hessian is a follow-up"
@@ -972,6 +995,8 @@ class Spec:
         if self.derivative_order >= 3 and (
             self.target not in HIGHER_ORDER_TARGETS
             or self.engine is not NATIVE_ENGINE[self.target]
+            or (self.derivative_order > 3
+                and self.target in THIRD_ORDER_ONLY)
         ):
             raise ValueError(
                 f"derivative order {self.derivative_order} on target "

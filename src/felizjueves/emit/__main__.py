@@ -28,6 +28,8 @@ THE GENERATOR'S ENTRY POINT, and the command `devtools/config.sh` names as
     PYTHONPATH=src uv run python -m felizjueves.emit --backend cuda --hgp-j-l 1
     PYTHONPATH=src uv run python -m felizjueves.emit --backend cuda \\
             --d3-eri3-l 1 --d4-eri3-l 1 --dn-eri3-aux-l 2
+    PYTHONPATH=src uv run python -m felizjueves.emit --backend cuda \\
+            --d3-jab-l 2 --d3-k-l 2
     PYTHONPATH=src uv run python -m felizjueves.emit --backend hip \\
             --hgp-k-l 1 --hgp-class 2 0 1 1 --ordered
 
@@ -500,6 +502,21 @@ for CUDA, `.hip` for HIP):
   with neither order is a 2. It ADDS units beside the J
   ladders and is NEVER in the no-flag default nor in KERNEL_GEN_CMD.
 
+- the Coulomb and exchange third-derivative ladders (#809), `--d3-jab-l
+  [LMAX]` (`hessian.kernel_d3jab`, `hessian.kernel_d2dq`): for every
+  ordered pair class `(la, lb)`, each `l <= LMAX` (1 when bare),
+  `d3jab_{la}{lb}` (`Target.JAB` at d3, the whole skeleton `d3 E_J` of
+  the bra class) and `d2dq_{la}{lb}` (`Target.DQ` at d2, the ket
+  second-derivative densities its bra-ket-ket term reads); and `--d3-k-l
+  [LMAX]` (`hessian.kernel_d3kx`): for every K class, each `l <= LMAX` (1
+  when bare), `d3kx_{la}{lc}_{lb}{ld}` (`Target.K` at d3). Both rolled,
+  their only form. Accepted 0..`D3_JAB_L_MAX` = 2 and 0..`D3_K_L_MAX` = 2
+  (interpreted against `hessian.host_d3`, compiled by nvcc and hipcc);
+  above it is a 2. The `[p|q]` classes the J chain reads
+  (`d3jab_pq3_spec` / `_pq2_spec` / `_pq1_spec`) are `--class`'s, not this
+  flag's. They ADD units beside the J ladders and are NEVER in the
+  no-flag default nor in KERNEL_GEN_CMD.
+
 - the FULLY SPHERICAL (mn|P) derivative twins, `--eri3-deriv-spherical`
   (a switch, no value): beside every three-center unit the four ladders
   above write -- `geri3_` of `--grad-df-l` (not `gmetric_`), `xeri3_` of
@@ -871,9 +888,12 @@ from felizjueves.gradient.kernel_hgs import build_hgs_kernel
 from felizjueves.gradient.kernel_hgt import build_hgt_kernel
 from felizjueves.gradient.kernel_ipmetric import build_ipmetric_kernel
 from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel
+from felizjueves.hessian.kernel_d2dq import build_d2dq_kernel
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel
 from felizjueves.hessian.kernel_d2metric import build_d2metric_kernel
 from felizjueves.hessian.kernel_d2mu import HESSIAN_MOMENTS, build_d2mu_kernel
+from felizjueves.hessian.kernel_d3jab import build_d3jab_kernel
+from felizjueves.hessian.kernel_d3kx import build_d3kx_kernel
 from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel
 from felizjueves.hessian.kernel_h1e import HESSIAN_1E, build_h1e_kernel
 from felizjueves.hessian.kernel_hd2mu import build_hd2mu_kernel
@@ -986,6 +1006,10 @@ DEFAULT_HESS_ERI3_L = 1  # `--hess-eri3-l` given bare: orbital l <= 1
 DEFAULT_HESS_ERI3_AUX_L = 2  # `--hess-eri3-aux-l` bare or omitted: aux l <= 2
 HESS_ERI3_L_MAX = 3  # orbital l: kernel_d2eri3 is validated through f (#694)
 HESS_ERI3_AUX_L_MAX = 6  # aux l: validated through i (#694)
+DEFAULT_D3_JAB_L = 1  # `--d3-jab-l` bare: every s / p bra and ket class
+D3_JAB_L_MAX = 2  # kernel_d3jab / kernel_d2dq through (dd) (#809)
+DEFAULT_D3_K_L = 1  # `--d3-k-l` bare: every s / p K class, 16 units
+D3_K_L_MAX = 2  # kernel_d3kx through (dd|dd) (#809)
 DEFAULT_DN_ERI3_L = 1  # `--d3-eri3-l` / `--d4-eri3-l` bare: orbital l <= 1
 DEFAULT_DN_ERI3_AUX_L = 2  # `--dn-eri3-aux-l` bare or omitted: aux l <= 2
 DN_ERI3_L_MAX = 4  # d3 orbital l: kernel_dneri3 is compiled through g (FJ#789)
@@ -1859,6 +1883,43 @@ def generate_hess_eri3(backend: str, arch: Arch, out: Path, lmax: int,
 # ---------------------------------------------------------------------------
 
 
+def d3_jab_classes(lmax: int) -> list[tuple[int, int]]:
+    """Every ordered pair class `(la, lb)`, each `l <= lmax`, over
+    `0..D3_JAB_L_MAX`: `d3jab_`'s bra classes and `d2dq_`'s ket classes."""
+    if type(lmax) is not int or not 0 <= lmax <= D3_JAB_L_MAX:
+        raise ValueError(f"--d3-jab-l {lmax!r} is outside 0..{D3_JAB_L_MAX}")
+    return [(la, lb) for la in range(lmax + 1) for lb in range(lmax + 1)]
+
+
+def generate_d3_jab(backend: str, arch: Arch, out: Path,
+                    lmax: int) -> list[Path]:
+    """Emit `d3jab_{la}{lb}` and `d2dq_{lc}{ld}` for every ordered class
+    through `lmax` into `out`; return the paths."""
+    classes = d3_jab_classes(lmax)
+    kernels = ([build_d3jab_kernel(c) for c in classes]
+               + [build_d2dq_kernel(c) for c in classes])
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+def d3_k_classes(lmax: int) -> list[tuple[int, int, int, int]]:
+    """Every K class `(la, lc, lb, ld)`, each `l <= lmax`, over
+    `0..D3_K_L_MAX`, `la` outermost."""
+    if type(lmax) is not int or not 0 <= lmax <= D3_K_L_MAX:
+        raise ValueError(f"--d3-k-l {lmax!r} is outside 0..{D3_K_L_MAX}")
+    r = range(lmax + 1)
+    return [(la, lc, lb, ld) for la in r for lc in r for lb in r for ld in r]
+
+
+def generate_d3_k(backend: str, arch: Arch, out: Path,
+                  lmax: int) -> list[Path]:
+    """Emit `d3kx_{la}{lc}_{lb}{ld}` for every K class through `lmax` into
+    `out`; return the paths."""
+    kernels = [build_d3kx_kernel(c) for c in d3_k_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
 def dn_eri3_limits(order: int) -> tuple[int, int]:
     """The order-`order` ladder's orbital and aux limits: `DN_ERI3_L_MAX`
     and `DN_ERI3_AUX_L_MAX` at d3, `D4_ERI3_L_MAX` and `D4_ERI3_AUX_L_MAX`
@@ -2496,6 +2557,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.ip_metric_l is not None
             or args.hess_eri3_l is not None
             or args.d3_eri3_l is not None or args.d4_eri3_l is not None
+            or args.d3_jab_l is not None or args.d3_k_l is not None
             or args.hgp_one_e_l is not None
             or args.hgp_mu_l is not None
             or args.rys_one_e_l is not None
@@ -2522,6 +2584,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
+              "--d3-jab-l / --d3-k-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l / "
               "--class / "
@@ -2690,6 +2753,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.add_argument(f"--d{order}-eri3-l", dest=f"d{order}_eri3_l",
                         type=int, nargs="?", const=DEFAULT_DN_ERI3_L,
                         default=None, metavar="LMAX")
+    ap.add_argument("--d3-jab-l", dest="d3_jab_l", type=int, nargs="?",
+                    const=DEFAULT_D3_JAB_L, default=None, metavar="LMAX")
+    ap.add_argument("--d3-k-l", dest="d3_k_l", type=int, nargs="?",
+                    const=DEFAULT_D3_K_L, default=None, metavar="LMAX")
     ap.add_argument("--dn-eri3-aux-l", dest="dn_eri3_aux_l", type=int,
                     nargs="?", const=DEFAULT_DN_ERI3_AUX_L, default=None,
                     metavar="AUXMAX")
@@ -2802,6 +2869,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.ip_metric_l is not None
             or args.hess_eri3_l is not None
             or args.d3_eri3_l is not None or args.d4_eri3_l is not None
+            or args.d3_jab_l is not None or args.d3_k_l is not None
                  or args.hgp_one_e_l is not None
                  or args.hgp_mu_l is not None
                  or args.rys_one_e_l is not None
@@ -2828,6 +2896,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
+              "--d3-jab-l / --d3-k-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l / "
               "--class / "
@@ -2877,6 +2946,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.ip_metric_l is not None
             or args.hess_eri3_l is not None
             or args.d3_eri3_l is not None or args.d4_eri3_l is not None
+            or args.d3_jab_l is not None or args.d3_k_l is not None
                      or args.hgp_one_e_l is not None
                      or args.hgp_mu_l is not None
                  or args.rys_one_e_l is not None
@@ -2900,6 +2970,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
+              "--d3-jab-l / --d3-k-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l (and a lever "
               "flag) and "
@@ -3149,6 +3220,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"d{order} kernels are compiled through aux l = "
                   f"{aux_max} only", file=sys.stderr)
             return 2
+    if args.d3_jab_l is not None and not 0 <= args.d3_jab_l <= D3_JAB_L_MAX:
+        print(f"emit: --d3-jab-l {args.d3_jab_l} is outside "
+              f"0..{D3_JAB_L_MAX}: the Coulomb third-derivative kernels are "
+              "validated through (dd) only", file=sys.stderr)
+        return 2
+    if args.d3_k_l is not None and not 0 <= args.d3_k_l <= D3_K_L_MAX:
+        print(f"emit: --d3-k-l {args.d3_k_l} is outside 0..{D3_K_L_MAX}: "
+              "the exchange third-derivative kernels are validated through "
+              "(dd|dd) only", file=sys.stderr)
+        return 2
     if (args.dn_eri3_aux_l is not None and args.d3_eri3_l is None
             and args.d4_eri3_l is None):
         print("emit: --dn-eri3-aux-l needs --d3-eri3-l or --d4-eri3-l (the "
@@ -3365,6 +3446,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 DEFAULT_DN_ERI3_AUX_L if args.dn_eri3_aux_l is None
                 else args.dn_eri3_aux_l,
                 spherical=args.eri3_deriv_spherical)
+    if args.d3_jab_l is not None:  # beside the J chain, never by default
+        written += generate_d3_jab(args.backend, arch, args.out,
+                                   args.d3_jab_l)
+    if args.d3_k_l is not None:  # beside the J chain, never by default
+        written += generate_d3_k(args.backend, arch, args.out, args.d3_k_l)
     if args.hgp_one_e_l is not None:  # beside the J chain, never by default
         written += generate_hgp_one_e(args.backend, arch, args.out,
                                       args.hgp_one_e_l)

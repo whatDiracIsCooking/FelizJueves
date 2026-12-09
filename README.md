@@ -90,6 +90,14 @@ class's total angular momentum.
 | DF metric, `(mn\|P)` (`d2metric`, `d2eri3`) | **both cards**, through (i\|i) / (ff\|i) | — | — |
 | Dipole, quadrupole (`d2mu_`, `d2quad_`) | compiled, through (ff) | `hd2mu_`, `hd2quad_`: compiled, through (ff) | — |
 
+### Third derivatives (`derivative_order = 3`)
+
+| Tensor | MMD | HGP | Rys |
+|---|---|---|---|
+| Coulomb (`d2dq` → `[p\|q]` → `d3jab`) | interpreted; compiled, through (dd) | — | — |
+| Exchange (`d3kx`) | interpreted through (pp\|pp) and at (dd\|dd); compiled, through (dd\|dd) | — | — |
+| `(mn\|P)` (`d3eri3`; `d4eri3` at order 4) | interpreted at low L; compiled, through (gg\|8) (d4: (ff\|i)) | — | — |
+
 Underneath them all is the device Boys function, one template
 `fj_boys<M>` shared by every unit with a fundamental: witnessed on the RTX
 3080 over `T ∈ [0, 1e6]`, `M ≤ 16`, and compiled only on `gfx1200`.

@@ -41,6 +41,14 @@ CASES = [
     # device test.
     *ladder("mmd", "eri3", 3, compile=range(17), interpreted=range(5)),
     *ladder("mmd", "eri3", 4, compile=range(13), interpreted=range(3)),
+    # d3jab / d2dq and d3kx, the Coulomb and exchange third derivatives
+    # (#809): interpreted against host_d3 (held to central differences of
+    # the d2 hosts) every class through (dd) / (pp|pp) and at (dd|dd) and
+    # (dp|pd), compiled by nvcc and hipcc through (dd|dd); no device test.
+    # d2dq's cases are the d2 DQ ladder's above (L <= 4).
+    *ladder("mmd", "jab", 3, compile=range(5)),
+    *ladder("mmd", "k", 3, compile=range(9),
+            interpreted=(*range(5), 6, 8)),
     # kx1 / kxc (#689), the exchange derivative matrix at d1: interpreted
     # through (dd|dd) and at three f classes, compiled at the goldens and
     # (ff|ff), every class through (ff|ff) and the H2O molecules on the RX
@@ -157,6 +165,9 @@ TESTS = {
         Classes("mmd", "eri3", 2),
     "test/test_emit_dneri3.py::test_X_compiles_the_derivative_unit":
         Classes("mmd", "eri3", 3),
+    # each case's unit name (d3jab_, d2dq_, d3kx_) names its key
+    "test/test_emit_d3jk.py::test_X_compiles_the_d3_unit":
+        Classes("mmd", "jab", 3),
     # the fully spherical twins at d1..d4: each case's unit name (its id)
     # names its order
     "test/test_emit_eri3_deriv_spherical.py::test_X_compiles_the_spherical_unit":

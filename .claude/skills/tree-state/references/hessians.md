@@ -482,8 +482,8 @@ not recompiled here; not run on a card from this tree.
 low-stack only, any class: interpreted at low L, nvcc- and
 hipcc-compiled through (ff|i), on no card** (`hessian.md`, "The three-center DF
 third and fourth derivatives"): `spec.DERIVATIVE_ORDERS` is `(0, 1, 2, 3,
-4)`, orders 3 and 4 legal on `spec.HIGHER_ORDER_TARGETS` = `{ERI3}` on MMD
-only (``coulomb/d3/(0,1|2)/b1/eri3/literal``). `hessian/kernel_dneri3.py`
+4)`, orders 3 and 4 legal on `spec.HIGHER_ORDER_TARGETS` (`ERI3`; `JAB` and
+`K` at 3 only since #809) on MMD only (``coulomb/d3/(0,1|2)/b1/eri3/literal``). `hessian/kernel_dneri3.py`
 writes `T[X1, k1, ..., Xn, kn] += SUM_mnP Gam_mnP d^n(mn|P)/dR...dR`, the
 full `[n_atom, 3] * n` tensor: `d2eri3_`'s per-item low-stack form with
 the order raised, compact bra tables `n` up, the tower of `(la + n, lb |
@@ -516,6 +516,37 @@ host. THE TWO-CENTRE FORM (`two_centre=True`, opt-in: 56 components
 contracted, the 109 with an aux slot formed in the scatter by translational
 invariance) interpreted against the host at four classes; on no card,
 untimed here.
+**The Coulomb and exchange energies' THIRD derivatives (#809), `d3jab_` /
+`d2dq_` and `d3kx_`: interpreted against the host, nvcc- and
+hipcc-compiled through (dd|dd), on no card** (`hessian.md`, "The Coulomb
+and exchange third derivatives"). `JAB` and `K` are legal at order 3 on
+MMD (`spec.THIRD_ORDER_ONLY`, order 4 refused), `DQ` at order 2. `T[X, k,
+Y, l, Z, m] += d3 E / dR dR dR` for `E_J` / `E_K` at a fixed symmetric
+`D`, split `BBB + BBK + BKB + BKK`. Coulomb is the J chain three up:
+`d2dq_{lc}{ld}` (the ket's 21 second-derivative densities, `hdq_`'s rolled
+form one up), the d0 `[p|q]` at `(la + 3 | q)`, `(la + 2 | lc + 1)` over
+`hdq_` and `(la + 1 | lc + 2)` over `d2dq_` (gathered per ordered atom-axis
+pair), then `d3jab_{la}{lb}`; exchange is `hkx_`'s rolled form one up,
+`d3kx_{la}{lc}_{lb}{ld}`, every ordered axis tuple accumulated so the
+scatter is rolled (`arrangements`; the canonical unrolled scatter was 531
+KiB at (dd|dd), over the file cap). Hosts `hessian/host_d3.py`
+(`coulomb_cubic`, `exchange_cubic`, `absolute=True` twins) held to the
+central difference of `coulomb_hessian` / `exchange_hessian` (1e-7 of
+`max|T|`; measured ~1e-8) on the s, p pair, and H2O/STO-3G and its d-shell
+variant (`slow`), symmetric in every slot pair and invariant to 1e-13
+(`test_hessian_host_d3.py`). Interpreted: `d2dq_` bitwise every class
+through (dd); `d3jab_` every class through (dd) within 16 eps of the twin
+(<= 0.08 eps) and the whole chain through the interpreted `[p|q]` on the
+s, p pair (`test_kernel_d3jab.py`); `d3kx_` every class through (pp|pp)
+(<= 0.25 eps) and one three-centre quartet at (dd|dd) and (dp|pd)
+(`test_kernel_d3kx.py`; L + 3 above 4 `slow`). Ladders `--d3-jab-l`,
+`--d3-k-l` (0..2, 1 bare), never in the bare default nor in
+`KERNEL_GEN_CMD`; goldens at (ss) / (ss|ss), 96 digests per backend
+(`test_emit_d3jk.py`). **nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`)
+compiled all 99 units** (2026-12-09, a device-less container, each alone,
+each under 300 s (the slowest `d3jab_21` 95 s of nvcc, two workers sharing four cores with an interpreter run)): frames RECORDED, NOT GATED, `sm_86` stack at (dd) / (dd|dd), the largest classes: `d3jab_22` 19,056 B, `d2dq_22` 7,648 B, `d3kx_22_22` 20,384 B (no spill reported); `gfx1200` scratch 15,008 B, 6,480 B and 16,384 B. `d3kx_22_22` is 445 KiB of CUDA, the largest unit. No translational-invariance
+(two-centre) form, no f, no device test, no card, no clock; H2O/cc-pVDZ on
+a card is OWED.
 **The d2, d3 and d4 `(mn|P)` kernels have a FULLY SPHERICAL-GAMMA twin,
 `ssd2eri3_` / `ssd3eri3_` / `ssd4eri3_`, interpreted against the Cartesian
 kernels and compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) through (ff|i), every ladder class warning-free (device-less cloud container, 2026-11-30), on no card** (`hessian.md`, "The spherical-Gamma
