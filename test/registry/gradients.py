@@ -25,6 +25,9 @@ CASES = [
     # gsxeri_, the Gamma-gather (#798): d1 of `SUM Gam . G` from the packed
     # spherical slab, interpreted and compiled through (gg|gg), no card;
     # gjb_, its J gradient over a density (option (b), #796), the same.
+    # xsxeri_, the d1 scatter (#811): each pass's spherical blocks
+    # differentiated by their four centres into a window, uncontracted,
+    # interpreted through (ff|ff) and compiled through (ff|ff), no card.
     *ladder("mmd", "eri", 1, compile=range(17), interpreted=range(17)),
     # ghk, K at d1 on HGP: interpreted through (dd|dd), compiled at the s / p
     # classes and the d classes test_emit_grad_hk.py names; no card yet.
@@ -155,6 +158,8 @@ TESTS = {
     "test/test_emit_grad_gather.py::test_X_compiles_the_unit":
         Classes("mmd", "eri", 1),
     "test/test_emit_j_g.py::test_X_compiles_the_b_unit":
+        Classes("mmd", "eri", 1),
+    "test/test_emit_xsxeri.py::test_X_compiles_the_unit":
         Classes("mmd", "eri", 1),
     "test/test_emit_j_g.py::test_X_compiles_the_split_unit":
         Classes("mmd", "j", 0),
