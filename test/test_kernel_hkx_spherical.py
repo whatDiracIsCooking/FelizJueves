@@ -327,7 +327,7 @@ def _libcint_case():
                      f"{_B[2]}; H3 {_C3[0]} {_C3[1]} {_C3[2]}", unit="bohr",
                 basis={"H1": [[4, [0.55, 1.0]]], "H2": [[0, [0.9, 1.0]]],
                        "H3": [[0, [1.2, 1.0]]]},
-                cart=True, verbose=0)
+                cart=True, spin=1, verbose=0)  # three H: an odd count
     basis = ob.from_mole(mol)
     nuclei = tuple((1.0, tuple(float(x) for x in mol.atom_coord(i)))
                    for i in range(mol.natm))

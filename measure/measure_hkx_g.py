@@ -31,7 +31,7 @@ Before it, a hand probe of the top classes (#802: measure them first),
 each alone, 2026-12-09, nvcc 13.0 `sm_86` / hipcc 7.2.4 `gfx1200`:
 `sshkx_44_44` (gg|gg) 15.9 s, 40,752 B / 18.8 s, 33,904 B; `sshkx_43_44`
 14.9 s, 33,376 B / 18.9 s, 29,104 B; `sshkx_34_44` 9.4 s, 33,232 B / 10.7
-s, 29,056 B; `sshkx_42_42` (gg|dd) 6.6 s, 21,936 B / 9.0 s, 18,704 B;
+s, 29,056 B; `sshkx_42_42` (gd|gd) 6.6 s, 21,936 B / 9.0 s, 18,704 B;
 `sshkx_33_33` 5.4 s, 21,648 B / 8.8 s, 18,480 B. So (gg|gg) sits 368 B
 under the bar on sm_86 and the rule below admits the ladder unless a
 class between them breaks the pattern.

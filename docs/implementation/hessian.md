@@ -30,7 +30,10 @@ From `la + lb = 3` `hjab`, and from `lc + ld = 5` `hdq`, is a ROLLED form
 the derived note for the first `derivative_order = 2` key: the skeleton
 Coulomb part of an SCF Hessian, `d2 E_J / dR dR` for a fixed density. Its
 exchange twin `d2 E_K / dR dR` runs on both cards through (ff|ff) (#691)
-and has its own status line ("The exchange Hessian"). It
+and has its own status line ("The exchange Hessian"); its twin over a
+spherical density, `sshkx_` (#802 part 2), is interpreted and compiled
+through (gg|gg) on no card ("The spherical input (`sshkx_`, #802 part
+2)"). It
 says what is generated, what it is checked against, and what is not done.
 The session that built it had no device compiler and no card (the kernel
 texts passed clang 18's CUDA front end, `-Wall -Wextra`, through (dd), a
@@ -361,6 +364,105 @@ Not done for `hkx`: a screen; any clock (no wall-clock row: the cost of
 the segment loop, one serial pass per ket atom pair with 36 reductions
 each, and of the run-time axis loops against the unrolled digests is
 unexamined); the response term and an assembled RHF Hessian.
+
+### The spherical input (`sshkx_`, #802 part 2)
+
+`build_hkx_kernel(cls, spherical=True)` emits `sshkx_{la}{lc}_{lb}{ld}`,
+the K Hessian over a density in **real solid harmonics**, computed in
+Cartesians. It is the d2 twin of `ssgk_` (#797, gradient.md "The
+spherical input (`ssgk_`, #797)"): the rolled form only (`lowstack=False`
+with `spherical` is refused), every K class through (gg|gg), and the
+Cartesian `hkx_` text unchanged.
+
+- **The convention** is `kernel_eri3.aux_harmonics` (FreeBreakfast's
+  `spherical_transform_matrix`): `M` is the spherical `[n_sph, n_sph]`
+  density, the records' `off_*` are spherical offsets, `n_ao` is the
+  spherical width, and the kernel reads `Cᵀ M C` per shell block through
+  the CSR tables `{kernel}_sc{l}_off/idx/val` (`ToSpherical`, in global
+  memory since #766; s and p the identity, so no table).
+- **Where the transform sits.** Per ket record (after `ob`, `od` are
+  known) `kernel_gk._sph_blocks` forms the two straddling Cartesian blocks
+  `Dab[na, nb]` and `Dcd[nc, nd]` into locals, and the rolled body then
+  reads `W = Dab[a, b] Dcd[c, d]` where the Cartesian one reads `M[a, b]
+  M[c, d]`. The tower (`[r]^(0)` to `L + 2 = 18` at (gg|gg)), the
+  compact tables two indices up on the bra and one on the ket, the
+  rolled bra-bra and bra-ket sums, the segment loop, the reductions and
+  the atomics are the rolled `hkx`'s. No derivative integral is written
+  to global memory.
+- **The ket's derivative at d2: option (a), and only (a).** `sshkx_` is
+  bra-bra plus bra-ket over every ORDERED quartet, the ket's
+  derivatives taken inside the (bra, ket) pair (the rolled `hkx`'s
+  scheme, which needs `D` symmetric). Option (b), canonical quartets on
+  three centres plus translational invariance, is not built, so the
+  store holds (a)'s rows only and **no d2 choice is recorded**: that
+  measurement is #807.
+- **Interpreted** (`test/test_kernel_hkx_spherical.py`):
+  - against the rolled Cartesian `hkx_` over `Cᵀ Ms C` on synthetic
+    records (one ket segment): every K class with each `l <= 2` (81; by
+    `tiers.by_l` on `L + 2`), and ten g classes with the g shell on each
+    centre, two at once and at (gg|gg) (`slow`); `==` at s and p, 16 eps
+    of the `|C|ᵀ |Ms| |C|` scale above;
+  - against `host.exchange_hessian` (16 eps of its `absolute=True` twin)
+    over `Cᵀ Ds C`: every K class with `la + lc + lb + ld <= 4` (70, g
+    included) on a three-atom basis with an s, p, d, f and g shell on each
+    atom, one bra pair `(l_a on A, l_c on B)` against one ket pair `(l_b
+    on B, l_d on C)` (every term live);
+  - witnessed against libcint (`oracle`, `slow`):
+    `oracle.generate.hkx_array` (`int2e_ipip1` / `_ipvip1` / `_ip1ip2`
+    `_cart`, contracted with the closed form `Gam = D (x) D` in K's
+    pairing) on three atoms with a g shell on A and an s on B and on C,
+    the spherical density's g-g block zero, so the nine `sshkx_` classes
+    with each `l` in {0, 4} and no g-g pair are the whole `d2 E_K`: gate
+    1e-12 of `max|H|`, and their sum held to `H = Hᵀ` and `SUM_A H = 0`
+    within 1e-13 of the absolute twin. Measured: 1.0e-14 of `max|H|`;
+    asymmetry 2.8e-19 and the translational residual 6.7e-18 of the
+    twin (libcint's own residual is 2.2e-15 of `max|H|`).
+- **Ladder** `--hess-k-sph-l [LMAX]` (0..4, bare 2): every K class with
+  each `l <= LMAX`, less `kernel_hkx.SPH_REFUSED`. Not in the bare
+  default or `KERNEL_GEN_CMD`. `test/test_emit_hess_k_sph.py` compiles
+  every unit by nvcc and hipcc (the first in the compile sample, the rest
+  `slow`).
+- **Measured** (`data/measured/hkx_g.json`, `measure/measure_hkx_g.py`,
+  `devtools/measure.sh hkx-g-compile`, a compiler and no card, nvcc 13.0
+  `sm_86` and hipcc 7.2.4 `gfx1200`, device-less 4-core cloud container,
+  2026-12-09). The rule was declared before any row (the store's first
+  commit holds the rule alone): every unit compiled alone, killed at
+  300 s, admissible at <= 41,120 B of stack on both arches
+  (FreeBreakfast's bar, #779 / #789 / #795). The top classes were probed
+  by hand first, as #802 asks (the module docstring has the figures).
+  - **All 625 units are admissible on both arches**, so `SPH_REFUSED`
+    is empty (held to the rows by the store's check). None was killed;
+    no unit compiled for more than 13 s.
+  - The top classes, option (a), each alone:
+
+    | unit | class | `sm_86` stack | regs / spill stores | nvcc | `gfx1200` stack | regs / spill | hipcc |
+    |---|---|---|---|---|---|---|---|
+    | `sshkx_44_44` | (gg\|gg) | 40,752 B | 255 / 29,880 B | 11.1 s | 33,904 B | 192 / 2,866 | 11.9 s |
+    | `sshkx_43_44` | (gf\|gg) | 33,376 B | 255 / 21,840 B | 9.4 s | 29,104 B | 192 / 2,454 | 11.1 s |
+    | `sshkx_34_44` | (fg\|gg) | 33,232 B | 255 / 21,568 B | 9.2 s | 29,056 B | 192 / 2,407 | 9.8 s |
+    | `sshkx_44_22` | (gg\|dd) | 29,568 B | 255 / 14,776 B | 6.7 s | 20,992 B | 192 / 1,341 | 8.7 s |
+    | `sshkx_42_42` | (gd\|gd) | 21,936 B | 255 / 6,824 B | 5.9 s | 18,704 B | 192 / 1,288 | 9.0 s |
+
+    (The class column is the integral `(ac|bd)` the name spells, `(la lc
+    | lb ld)`; the density pairs `D_ab D_cd` straddle it.)
+  - `sm_86`: worst stack `sshkx_44_44` at 40,752 B, **368 B under the
+    bar**. That is the thinnest margin of any family held to it: the
+    tower at `L + 2 = 18` is the frame. Next are `sshkx_44_43` at 37,696 B
+    and `sshkx_44_34` at 37,488 B. Median 5.6 s and 10,928 B.
+  - `gfx1200`: worst `sshkx_44_44` at 33,904 B; the slowest compile is
+    `sshkx_44_34` at 13.0 s. Median 6.1 s and 9,120 B. The hip half shared
+    the 4-core box with interpreted test runs, so its wall-clocks are
+    upper bounds. The stack and register figures are the compiler's and
+    do not depend on load.
+  - The sm_86 frame is mostly spill (29,880 B of spill stores at 255
+    registers at (gg|gg)): a variant that holds less of the tower live
+    would buy margin. None was needed under the rule, so none was built.
+- **Not done:** any card run or clock (#802 does not gate timing; this
+  container has no card; the clock owed is one class at molecule scale,
+  about 100k tasks, #807); option (b) and the d2 choice (#807); several
+  densities a launch (`hkx` takes one; FreeBreakfast's CASSCF needs it for
+  `J`, part 1, not for `K`). Parts 1, 3 and 4 of #802 are #804, #805 and
+  #806.
 
 ## What is not done
 

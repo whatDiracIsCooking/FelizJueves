@@ -279,6 +279,27 @@ per card. With six xdist workers on the RTX 3080 `hkx_33_32` /
 (out of memory) and passed alone: run the `high_l` cases with at most two
 workers. No response term, no whole RHF Hessian, no clock measured, no
 screen.
+**Its spherical twin `sshkx_` through (gg|gg), interpreted and compiled,
+on no card** (#802 part 2; `hessian.md`, "The spherical input
+(`sshkx_`, #802 part 2)"): `build_hkx_kernel(cls, spherical=True)`, the
+rolled form over a density in real solid harmonics
+(`kernel_eri3.aux_harmonics`), each ket record's straddling blocks `Dab`,
+`Dcd` carried to Cartesians by `kernel_gk._sph_blocks`, the rest the
+rolled body; the Cartesian `hkx_` text unchanged. Option (a) only
+(bra-bra + bra-ket over ordered quartets); option (b) and the d2 choice
+are #807. Interpreted (`test_kernel_hkx_spherical.py`): against the rolled
+`hkx_` over `Cᵀ Ms C` (each `l <= 2`, and ten g classes to (gg|gg),
+`slow`), against `host.exchange_hessian` at every class with L <= 4 on
+a three-atom s-g basis, and the nine g classes of a g/s/s molecule summed
+against libcint's `int2e_ipip1` / `_ipvip1` / `_ip1ip2` (`oracle`,
+`slow`): 1.0e-14 of `max|H|`, gate 1e-12; `H = Hᵀ` and `SUM_A H = 0` to
+2.8e-19 / 6.7e-18 of the twin. Ladder `--hess-k-sph-l` (0..4, bare 2),
+never in the bare default nor `KERNEL_GEN_CMD`. **Measured**
+(`data/measured/hkx_g.json`, `devtools/measure.sh hkx-g-compile`, rule
+declared before any row: 300 s a unit, 41,120 B on both arches): all 625
+units admissible on nvcc 13.0 `sm_86` and hipcc 7.2.4 `gfx1200`
+(`SPH_REFUSED` empty); worst `sshkx_44_44` 40,752 B (368 B under the bar)
+/ 33,904 B, every unit under 13 s. No card, no clock (#807).
 **The exchange derivative matrix `K^X` at d1, interpreted through (dd|dd)
 and at f, compiled through (ff|ff), every class through (ff|ff) and the
 three H₂O witnesses run on the RX 9060 XT; not run on the RTX 3080**
