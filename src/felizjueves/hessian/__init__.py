@@ -73,6 +73,15 @@ references and as generated kernels (`Spec.derivative_order = 2`).
                      rule applied twice on all four centres, one VRR to
                      L + 2 over fifteen weight families, one HRR per
                      (family, shifted class); weights derived per target
+    host_d3.py       the Coulomb and exchange energies' THIRD derivatives
+                     (#809), pure Python: coulomb_cubic, exchange_cubic
+    kernel_d2dq.py   Target.DQ at d2: d2dq_{lc}{ld}, the ket's
+                     second-derivative densities (hdq one order up)
+    kernel_d3jab.py  Target.JAB at d3: d3jab_{la}{lb}, T[X, k, Y, l, Z, m]
+                     += d3 E_J / dR dR dR from J_p three, two and one bra
+                     orders up over the kets, hdq's and d2dq's densities
+    kernel_d3kx.py   Target.K at d3: d3kx_{la}{lc}_{lb}{ld}, d3 E_K, hkx's
+                     rolled form one order up, every term in one kernel
     interpreted.py   the HGP Hessian kernels run in the interpreter over
                      gradient.interpreted.gf_launches' stream
 

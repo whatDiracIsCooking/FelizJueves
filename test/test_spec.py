@@ -416,16 +416,23 @@ def test_jab_takes_order_two_and_dq_order_one_for_the_hessian() -> None:
     assert HESSIAN_TARGETS == frozenset({Target.JAB, Target.S, Target.T,
                                          Target.V, Target.K, Target.METRIC,
                                          Target.ERI3, Target.DIPOLE,
-                                         Target.QUADRUPOLE, Target.F})
+                                         Target.QUADRUPOLE, Target.F,
+                                         Target.DQ})
     assert Target.DQ in GRADIENT_TARGETS
     d2 = Spec(Operator.COULOMB, 2, (2, 1), Target.JAB)
     assert d2.key() == "coulomb/d2/(2,1)/b1/jab/literal"
     dq = Spec(Operator.COULOMB, 1, (2, 1), Target.DQ)
     assert dq.key() == "coulomb/d1/(2,1)/b1/dq/literal"
-    with pytest.raises(ValueError, match="derivative order"):
-        Spec(Operator.COULOMB, 3, (2, 1), Target.JAB)
-    with pytest.raises(ValueError, match="derivative order 2 on target dq"):
-        Spec(Operator.COULOMB, 2, (2, 1), Target.DQ)
+    # #809: DQ at d2 (the second-derivative ket densities, kernel_d2dq)
+    # and JAB at d3 (kernel_d3jab); d3 DQ and d4 JAB refuse.
+    assert Spec(Operator.COULOMB, 2, (2, 1), Target.DQ).key() == \
+        "coulomb/d2/(2,1)/b1/dq/literal"
+    assert Spec(Operator.COULOMB, 3, (2, 1), Target.JAB).key() == \
+        "coulomb/d3/(2,1)/b1/jab/literal"
+    with pytest.raises(ValueError, match="derivative order 4 on target jab"):
+        Spec(Operator.COULOMB, 4, (2, 1), Target.JAB)
+    with pytest.raises(ValueError, match="derivative order 3 on target dq"):
+        Spec(Operator.COULOMB, 3, (2, 1), Target.DQ)
 
 
 def test_k_takes_order_two_in_its_hermite_pairing() -> None:
@@ -526,8 +533,8 @@ def test_eri3_takes_order_two_on_mmd_and_hgp() -> None:
 def test_eri3_alone_takes_orders_three_and_four_on_mmd() -> None:
     # hessian.kernel_dneri3: the triple at d3 and d4, the key differing from
     # the integral's in the `d` segment alone; every other target, every
-    # other engine and order 5 refuse.
-    assert HIGHER_ORDER_TARGETS == {Target.ERI3}
+    # other engine and order 5 refuse (JAB and K take order 3 alone: below).
+    assert HIGHER_ORDER_TARGETS == {Target.ERI3, Target.JAB, Target.K}
     d0 = Spec(Operator.COULOMB, 0, (0, 1, 2), Target.ERI3)
     for order in (3, 4):
         dn = Spec(Operator.COULOMB, order, (0, 1, 2), Target.ERI3)
@@ -542,6 +549,25 @@ def test_eri3_alone_takes_orders_three_and_four_on_mmd() -> None:
             Spec(Operator.COULOMB, order, (1, 1), Target.METRIC)
     with pytest.raises(ValueError, match="derivative order 5"):
         Spec(Operator.COULOMB, 5, (0, 1, 2), Target.ERI3)
+
+
+def test_jab_and_k_take_order_three_alone_on_mmd() -> None:
+    # #809: the Coulomb and exchange energies' third derivatives
+    # (hessian.kernel_d3jab, kernel_d3kx), keys differing from the d2 keys
+    # in the `d` segment alone; order 4, HGP and every other two-electron
+    # target refuse.
+    for am, target in (((2, 1), Target.JAB), ((1, 0, 0, 0), Target.K)):
+        d2 = Spec(Operator.COULOMB, 2, am, target)
+        d3 = Spec(Operator.COULOMB, 3, am, target)
+        assert d3.key() == d2.key().replace("/d2/", "/d3/")
+        with pytest.raises(ValueError, match="derivative order 4"):
+            Spec(Operator.COULOMB, 4, am, target)
+    assert Spec(Operator.COULOMB, 3, (1, 0, 0, 0), Target.K).key() == \
+        "coulomb/d3/(1,0|0,0)/b1/k/literal"
+    with pytest.raises(ValueError, match="derivative order 3 on target k.hgp"):
+        Spec(Operator.COULOMB, 3, (1, 0, 0, 0), Target.K, engine=Engine.HGP)
+    with pytest.raises(ValueError, match="derivative order 3 on target f"):
+        Spec(Operator.COULOMB, 3, (1, 0, 0, 0), Target.F)
 
 
 def test_a_one_electron_key_has_the_shape_every_key_has() -> None:
