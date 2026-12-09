@@ -260,6 +260,18 @@ for CUDA, `.hip` for HIP):
   above it is a 2. It ADDS units beside the J ladders, as `--grad-k-l`
   does, and is NEVER in the no-flag default nor in KERNEL_GEN_CMD. Every
   name starts `ssgk_`, so none collides with another ladder's.
+- the Gamma-gather ladder, `--grad-gather-l [LMAX]`
+  (`gradient.kernel_ggather`, #798): for every full-ERI class `(la lb|lc
+  ld)`, `la <= lb`, `lc <= ld`, each `l <= LMAX` (2 when the flag is given
+  bare), `gsxeri_{la}{lb}{lc}{ld}`, the d1 of `SUM Gam . G` read straight
+  from `sxeri_`'s packed spherical slab (one pass's term at a scale),
+  less `kernel_ggather.REFUSED` (none).
+  Accepted 0..`GRAD_GATHER_L_MAX` = 4 (interpreted against
+  `gradient.host_gather` through L = 4 and at g, the host held to central
+  differences and to libcint's `int2e_ip1`; every unit compiled by nvcc and
+  hipcc, data/measured/gather.json); above it is a 2. It ADDS units beside
+  the J ladders, is NEVER in the no-flag default nor in KERNEL_GEN_CMD, and
+  every name starts `gsxeri_`.
 
 - the HGP exchange-gradient ladder, `--grad-hk-l [LMAX]`
   (`gradient.kernel_ghk`): `--grad-k-l`'s classes, `dE_K/dR` by the HGP
@@ -814,6 +826,8 @@ from felizjueves.eri.kernel_schwarz import build_schwarz_kernel
 from felizjueves.gradient.kernel_g1e import GRADIENT_1E, build_g1e_kernel
 from felizjueves.gradient.kernel_geri3 import build_geri3_kernel
 from felizjueves.gradient.kernel_gf import build_gf_kernel
+from felizjueves.gradient.kernel_ggather import REFUSED as GATHER_REFUSED
+from felizjueves.gradient.kernel_ggather import build_gather_kernel
 from felizjueves.gradient.kernel_ghk import build_ghk_kernel
 from felizjueves.gradient.kernel_ghv import build_ghv_kernel
 from felizjueves.gradient.kernel_gjab import build_gjab_kernel
@@ -905,6 +919,8 @@ DEFAULT_GRAD_K_L = 1  # `--grad-k-l` given bare: every s / p K class, 16 units
 GRAD_K_L_MAX = 3  # kernel_gk is validated through (ff|ff) (#618)
 DEFAULT_GRAD_K_SPH_L = 2  # `--grad-k-sph-l` given bare: (ss|ss) to (dd|dd)
 GRAD_K_SPH_L_MAX = 4  # ssgk_ through (gg|gg) (#797)
+DEFAULT_GRAD_GATHER_L = 2  # `--grad-gather-l` given bare: through (dd|dd)
+GRAD_GATHER_L_MAX = 4  # gsxeri_ through (gg|gg) (#798)
 DEFAULT_GRAD_HK_L = 1  # `--grad-hk-l` given bare: every s / p K class, 16 units
 GRAD_HK_L_MAX = 2  # kernel_ghk is validated through (dd|dd), interpreted
 DEFAULT_GRAD_F_L = 1  # `--grad-f-l` given bare: the F classes through (pp|pp), 6 units
@@ -1465,6 +1481,28 @@ def generate_grad_k_sph(backend: str, arch: Arch, out: Path,
     `out` (#797); return the paths."""
     kernels = [build_gk_kernel(c, spherical=True)
                for c in grad_k_sph_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+def grad_gather_classes(lmax: int) -> list[tuple[int, int, int, int]]:
+    """Every full-ERI class `(la, lb, lc, ld)`, `la <= lb`, `lc <= ld`, each
+    `l <= lmax`, over `0..GRAD_GATHER_L_MAX`, `la` outermost, less
+    `kernel_ggather.REFUSED`."""
+    if type(lmax) is not int or not 0 <= lmax <= GRAD_GATHER_L_MAX:
+        raise ValueError(f"--grad-gather-l {lmax!r} is outside "
+                         f"0..{GRAD_GATHER_L_MAX}")
+    r = range(lmax + 1)
+    return [(la, lb, lc, ld) for la in r for lb in r for lc in r for ld in r
+            if la <= lb and lc <= ld
+            and (la, lb, lc, ld) not in GATHER_REFUSED]
+
+
+def generate_grad_gather(backend: str, arch: Arch, out: Path,
+                         lmax: int) -> list[Path]:
+    """Emit `gsxeri_{la}{lb}{lc}{ld}` for every class through `lmax` into
+    `out` (#798); return the paths."""
+    kernels = [build_gather_kernel(c) for c in grad_gather_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -2348,6 +2386,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.quad_l is not None
             or args.grad_l is not None or args.grad_k_l is not None
             or args.grad_k_sph_l is not None
+            or args.grad_gather_l is not None
             or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
@@ -2382,6 +2421,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--rys-metric-l / --rys-eri3-l / "
               "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
               "--grad-mu-l / --grad-k-l / --grad-k-sph-l / "
+              "--grad-gather-l / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2512,6 +2552,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--grad-k-sph-l", dest="grad_k_sph_l", type=int,
                     nargs="?", const=DEFAULT_GRAD_K_SPH_L, default=None,
                     metavar="LMAX")
+    ap.add_argument("--grad-gather-l", dest="grad_gather_l", type=int,
+                    nargs="?", const=DEFAULT_GRAD_GATHER_L, default=None,
+                    metavar="LMAX")
     ap.add_argument("--grad-hk-l", dest="grad_hk_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_HK_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-f-l", dest="grad_f_l", type=int, nargs="?",
@@ -2639,6 +2682,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.quad_l is not None
             or args.grad_l is not None or args.grad_k_l is not None
             or args.grad_k_sph_l is not None
+            or args.grad_gather_l is not None
             or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
@@ -2673,6 +2717,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--rys-metric-l / --rys-eri3-l / "
               "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
               "--grad-mu-l / --grad-k-l / --grad-k-sph-l / "
+              "--grad-gather-l / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2709,6 +2754,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.quad_l is not None
             or args.grad_l is not None or args.grad_k_l is not None
             or args.grad_k_sph_l is not None
+            or args.grad_gather_l is not None
             or args.grad_j_sph_l is not None
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
@@ -2740,6 +2786,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--rys-metric-l / --rys-eri3-l / "
               "--mu-l / --quad-l / --grad-l / --grad-j-sph-l / "
               "--grad-mu-l / --grad-k-l / --grad-k-sph-l / "
+              "--grad-gather-l / "
               "--grad-hk-l / "
               "--grad-f-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
@@ -2857,6 +2904,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"emit: --grad-k-sph-l {args.grad_k_sph_l} is outside "
               f"0..{GRAD_K_SPH_L_MAX}: the spherical exchange gradient is "
               "built through (gg|gg) only", file=sys.stderr)
+        return 2
+    if (args.grad_gather_l is not None
+            and not 0 <= args.grad_gather_l <= GRAD_GATHER_L_MAX):
+        print(f"emit: --grad-gather-l {args.grad_gather_l} is outside "
+              f"0..{GRAD_GATHER_L_MAX}: the Gamma-gather is built through "
+              "(gg|gg) only", file=sys.stderr)
         return 2
     if (args.grad_hk_l is not None
             and not 0 <= args.grad_hk_l <= GRAD_HK_L_MAX):
@@ -3127,6 +3180,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.grad_k_sph_l is not None:  # beside the J chain, never by default
         written += generate_grad_k_sph(args.backend, arch, args.out,
                                        args.grad_k_sph_l)
+    if args.grad_gather_l is not None:  # beside the J chain, never by default
+        written += generate_grad_gather(args.backend, arch, args.out,
+                                        args.grad_gather_l)
     if args.grad_hk_l is not None:  # beside the J chain, never by default
         written += generate_grad_hk(args.backend, arch, args.out,
                                     args.grad_hk_l)

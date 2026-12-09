@@ -19,6 +19,10 @@ The exchange gradient `gk` takes a spherical density too (`ssgk_`, #797,
 "The spherical input (`ssgk_`, #797)"), every K class through (gg|gg),
 interpreted against the rolled Cartesian kernel, the host and libcint, and
 compiled by nvcc and hipcc; on no card.
+The Gamma-gather `gsxeri_` (#798, "The Gamma-gather") contracts a packed
+spherical slab weight with the full-ERI derivative, every class through
+(gg|gg); it is interpreted against a host held to central differences and
+libcint, compiled by nvcc and hipcc, and on no card.
 The Coulomb gradient on the HGP recurrence (`ghj_`, "The Coulomb gradient
 on the HGP recurrence") is generated and interpreted only; the exchange
 gradient on it (`ghk`, "The exchange gradient on HGP") is interpreted
@@ -1586,6 +1590,76 @@ low-stack or rolled form is the obvious next step before any compile. Not wired 
 `Runners` (it replaces two of them; the assembly takes the two terms
 apart). No screen, Cartesian only, nothing above `(dd|dd)` (milestone 12's
 ladder).
+
+## The Gamma-gather (`gradient/kernel_ggather.py`, #798)
+
+`build_gather_kernel(cls)` emits `gsxeri_{la}{lb}{lc}{ld}`, the adjoint
+of a `sxeri_` scatter pass. A pass adds `scale` times its term's integral
+into a row range of the packed spherical lower triangle. Given `Gam`, a
+slab of that shape (a back-transformed 4-index weight in `seri_`'s layout:
+MP2, NEVPT2, CC, a CASSCF 2-RDM), the gather adds `scale SUM Gam[place(f)]
+d(f)/dR` into `G[n_atom, 3]`.
+
+- **The tasks are `sxeri_`'s**: `packed.scatter_classes`, the roles
+  `task_role`, the ownership guard (`m >= n`, `l >= s`, `diag => pidx(m,
+  n) >= pidx(l, s)`) and the row range. So each pass and its gather are
+  adjoints element by element, and the gradient of `SUM Gam . slab` is the
+  sum of the passes' gathers (`packed.G_PASSES`: Coulomb and the two
+  exchange orders). No derivative integral is written anywhere.
+- **The mapping** is one warp per task. The task's items (a spherical bra
+  row, a bra record, a ket record) are strip-mined over the lanes. After
+  them come 12 `WarpReduce`s, and lane 0 issues 12 `AtomicAdd`s, one per
+  centre and axis: the reduction before the atomic that #795 asks for.
+  `G` is zeroed by the caller.
+- **Per item**: the spherical ket weight read from `Gam` at the owned
+  places, carried to Cartesians (`kernel_eri3.ToSpherical`); the tower
+  `[r]^(0)` to `L + 1`; the spherical bra row at the Hermite level `Emn`;
+  `H` the ket weight's Hermite density; `U[p] = SUM_q R[p+q] H[q]` and
+  `Z[q] = SUM_p Emn[p] R[p+q]`.
+- **Centres A, B and C** come by the Cartesian rule on their own side's
+  compact tables (`kernel_gk`'s rolled sums, the ket's sign folded into its
+  tables), and **D by translational invariance**, `-(A + B + C)`. This is
+  #795's option (b), the canonical task on three centres. It is the only
+  option here, because `Gam` has no bra-ket symmetry. One tower at `L + 1`
+  serves both raised sides.
+- **The host** (`gradient/host_gather.py`) is defined from the slab, not
+  the tasks. Every element of the range becomes a four-index weight at its
+  term's orientation (`target_weights`), carried to Cartesians, and all
+  four centres are differentiated directly. It is held to central
+  differences of `SUM W (ab|cd)` by `eri.eri_block` (`slow`, 1e-7 of
+  `max|G|`) and to translational invariance.
+- **Interpreted** (`test/test_kernel_ggather.py`):
+  - every class a two-atom s, p, d basis stages with `la + lb + lc + ld
+    <= 4`, under each of the three terms, over the whole slab and (L <= 3)
+    a row range cutting the triangle twice, against the host restricted to
+    the class, within 16 eps of the host's four-centre `absolute=True`
+    twin;
+  - (ss|sg), (sg|sg) and (ps|pg) on an s, p, g basis (`slow`);
+  - every pass of an s, p basis summed into one `G` against the whole
+    functional, invariance held;
+  - the lane count changes only the reduction order;
+  - witnessed against libcint's `int2e_ip1_cart` (`oracle`, `slow`) at
+    (sg|sg) on all four centres, gate 1e-12 of `max|G|`.
+- **Ladder** `--grad-gather-l [LMAX]` (0..4, bare 2): every class `la <=
+  lb`, `lc <= ld`, each `l <= LMAX` (225 at 4), less
+  `kernel_ggather.REFUSED`. Not in the bare default or `KERNEL_GEN_CMD`.
+  `test/test_emit_grad_gather.py` compiles every unit by nvcc and hipcc.
+- **The key** is `Spec(COULOMB, 1, am, Target.ERI)`: `Target.ERI` joined
+  `GRADIENT_TARGETS` for it.
+- **Measured** (`data/measured/gather.json`, `measure/measure_gather.py`,
+  `devtools/measure.sh gather-compile`, a compiler and no card, nvcc 13.0
+  `sm_86` and hipcc 7.2.4 `gfx1200`, device-less cloud container,
+  2026-12-08). The rule was declared before any row: each unit alone,
+  killed at 300 s, admissible at <= 41,120 B of stack on both arches.
+  - **All 225 units are admissible on both arches**, so `REFUSED` is
+    empty (held to the rows by the store's check).
+  - `sm_86`: worst stack `gsxeri_4444` 32,768 B (15.0 s); then
+    `gsxeri_4434` 28,464 B and `gsxeri_3444` 27,120 B; median 6.6 s and
+    7,504 B.
+  - `gfx1200`: worst `gsxeri_4444` 30,496 B (10.8 s); median 4.3 s and
+    6,944 B.
+- **Not done:** any card run or clock (#798 does not gate timing; this
+  container has no card).
 
 ## What is not done
 

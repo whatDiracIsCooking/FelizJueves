@@ -22,6 +22,9 @@ CASES = [
     # L = 16, interpreted there, on no card.
     *ladder("mmd", "k", 1, compile=range(17), gpu=range(13),
             interpreted=range(17), cards=dict.fromkeys(BOTH, range(13))),
+    # gsxeri_, the Gamma-gather (#798): d1 of `SUM Gam . G` from the packed
+    # spherical slab, interpreted and compiled through (gg|gg), no card.
+    *ladder("mmd", "eri", 1, compile=range(17), interpreted=range(17)),
     # ghk, K at d1 on HGP: interpreted through (dd|dd), compiled at the s / p
     # classes and the d classes test_emit_grad_hk.py names; no card yet.
     *ladder("hgp", "k", 1, compile=(0, 1, 2, 3, 4, 6),
@@ -148,6 +151,8 @@ TESTS = {
         Classes("mmd", "k", 1),
     "test/test_emit_grad_k_sph.py::test_X_compiles_the_unit":
         Classes("mmd", "k", 1),
+    "test/test_emit_grad_gather.py::test_X_compiles_the_unit":
+        Classes("mmd", "eri", 1),
     "test/test_emit_hgp_grad.py::test_X_compiles_the_unit": Classes("hgp", "t", 1),
     "test/test_emit_ghv.py::test_X_compiles_the_unit": Classes("hgp", "v", 1),
     # The HGP V gradient on the card: the synthetic basis and H2O reach
