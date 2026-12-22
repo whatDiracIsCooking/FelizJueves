@@ -28,6 +28,23 @@ test/test_kernel_ggather.py; here they are carried to solid harmonics.
   diagonal, within 16 eps of the window's largest twin: the kernel
   derives every centre.
 
+THE ROW-PAIR FORM (`row_pair=True`, FreeBreakfast#3206's Layout B), against
+the host's `row_pair` window, the same definition at every place of the
+square. Its tasks are staged here from the pass's as that prototype stages
+them (`_row_pair`): each task with `diag` 0, and for a task whose two shell
+pairs differ its MIRROR, the m, n and l, s roles swapped -- so the host,
+which reads no task, checks the mirrors too:
+
+- PER CLASS: every class with `la + lb + lc + ld <= 3` (L = 4 `slow`) on the
+  s, p, d basis, the three terms in turn, into a FULL-WIDTH window (rows
+  cutting shell pairs by every column: below, on and above the diagonal)
+  and a window wholly ABOVE the diagonal; through f (`slow`): (ff|ff) and
+  the mixed f classes on the s, p, f basis.
+- A WHOLE PASS at s and p into a full-width window: one owner per place
+  and slot over the whole square.
+- The skipped centres change nothing: the row-pair form's m and n slots
+  are the four-centre form's, bit for bit, below the diagonal.
+
 ROUND-OFF: per element and slot `|out - host| <= TOL S`, `TOL = 16 eps`,
 `S` the host's `absolute=True` twin of the same value (test_kernel_eri_full's
 `TOL_ULPS = 16`); a diagonal window's l and s slots are exactly zero.
@@ -35,6 +52,7 @@ ROUND-OFF: per element and slot `|out - host| <= TOL S`, `TOL = 16 eps`,
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import cache
 
 import numpy as np
@@ -54,6 +72,7 @@ from felizjueves.gradient import host_xsxeri as hx
 from felizjueves.gradient.kernel_ggather import build_gather_kernel
 from felizjueves.gradient.kernel_xsxeri import (
     L_MAX,
+    N_ROW_PAIR_SLOT,
     N_SLOT,
     OUT,
     PARAMS,
@@ -95,6 +114,13 @@ WINDOWS = {
     "spf": {"below": ((120, 171), (12, 100)), "diag": ((60, 150), (60, 150))},
     "sp": {"below": ((20, 36), (2, 19)), "diag": ((5, 30), (5, 30))},
 }
+# the row-pair form's windows: rows cutting shell pairs by every column, and
+# one wholly above the diagonal
+ROW_PAIR_WINDOWS = {
+    "spd": {"wide": ((40, 120), (0, 171)), "above": ((3, 90), (100, 171))},
+    "spf": {"wide": ((60, 150), (0, 171)), "above": ((12, 100), (120, 171))},
+    "sp": {"wide": ((5, 30), (0, 36))},
+}
 
 
 def _n_sph(name: str) -> int:
@@ -110,20 +136,37 @@ def _int_arrays(c, basis: Basis) -> dict[str, np.ndarray]:
                         else np.float64) for k, v in raw.items()}
 
 
-def _launch(name: str, term: str, c, rows, cols,
-            threads: int = 8) -> np.ndarray:
+def _launch(name: str, term: str, c, rows, cols, threads: int = 8, *,
+            row_pair: bool = False) -> np.ndarray:
     """One class's launch into the window `rows` x `cols`, from zero."""
     basis = CASES[name]
     ns = _n_sph(name)
     n_row, n_col = rows[1] - rows[0], cols[1] - cols[0]
     grid, block = launch_shape(c.n_task, c.am, threads)
-    return Interpreter(build_xsxeri_kernel(c.am),
+    n_slot = N_ROW_PAIR_SLOT if row_pair else N_SLOT
+    return Interpreter(build_xsxeri_kernel(c.am, row_pair=row_pair),
                        launch=Launch(grid, block, 1), boys=boys).run(
         n_task=c.n_task, n_brec=c.bra.n_rec, n_krec=c.ket.n_rec,
         n_bpair=c.bra.n_pair, n_kpair=c.ket.n_pair, n_ao=ns, row0=rows[0],
         n_row=n_row, n_col=n_col, col0=cols[0], scale=SCALE[term],
         pidx=np.array(pair_index(ns), np.int32),
-        out=np.zeros((N_SLOT, n_row, n_col)), **_int_arrays(c, basis))[OUT]
+        out=np.zeros((n_slot, n_row, n_col)), **_int_arrays(c, basis))[OUT]
+
+
+def _row_pair(c):
+    """The pass's launch staged as Layout B stages it (module docstring):
+    every task with `diag` 0, and the mirror of each whose shell pairs
+    differ (A's `diag` 0), its row and column roles swapped."""
+    bra, ket, role = [], [], []
+    for tb, tk, (pm, pn, pl, ps, diag) in zip(
+            c.task_bra, c.task_ket, c.task_role, strict=True):
+        for r in [(pm, pn, pl, ps, 0)] + ([] if diag else
+                                          [(pl, ps, pm, pn, 0)]):
+            bra.append(tb)
+            ket.append(tk)
+            role.append(r)
+    return replace(c, task_bra=tuple(bra), task_ket=tuple(ket),
+                   task_role=tuple(role))
 
 
 @cache
@@ -133,10 +176,12 @@ def _derivs(name: str, am, absolute: bool) -> np.ndarray:
         absolute=absolute, am=am)
 
 
-def _host(name: str, term: str, rows, cols, am, *, absolute: bool = False):
+def _host(name: str, term: str, rows, cols, am, *, absolute: bool = False,
+          row_pair: bool = False):
     return hx.window(CASES[name], term, rows, cols, SCALE[term],
                      one_centre=one_centre, harmonics=aux_harmonics,
-                     absolute=absolute, am=am, D=_derivs(name, am, absolute))
+                     absolute=absolute, am=am, D=_derivs(name, am, absolute),
+                     row_pair=row_pair)
 
 
 def _classes(name: str, term: str, rows) -> list:
@@ -146,11 +191,13 @@ def _classes(name: str, term: str, rows) -> list:
     return list(scatter_classes(CASES[name], term, rows, True))
 
 
-def _check(got: np.ndarray, name: str, term: str, rows, cols, am) -> float:
-    want = _host(name, term, rows, cols, am)
-    scale = _host(name, term, rows, cols, am, absolute=True)
+def _check(got: np.ndarray, name: str, term: str, rows, cols, am, *,
+           row_pair: bool = False) -> float:
+    want = _host(name, term, rows, cols, am, row_pair=row_pair)
+    scale = _host(name, term, rows, cols, am, absolute=True,
+                  row_pair=row_pair)
     assert got.shape == want.shape
-    if hx.is_diagonal(rows, cols):  # the l and s slots are left
+    if hx.is_diagonal(rows, cols) and not row_pair:  # l and s are left
         assert not got[6:].any() and not want[6:].any()
     err = np.abs(got - want)
     worst = float(np.max(err / np.maximum(scale, 1e-300))) / EPS
@@ -175,6 +222,29 @@ def _case(name: str, term: str, kind: str, am, *,
     assert got.any(), f"{am} {term} {kind}: nothing written"
     worst = _check(got, name, term, rows, cols, am)
     print(f"\n{am} {term} {kind}: worst {worst:.2f} eps of S")
+
+
+def _row_pair_case(name: str, term: str, kind: str, am, *,
+                   vacuous_ok: bool = True) -> None:
+    """The row-pair form of one class into one of ROW_PAIR_WINDOWS: its
+    tasks staged over every row the window's rows or columns reach (a
+    place above the diagonal is its transpose's task's), mirrored."""
+    rows, cols = ROW_PAIR_WINDOWS[name][kind]
+    reach = (min(rows[0], cols[0]), max(rows[1], cols[1]))
+    cs = [_row_pair(c) for c in _classes(name, term, reach) if c.am == am]
+    assert cs or vacuous_ok, f"{am} has no task in rows {reach}"
+    if not cs:
+        pytest.skip(f"{am} has no task in rows {reach}")
+    (c,) = cs
+    nonzero = _host(name, term, rows, cols, am, row_pair=True).any()
+    assert nonzero or vacuous_ok, f"{am} {term} {kind}: vacuous"
+    if not nonzero:
+        pytest.skip(f"{am} {term}: every derivative in {kind} is zero "
+                    "(one-centre integrals of odd parity)")
+    got = _launch(name, term, c, rows, cols, row_pair=True)
+    assert got.any(), f"{am} {term} {kind}: nothing written"
+    worst = _check(got, name, term, rows, cols, am, row_pair=True)
+    print(f"\n{am} {term} row pair {kind}: worst {worst:.2f} eps of S")
 
 
 def _staged(name: str) -> list[tuple[int, int, int, int]]:
@@ -305,3 +375,63 @@ def test_the_existing_kernels_are_not_its_name() -> None:
     names = {kernel_eri.build_scatter_kernel(am).name,
              build_gather_kernel(am).name, build_xsxeri_kernel(am).name}
     assert names == {"sxeri_1122", "gsxeri_1122", "xsxeri_1122"}
+
+
+@pytest.mark.parametrize("case", [
+    by_l((am, TERMS[i % 3], kind), sum(am) + 1,
+         id=_id(am, TERMS[i % 3], kind))
+    for i, am in enumerate(SPD_CLASSES) for kind in ("wide", "above")])
+def test_each_class_row_pair_is_the_host_in_a_window(case) -> None:
+    am, term, kind = case
+    _row_pair_case("spd", term, kind, am)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("case", [
+    ((3, 3, 3, 3), "mn|ls", "wide"), ((3, 3, 3, 3), "ml|ns", "above"),
+    ((0, 3, 1, 3), "ms|nl", "wide"), ((0, 3, 0, 3), "mn|ls", "above"),
+    ((1, 3, 3, 3), "ml|ns", "wide")],
+    ids=lambda c: _id(*c))
+def test_an_f_class_row_pair_is_the_host_in_a_window(case) -> None:
+    am, term, kind = case
+    _row_pair_case("spf", term, kind, am, vacuous_ok=False)
+
+
+@pytest.mark.parametrize("term", TERMS, ids=("J", "KL", "KS"))
+def test_a_whole_row_pair_pass_is_the_host_at_s_and_p(term) -> None:
+    """Every class of the pass, mirrored, into a full-width window, the host
+    unrestricted: every place of the whole square in its rows has exactly
+    one owner per slot, above the diagonal as below."""
+    rows, cols = ROW_PAIR_WINDOWS["sp"]["wide"]
+    got = sum(_launch("sp", term, _row_pair(c), rows, cols, row_pair=True)
+              for c in _classes("sp", term, (0, cols[1])))
+    _check(got, "sp", term, rows, cols, None, row_pair=True)
+
+
+def test_the_row_pair_slots_are_the_four_centre_forms() -> None:
+    """Skipping the l and s centres moves no add: below the diagonal the
+    row-pair form's two rectangles are the four-centre form's first two,
+    bit for bit -- each place's one owner the same element of the same
+    block, routed by a mirror's roles where the four-centre form writes it
+    across the transpose."""
+    am, term = (0, 1, 1, 2), "ml|ns"
+    rows, cols = WINDOWS["spd"]["below"]
+    (c,) = [c for c in _classes("spd", term, rows) if c.am == am]
+    four = _launch("spd", term, c, rows, cols)
+    two = _launch("spd", term, _row_pair(c), rows, cols, row_pair=True)
+    assert four[:6].any() and np.array_equal(two, four[:6])
+
+
+def test_the_row_pair_form_names_itself_and_its_contract() -> None:
+    k = build_xsxeri_kernel((1, 2, 3, 3), row_pair=True)
+    assert k.name == "rxsxeri_1233" == xsxeri_name((1, 2, 3, 3),
+                                                   row_pair=True)
+    assert tuple(p.name for p in k.params) == PARAMS
+    out = next(p for p in k.params if p.name == OUT)
+    assert out.shape[0].value == N_ROW_PAIR_SLOT == 6
+    adds = [s for s in walk(k.body) if isinstance(s, AtomicAdd)]
+    assert len(adds) == 2 and all(a.dst.array == OUT for a in adds)
+    assert not any(isinstance(s, Raw) for s in walk(k.body))
+    assert all(t.name.startswith("rxsxeri_1233_hc") for t in k.consts)
+    assert build_xsxeri_kernel((0, 1, 0, 1)) != build_xsxeri_kernel(
+        (0, 1, 0, 1), row_pair=True)

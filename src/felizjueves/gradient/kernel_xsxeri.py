@@ -2,12 +2,14 @@
 FelizJueves half): one pass's spherical quartet blocks differentiated by
 their four centres, uncontracted, into a row and column window.
 
-    build_xsxeri_kernel(spec | (la, lb, lc, ld)) -> Kernel  one per class
-    xsxeri_name(am)                              -> `xsxeri_{la}{lb}{lc}{ld}`
+    build_xsxeri_kernel(spec | (la, lb, lc, ld), *, row_pair=False)
+                                                 -> Kernel  one per class
+    xsxeri_name(am, *, row_pair=False)           -> `xsxeri_{la}{lb}{lc}{ld}`,
+                                                    `rxsxeri_...` row pair
     xsxeri_spec(la, lb, lc, ld)                  -> Spec    the d1 key
     task_threads(am)                             -> int     threads per task
     launch_shape(n_task, am, threads=32)         -> (grid, (threads, 1))
-    PARAMS, N_SLOT                               the contract
+    PARAMS, N_SLOT, N_ROW_PAIR_SLOT              the contract
 
 THE CONVENTIONAL MODE'S NUCLEAR GRADIENT (FreeBreakfast's
 `experimental/full_eri_gradient`, LAYOUT A). `kernel_eri.build_scatter_kernel`
@@ -119,6 +121,26 @@ at s and p) and written, times `w`, at the element's places. THE STACK:
 slab. `n_ao` and the offsets count spherical functions, as the pass's.
 THROUGH f (`L_MAX = 3` a shell).
 
+THE ROW-PAIR FORM (`row_pair=True`, `rxsxeri_{la}{lb}{lc}{ld}`,
+FreeBreakfast#3206: that prototype's LAYOUT B). The same tasks' blocks,
+the same thread mapping and frame, into a window of the WHOLE `n_pp x n_pp`
+square with no triangle rule: each element owned under the pair guard
+alone (`m >= n`, `l >= s`; `diag` is not read, and a pair with itself
+needs no other case) adds its derivatives by the centres of the two
+functions its roles name as the target's m and n -- the ROW PAIR's --
+three directions each, 6 values, at its place AS NAMED, `(pidx(m, n),
+pidx(l, s))`, never at a transpose:
+
+    out[3 X + k, r - row0, c - col0] = T^X[r, c, k],  X = m, n
+
+the two rectangles `M^m`, `M^n` back to back, `out[6, n_row, n_col]`. A
+place above the diagonal is written by a task whose roles name its row
+pair first (the mirror of the one below, its m, n and l, s roles
+swapped); the kernel does not know which it is. A derivative whose block
+position is neither the m nor the n role is skipped per row, and so the
+ket's plain expansion when neither role is on the ket: the l and s
+centres are never evaluated. One `AtomicAdd` a write, as above.
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor the host nor
 the interpreter nor `reference/`.
 """
@@ -175,6 +197,7 @@ from felizjueves.spec import Operator, Spec, Target
 
 __all__ = [
     "L_MAX",
+    "N_ROW_PAIR_SLOT",
     "N_SLOT",
     "OUT",
     "PARAMS",
@@ -189,6 +212,7 @@ Am = tuple[int, int, int, int]
 
 L_MAX = 3  # through f, a shell
 N_SLOT = 12  # four slots (m, n, l, s), three directions each
+N_ROW_PAIR_SLOT = 6  # the row-pair form's: two slots (m, n), three each
 OUT = "out"
 ROLE = "task_role"
 _ROLES = "mnls"
@@ -231,9 +255,11 @@ def _class(cls: Spec | Am) -> Am:
     return la, lb, lc, ld
 
 
-def xsxeri_name(cls: Spec | Am) -> str:
-    """The name `build_xsxeri_kernel(cls)` gives its kernel, unbuilt."""
-    return "xsxeri_" + "".join(map(str, _class(cls)))
+def xsxeri_name(cls: Spec | Am, *, row_pair: bool = False) -> str:
+    """The name `build_xsxeri_kernel(cls, row_pair=...)` gives its kernel,
+    unbuilt."""
+    return ("rxsxeri_" if row_pair else "xsxeri_") + "".join(
+        map(str, _class(cls)))
 
 
 def task_threads(cls: Spec | Am) -> int:
@@ -361,13 +387,14 @@ def _nk(x, y) -> Decl:
                                             terms[2]))
 
 
-def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
-                        ) -> Kernel:
-    """The d1 scatter of one full-ERI class (module docstring)."""
+def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None,
+                        row_pair: bool = False) -> Kernel:
+    """The d1 scatter of one full-ERI class (module docstring); with
+    `row_pair`, its row-pair form (THE ROW-PAIR FORM)."""
     la, lb, lc, ld = am = _class(cls)
     lp, lq = la + lb, lc + ld
     L1 = lp + lq + 1
-    kname = name or xsxeri_name(am)
+    kname = name or xsxeri_name(am, row_pair=row_pair)
     hc = _ByHarmonic(kname)
     nsa, nsb, nsc, nsd = (2 * x + 1 for x in am)
     nc, nd = (len(ef.cartesians(x)) for x in (lc, ld))
@@ -408,7 +435,9 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
                                                                 Lit(k)))))
         head.extend(Decl(sel(r, j).name, Scalar.I32,
                          init=_is(Var(f"p{r}"), j)) for j in range(4))
-    head.append(Decl("diag", Scalar.I32, init=Index(ROLE, (task, Lit(4)))))
+    if not row_pair:
+        head.append(Decl("diag", Scalar.I32, init=Index(ROLE, (task,
+                                                                Lit(4)))))
     head.append(Note("q{j}: the slot (0..3 = m, n, l, s) whose role is "
                      "block position j, as named (pidx(m, n) >= pidx(l, s))"))
     for j in range(4):
@@ -416,11 +445,15 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
         q = _add(_add(q, _mul(Lit(2), sel("l", j))), _mul(Lit(3),
                                                            sel("s", j)))
         head.append(Decl(f"q{j}", Scalar.I32, init=q))
+    if not row_pair:
+        head += [
+            Note("dwin: a DIAGONAL WINDOW (row0 == col0, n_row == n_col), "
+                 "whose l and s slots are left"),
+            Decl("dwin", Scalar.I32, init=_mul(
+                _eq(Var("row0"), Var("col0")),
+                _eq(Var("n_row"), Var("n_col")))),
+        ]
     head += [
-        Note("dwin: a DIAGONAL WINDOW (row0 == col0, n_row == n_col), whose "
-             "l and s slots are left"),
-        Decl("dwin", Scalar.I32, init=_mul(_eq(Var("row0"), Var("col0")),
-                                           _eq(Var("n_row"), Var("n_col")))),
         Decl("mu", Scalar.I32, init=_c(Fn.DIV, Var("chunk"), Lit(nsb))),
         Decl("nu", Scalar.I32, init=_sub(Var("chunk"), _mul(Var("mu"),
                                                             Lit(nsb)))),
@@ -472,17 +505,31 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
             return Index(OUT, (_add(_mul(s, Lit(3)), Var("kk")),
                                _sub(r, r0), _sub(c, c0)))
 
-        owns = _mul(_mul(_le(Var("fn"), Var("fm")), _le(Var("fs"),
-                                                         Var("fl"))),
-                    _add(_lt(Var("diag"), Lit(1)), _le(Var("pc"),
-                                                        Var("pr"))))
-        return (
+        pair_guard = _mul(_le(Var("fn"), Var("fm")), _le(Var("fs"),
+                                                          Var("fl")))
+        places = (
             *(Decl(f"f{r}", Scalar.I32, init=f) for r, f in zip(
                 _ROLES, fns, strict=True)),
             Decl("pr", Scalar.I32, init=Index("pidx", (Var("fm"),
                                                         Var("fn")))),
             Decl("pc", Scalar.I32, init=Index("pidx", (Var("fl"),
                                                         Var("fs")))),
+        )
+        if row_pair:
+            pr, pc = Var("pr"), Var("pc")
+            return (
+                *places,
+                Decl("sl", Scalar.I32, init=slot),
+                Note("the row-pair form: the place as named, the m and n "
+                     "slots alone"),
+                If(_mul(_mul(pair_guard, inside(pr, pc)), _lt(Var("sl"),
+                                                             Lit(2))), (
+                    AtomicAdd(at(Var("sl"), pr, pc), value),)),
+            )
+        owns = _mul(pair_guard, _add(_lt(Var("diag"), Lit(1)),
+                                     _le(Var("pc"), Var("pr"))))
+        return (
+            *places,
             Decl("fl_", Scalar.I32, init=_lt(Var("pr"), Var("pc"))),
             Decl("gp", Scalar.I32, init=_mul(Var("fl_"), _sub(Var("pc"),
                                                                Var("pr")))),
@@ -637,24 +684,54 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
                        lambda t: Index(G0_ARRAY, (ef.hermite_index(t),)),
                        "v", "rv"))
 
+    def wanted(first: int, body: tuple[Stmt, ...]) -> tuple[Stmt, ...]:
+        """`body`, in the row-pair form only when the slot of block
+        position `first + sd` is m or n."""
+        if not row_pair:
+            return body
+        q0, q1 = Var(f"q{first}"), Var(f"q{first + 1}")
+        slot = _add(q0, _mul(Var("sd"), _sub(q1, q0)))
+        return (Note("the row-pair form: the m and n centres alone"),
+                If(_lt(slot, Lit(2)), body))
+
     bra_side = For("dd", Lit(0), Lit(6), Lit(1), (
         *_selectors(Var("ea2"), Var("eb2")),
-        Note(f"Ed[p], |p| <= {lp + 1}: the spherical row's derivative by "
-             "the bra centre (sd: A, B) on axis kk"),
-        *ed(),
-        Note(f"Gq[q] = SUM_p Ed[p] R[p + q], |q| <= {lq}"),
-        fold(ED, lp + 1, G_ARRAY, lq, "g"),
-        Note("Vk[cd] = SUM_q (-1)^|q| E^cd_q Gq[q], per Cartesian column"),
-        columns(plain_cell),
-        *to_spherical(Var("sd")),
+        *wanted(0, (
+            Note(f"Ed[p], |p| <= {lp + 1}: the spherical row's derivative "
+                 "by the bra centre (sd: A, B) on axis kk"),
+            *ed(),
+            Note(f"Gq[q] = SUM_p Ed[p] R[p + q], |q| <= {lq}"),
+            fold(ED, lp + 1, G_ARRAY, lq, "g"),
+            Note("Vk[cd] = SUM_q (-1)^|q| E^cd_q Gq[q], per Cartesian "
+                 "column"),
+            columns(plain_cell),
+            *to_spherical(Var("sd")),
+        )),
     ))
     ket_side = For("dd", Lit(0), Lit(6), Lit(1), (
         *_selectors(Var("ec2"), Var("ed2")),
-        Note("Vk[cd]: the rule on the ket's tables over G0, by the ket "
-             "centre (sd: C, D) on axis kk, per Cartesian column"),
-        columns(rule_cell),
-        *to_spherical(_add(Var("sd"), Lit(2))),
+        *wanted(2, (
+            Note("Vk[cd]: the rule on the ket's tables over G0, by the ket "
+                 "centre (sd: C, D) on axis kk, per Cartesian column"),
+            columns(rule_cell),
+            *to_spherical(_add(Var("sd"), Lit(2))),
+        )),
     ))
+    ket_six: tuple[Stmt, ...] = (
+        Note("THE KET'S SIX: the plain row Emn once, G0, then per derivative "
+             "the rule on the ket's columns"),
+        *emn(),
+        Note(f"G0[q] = SUM_p Emn[p] R[p + q], |q| <= {lq + 1}"),
+        fold(EMN, lp, G0_ARRAY, lq + 1, "z"),
+        ket_side,
+    )
+    if row_pair:
+        ket_six = (
+            Note("the row-pair form: the ket's six only when the m or n "
+                 "role is on the ket"),
+            If(_add(_lt(Var("q2"), Lit(2)), _lt(Var("q3"), Lit(2))),
+               ket_six),
+        )
 
     frag_cd = tables_fragment(lc + 1, ld + 1, KET_TABLES)
     ket_body: tuple[Stmt, ...] = (
@@ -678,12 +755,7 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
         Note("THE BRA'S SIX: per derivative, the spherical row's Ed, its fold "
              "with R, the ket's plain columns"),
         bra_side,
-        Note("THE KET'S SIX: the plain row Emn once, G0, then per derivative "
-             "the rule on the ket's columns"),
-        *emn(),
-        Note(f"G0[q] = SUM_p Emn[p] R[p + q], |q| <= {lq + 1}"),
-        fold(EMN, lp, G0_ARRAY, lq + 1, "z"),
-        ket_side,
+        *ket_six,
     )
     frag_ab = tables_fragment(la + 1, lb + 1, ef.AXIS_ARRAYS)
     bra_body: tuple[Stmt, ...] = (
@@ -706,11 +778,16 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
         For(ib.name, Var("b0"), Var("b1"), Lit(1), bra_body),
     )
     item = Var("item")
+    what = ("by the centres of its row pair, uncontracted, the 6 values "
+            "of each owned element AtomicAdd-ed at its place as named in "
+            "the window of the whole square (the row-pair form)"
+            if row_pair else
+            "by its four centres, uncontracted, the 12 values of each owned "
+            "element AtomicAdd-ed at its place and its transpose in the "
+            "window")
     body: tuple[Stmt, ...] = (
         Note(f"d1 SCATTER of the full-ERI class ({la},{lb}|{lc},{ld}): each "
-             "task's whole spherical block differentiated by its four "
-             "centres, uncontracted, the 12 values of each owned element "
-             "AtomicAdd-ed at its place and its transpose in the window "
+             f"task's whole spherical block differentiated {what} "
              "(felizjueves.gradient.kernel_xsxeri)"),
         Note("PRECONDITION: out is zeroed by the caller; this kernel only "
              "adds"),
@@ -723,7 +800,8 @@ def build_xsxeri_kernel(cls: Spec | Am, *, name: str | None = None
                                                          Var("n_task")))),
         If(_lt(Var("chunk"), Lit(nsa * nsb)), per_item),
     )
-    return Kernel(kname, _params(), body, hc.consts())
+    return Kernel(kname, _params(N_ROW_PAIR_SLOT if row_pair else N_SLOT),
+                  body, hc.consts())
 
 
 def _binds(frag, zeta: Expr, pa: str, pb: str, at: Expr,
@@ -735,7 +813,7 @@ def _binds(frag, zeta: Expr, pa: str, pb: str, at: Expr,
     return out
 
 
-def _params() -> tuple[Param, ...]:
+def _params(n_slot: int) -> tuple[Param, ...]:
     ntask, nbr, nkr = Var("n_task"), Var("n_brec"), Var("n_krec")
     nbp, nkp, nao = Var("n_bpair"), Var("n_kpair"), Var("n_ao")
 
@@ -759,7 +837,7 @@ def _params() -> tuple[Param, ...]:
         i32("task_bra", ntask), i32("task_ket", ntask),
         i32(ROLE, ntask, Lit(5)), i32("pidx", nao, nao),
         Param(OUT, Scalar.F64, array=True, intent=Intent.OUT,
-              shape=(Lit(N_SLOT), Var("n_row"), Var("n_col"))),
+              shape=(Lit(n_slot), Var("n_row"), Var("n_col"))),
     )
     assert tuple(p.name for p in out) == PARAMS
     return out

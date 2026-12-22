@@ -5,7 +5,8 @@ functions' centres, uncontracted, in a row and column window.
     spherical_derivatives(basis, *, one_centre, harmonics, absolute=False,
                           am=None)       -> D[4, 3, n, n, n, n]  spherical
     window(basis, term, rows, cols, scale=1.0, *, one_centre, harmonics,
-           absolute=False, am=None)      -> out[12, n_row, n_col]
+           absolute=False, am=None, row_pair=False)
+                                         -> out[12 | 6, n_row, n_col]
     is_diagonal(rows, cols)              -> bool
     xsxeri_arrays(cls, basis)            -> the kernel's additions to a
                                             ScatterClass's launch arrays
@@ -21,6 +22,9 @@ integral there (`(mn|ls)`, `(ml|ns)` or `(ms|nl)`),
 for `X` = m, n, l, s, each the derivative of that one factor (two factors
 when two of the functions coincide are two derivatives). A DIAGONAL WINDOW
 (`rows == cols`) carries the m and n slots alone, the l and s slots zero.
+THE ROW-PAIR FORM (`row_pair=True`, FreeBreakfast#3206's Layout B) is the
+m and n slots alone, `out[6, n_row, n_col]`, at every window: the same
+definition at every place of the square, above the diagonal too.
 Nothing here reads a task, a role, an owner or a shell pair of
 `packed.scatter_classes`: the kernel's staging, its ownership, its
 orientation at a place and at its transpose are checked against the
@@ -112,11 +116,13 @@ def window(basis: Basis, term: str, rows: tuple[int, int],
            cols: tuple[int, int], scale: float = 1.0, *,
            one_centre: OneCentre, harmonics: Harmonics,
            absolute: bool = False, am: Sequence[int] | None = None,
-           D: np.ndarray | None = None) -> np.ndarray:
+           D: np.ndarray | None = None,
+           row_pair: bool = False) -> np.ndarray:
     """`out[3 X + k, r - row0, c - col0]` over the window `rows` x `cols`
     (each `(start, stop)` of packed pairs), from the square (module
-    docstring, THE DEFINITION). `D`, when given, is
-    `spherical_derivatives` of the same arguments, reused."""
+    docstring, THE DEFINITION); with `row_pair`, the m and n slots alone,
+    `out[6, ...]`. `D`, when given, is `spherical_derivatives` of the same
+    arguments, reused."""
     if term not in _ORDER:
         raise ValueError(f"term {term!r} is not one of {tuple(_ORDER)}")
     _, n = n_functions(basis, True)
@@ -130,8 +136,8 @@ def window(basis: Basis, term: str, rows: tuple[int, int],
                                   am=am)
     pm, pn = pair_of(n)
     pos = _ORDER[term]
-    slots = 2 if is_diagonal(rows, cols) else 4
-    out = np.zeros((12, r1 - r0, c1 - c0))
+    slots = 2 if row_pair or is_diagonal(rows, cols) else 4
+    out = np.zeros((6 if row_pair else 12, r1 - r0, c1 - c0))
     f = abs(scale) if absolute else scale
     for r in range(r0, r1):
         for c in range(c0, c1):

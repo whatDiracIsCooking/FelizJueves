@@ -10,8 +10,9 @@ in the interpreter (test/test_kernel_xsxeri.py).
 THE COMPILE. Each unit compiled alone (`-c`) with the kernel tier's flags,
 FAILING on any warning located in the generated unit (#92's filter):
 every staged class `la <= lb`, `lc <= ld` through f (the first of the kind
-in the compile sample, the rest `slow` by `tiers.sample_compiles`). Needs a
-compiler, never a card.
+in the compile sample, the rest `slow` by `tiers.sample_compiles`), in both
+forms: the four-centre one and the row-pair one (`row_pair=True`,
+FreeBreakfast#3206's Layout B). Needs a compiler, never a card.
 """
 
 from __future__ import annotations
@@ -38,8 +39,9 @@ def test_the_classes_are_every_staged_class_through_f() -> None:
 
 def test_no_raw_escape_hatch() -> None:
     for c in [(0, 0, 0, 0), (1, 2, 2, 3), (3, 3, 3, 3)]:
-        k = build_xsxeri_kernel(c)
-        assert not any(isinstance(s, Raw) for s in walk(k.body)), k.name
+        for row_pair in (False, True):
+            k = build_xsxeri_kernel(c, row_pair=row_pair)
+            assert not any(isinstance(s, Raw) for s in walk(k.body)), k.name
 
 
 def _units():
@@ -58,3 +60,17 @@ def test_nvcc_compiles_the_unit(cls, nvcc, tmp_path) -> None:
 def test_hipcc_compiles_the_unit(cls, hipcc, tmp_path) -> None:
     compile_kernel(hipcc, "hip", build_xsxeri_kernel(cls), tmp_path,
                    timeout=300)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("cls", _units())
+def test_nvcc_compiles_the_row_pair_unit(cls, nvcc, tmp_path) -> None:
+    compile_kernel(nvcc, "cuda", build_xsxeri_kernel(cls, row_pair=True),
+                   tmp_path, timeout=300)
+
+
+@pytest.mark.hip
+@pytest.mark.parametrize("cls", _units())
+def test_hipcc_compiles_the_row_pair_unit(cls, hipcc, tmp_path) -> None:
+    compile_kernel(hipcc, "hip", build_xsxeri_kernel(cls, row_pair=True),
+                   tmp_path, timeout=300)

@@ -358,6 +358,12 @@ row; through f. Key `Spec(COULOMB, 1, am, Target.ERI)`, the gather's.
 - **Compiled**: all 100 classes through (ff|ff) by nvcc (13.0, `sm_86`)
   and hipcc (7.2.4, `gfx1200`) (`test_emit_xsxeri.py`); no ladder flag.
 - **Not done:** no card run, no clock, no stack measurement.
+- **Row-pair form `rxsxeri_`** (FreeBreakfast#3206, Layout B;
+  `build_xsxeri_kernel(cls, row_pair=True)`): the m and n slots alone,
+  `out[6, n_row, n_col]`, at each place as named in a window of the whole
+  square, pair guard only, l and s centres skipped. Interpreted through
+  (ff|ff) against the host's `row_pair` window with Layout B's mirrored
+  tasks; nvcc-compiled (13.0, `sm_86`) through (ff|ff), hipcc owed; no card.
 
 **The J gradient at g past #795 (#796)** (`docs/implementation/
 gradient.md`, "Past the one-batch `[p|q]`, several densities, and the ket
