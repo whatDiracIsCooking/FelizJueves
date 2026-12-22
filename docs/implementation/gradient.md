@@ -1866,6 +1866,37 @@ derivatives of every target element.
   is the same before and after (recorded in the PR).
 - **Not done:** any card run, clock or stack measurement.
 
+### The row-pair form (`rxsxeri_`, FreeBreakfast#3206)
+
+`build_xsxeri_kernel(cls, row_pair=True)` emits `rxsxeri_{la}{lb}{lc}{ld}`,
+the prototype's Layout B: the same tasks' blocks, thread mapping and frame,
+into a window of the **whole** `n_pp x n_pp` square, no triangle rule.
+
+- **The output** is two rectangles, `M^m` and `M^n` back to back,
+  `out[6, n_row, n_col]`, `out[3 X + k, r - row0, c - col0]` for `X` = m, n:
+  each element's derivatives by the centres of the two functions its roles
+  name as the target's m and n, written at its place **as named**,
+  `(pidx(m, n), pidx(l, s))`, never at a transpose.
+- **The guard** is the pair rule alone (`m >= n`, `l >= s`); `diag` is not
+  read. A place above the diagonal comes from a task whose roles name its
+  row pair first, the mirror of the one below; the kernel does not know
+  which. A pair with itself needs no other case: one task covers its square.
+- **Only the m and n centres are evaluated**: a derivative whose block
+  position is neither role is skipped per row, and the ket's plain `Emn`
+  and `G0` with it when neither role is on the ket.
+- **Interpreted** (`test/test_kernel_xsxeri.py`), within 16 eps of the
+  host's `row_pair` window, the tasks staged as Layout B stages them (each
+  task with `diag` 0, plus its mirror when its two shell pairs differ):
+  every s, p, d class with L <= 4 in a full-width and a wholly-above window
+  (L = 4 `slow`); (ff|ff) and three mixed f classes (`slow`); whole passes at
+  s, p across the full width; below the diagonal, the two rectangles equal
+  the four-centre form's first two bit for bit.
+- **Compiled** (`test/test_emit_xsxeri.py`): all 100 classes through
+  (ff|ff) by nvcc 13.0 (`sm_86`); hipcc written, owed (no ROCm in the
+  container that ran it).
+- **The four-centre form is unchanged**: FreeBreakfast's emitted
+  `xsxeri_` units regenerate byte for byte.
+
 ## What is not done
 
 - The dipole and quadrupole gradients (`gmu_`, `gquad_`, above), and the
