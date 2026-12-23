@@ -135,13 +135,15 @@ def test_another_key_is_refused() -> None:
 
 def test_hgp_is_legal_at_d1_on_the_df_targets_alone() -> None:
     # ERI3 here, METRIC with gradient.kernel_hgmetric; on Rys both at d1
-    # (gradient.kernel_rgeri3, kernel_rgmetric), J refuses there (d2 on HGP
-    # is hessian.kernel_hgd2eri3's, Rys at d2 refuses).
+    # (gradient.kernel_rgeri3, kernel_rgmetric), as J is
+    # (gradient.kernel_grys) but at d1 alone (d2 on HGP is
+    # hessian.kernel_hgd2eri3's, Rys at d2 refuses).
     Spec(Operator.COULOMB, 1, (1, 0), Target.METRIC, engine=HGP)
     Spec(Operator.COULOMB, 1, (1, 0, 0), Target.ERI3, engine=Engine.RYS)
-    with pytest.raises(ValueError, match="derivative order 1 on target "
+    Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.J, engine=Engine.RYS)
+    with pytest.raises(ValueError, match="derivative order 2 on target "
                                          "j.rys"):
-        Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.J, engine=Engine.RYS)
+        Spec(Operator.COULOMB, 2, (1, 0, 0, 0), Target.J, engine=Engine.RYS)
     Spec(Operator.COULOMB, 2, (1, 0, 0), Target.ERI3, engine=HGP)
     with pytest.raises(ValueError, match="derivative order 2 on target "
                                          "eri3.rys"):
