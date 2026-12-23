@@ -314,13 +314,16 @@ from felizjueves.ir import (
     Stmt,
     Var,
     Weighted,
+    Yukawa,
 )
 from felizjueves.mmd import e_fragment as ef
 from felizjueves.mmd.recurrence import (
+    G_PARAM,
     PQ_PARAMS,
     THETA,
     fundamental_prelude,
     node_name,
+    prelude_of,
     recurrence_body,
     store_targets,
 )
@@ -328,7 +331,7 @@ from felizjueves.plan.dag import BatchDag
 from felizjueves.plan.pipeline import plan
 from felizjueves.plan.schedule import Order, schedule
 from felizjueves.plan.targets import hermite_targets
-from felizjueves.spec import Operator, Spec, Target
+from felizjueves.spec import F12_OPERATORS, Operator, Spec, Target
 
 __all__ = [
     "BRA",
@@ -401,12 +404,42 @@ def eri3_name(cls: Spec | tuple[int, int, int], *,
     head = ("ssperi3_" if spherical_bra else "speri3_" if spherical_aux
             else "peri3_" if packed else "eri3_")
     return (("m" if mixed else "") + ("r" if rolled else "") + head
-            + sep.join(map(str, am)))
+            + sep.join(map(str, am)) + _operator_suffix(cls))
 
 
-def eri3_spec(la: int, lb: int, lP: int) -> Spec:
-    """The class `(la, lb, lP)` as a generation key, `Target.ERI3`."""
-    return Spec(Operator.COULOMB, 0, (la, lb, lP), Target.ERI3)
+def _operator_suffix(cls: object) -> str:
+    """`_yukawa` / `_slater` after an F12 key's name (#815); nothing for
+    Coulomb, whose names are unchanged."""
+    if isinstance(cls, Spec) and cls.operator in F12_OPERATORS:
+        return "_" + cls.operator.value
+    return ""
+
+
+F12_NOTE = (
+    "F12 (#815): the {op} operator at the runtime exponent g (a kernel "
+    "parameter); every [0]^(m) from Ten-no's {fn}, U = g^2 / (4 theta^2) "
+    "(ir.Yukawa, rys/yukawa.py), the recurrence, tables and output "
+    "Coulomb's unchanged")
+
+
+def _kernel(spec: Spec, name: str, params: tuple[Param, ...],
+            body: tuple[Stmt, ...], *rest) -> Kernel:
+    """`Kernel(name, params, body, *rest)`, with an F12 key's `g`
+    parameter appended and its note first (#815); a Coulomb key's
+    kernel exactly as before."""
+    if spec.operator in F12_OPERATORS:
+        op = spec.operator.value
+        params = (*params, Param(G_PARAM, Scalar.F64))
+        body = (Note(F12_NOTE.format(
+            op=op, fn="G_m(T, U)" if op == "yukawa" else "G_(m-1) - G_m")), *body)
+    return Kernel(name, params, body, *rest)
+
+
+def eri3_spec(la: int, lb: int, lP: int,
+              operator: Operator = Operator.COULOMB) -> Spec:
+    """The class `(la, lb, lP)` as a generation key, `Target.ERI3`, of
+    `operator` (Coulomb, or an F12 one, #815)."""
+    return Spec(operator, 0, (la, lb, lP), Target.ERI3)
 
 
 def _spec(cls: Spec | tuple[int, int, int]) -> Spec:
@@ -514,6 +547,10 @@ def _live(body: tuple[Stmt, ...], wanted: set[str]) -> tuple[Stmt, ...]:
             if st.dst not in live:
                 continue
             live |= _reads(st.t)
+        elif isinstance(st, Yukawa):
+            if st.dst not in live:
+                continue
+            live |= _reads(st.t) | _reads(st.u)
         elif not isinstance(st, Note):
             raise TypeError(f"_live takes Decls, Notes and Boys, got "
                             f"{type(st).__name__}")
@@ -578,6 +615,10 @@ def build_eri3_kernel(cls: Spec | tuple[int, int, int], *,
     MIXED-PRECISION FORM), named with an `m` first (`mssperi3_`,
     `mrssperi3_`)."""
     spec = _spec(cls)
+    if spec.operator in F12_OPERATORS and (rolled or mixed):
+        raise ValueError(f"{spec.key()}: the F12 operators (#815) take the "
+                         "square, low-stack, packed and spherical forms; "
+                         "the rolled and mixed-precision ones are Coulomb's")
     if mixed and not spherical_aux:
         raise ValueError("mixed is a form of the spherical kernels: pass "
                          "spherical_aux=True")
@@ -641,8 +682,8 @@ def build_eri3_kernel(cls: Spec | tuple[int, int, int], *,
     for st in inner:
         wanted |= _reads(st.init)
 
-    prelude, fundamental = fundamental_prelude(
-        [m for (r, m) in order if not any(r)])
+    prelude, fundamental = prelude_of(
+        [m for (r, m) in order if not any(r)], spec.operator)
     tower = _live((*prelude, *recurrence_body(dag, order, fundamental)),
                   wanted)
 
@@ -749,7 +790,7 @@ def build_eri3_kernel(cls: Spec | tuple[int, int, int], *,
             Fn.MUL, Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name or eri3_name(spec), _params(), body)
+    return _kernel(spec, name or eri3_name(spec), _params(), body)
 
 
 def _packed_at(c: Expr, q: Expr) -> Index:
@@ -811,7 +852,7 @@ def _packed_kernel(spec: Spec, name: str | None, bra_body: tuple[Stmt, ...],
              "(PACKED_ADDS)"),
         *scatter,
     )
-    return Kernel(name or eri3_name(spec, packed=True), _params(True),
+    return _kernel(spec, name or eri3_name(spec, packed=True), _params(True),
                   _packed_body(spec, False, per_cell))
 
 
@@ -1208,7 +1249,7 @@ def _build_lowstack(spec: Spec, name: str | None,
         body = jmixed.narrow(recurrence_body(dag, order, fundamental),
                              dag.targets, widen_targets=False)
     else:
-        prelude, fundamental = fundamental_prelude(ms)
+        prelude, fundamental = prelude_of(ms, spec.operator)
         body = recurrence_body(dag, order, fundamental)
     tower = store_targets(_live((*prelude, *body),
                                 {node_name((r, 0)) for r in targets}),
@@ -1543,7 +1584,7 @@ def _build_lowstack(spec: Spec, name: str | None,
             body = (Note(ROLLED_NOTE), *body)
         if mixed:
             body = (Note(MIXED_FORM_NOTE), *body)
-        return Kernel(name or eri3_name(spec, packed=True,
+        return _kernel(spec, name or eri3_name(spec, packed=True,
                                         spherical_aux=spherical,
                                         spherical_bra=spherical_bra,
                                         rolled=rolled, mixed=mixed),
@@ -1589,7 +1630,7 @@ def _build_lowstack(spec: Spec, name: str | None,
             Fn.MUL, Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name or eri3_name(spec), _params(), body)
+    return _kernel(spec, name or eri3_name(spec), _params(), body)
 
 
 # ---------------------------------------------------------------------------
@@ -1778,6 +1819,8 @@ def build_warp_eri3_kernel(cls: Spec | tuple[int, int, int], *,
     `slots` overrides `warp_slots(cls)`, the phase's width (1 to
     `WARP_LANES`)."""
     spec = _spec(cls)
+    if spec.operator in F12_OPERATORS:
+        raise ValueError(f"{spec.key()}: the warp form is Coulomb's (#815)")
     la, lb, lP = spec.am
     Lab, L = la + lb, la + lb + lP
     nA, nB = len(ef.cartesians(la)), len(ef.cartesians(lb))

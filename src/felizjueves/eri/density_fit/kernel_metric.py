@@ -149,13 +149,15 @@ from felizjueves.ir import (
     Stmt,
     Var,
     Weighted,
+    Yukawa,
 )
 from felizjueves.mmd import e_fragment as ef
 from felizjueves.mmd.recurrence import (
+    G_PARAM,
     PQ_PARAMS,
     THETA,
-    fundamental_prelude,
     node_name,
+    prelude_of,
     recurrence_body,
     store_targets,
 )
@@ -163,7 +165,7 @@ from felizjueves.plan.dag import BatchDag
 from felizjueves.plan.pipeline import plan
 from felizjueves.plan.schedule import Order, schedule
 from felizjueves.plan.targets import hermite_targets
-from felizjueves.spec import Operator, Spec, Target
+from felizjueves.spec import F12_OPERATORS, Operator, Spec, Target
 
 __all__ = [
     "BRA",
@@ -196,9 +198,40 @@ _DIAGONAL = (
     "(Q|P) are one value")
 
 
-def metric_spec(lP: int, lQ: int) -> Spec:
-    """The aux class `(lP, lQ)` as a generation key, `Target.METRIC`."""
-    return Spec(Operator.COULOMB, 0, (lP, lQ), Target.METRIC)
+def metric_spec(lP: int, lQ: int,
+                operator: Operator = Operator.COULOMB) -> Spec:
+    """The aux class `(lP, lQ)` as a generation key, `Target.METRIC`, of
+    `operator` (Coulomb, or an F12 one, #815)."""
+    return Spec(operator, 0, (lP, lQ), Target.METRIC)
+
+
+def metric_name(cls: Spec | tuple[int, int]) -> str:
+    """`metric_{lP}{lQ}`, with `_yukawa` / `_slater` after an F12 key's
+    (#815); a Coulomb name unchanged."""
+    spec = _spec(cls)
+    lP, lQ = spec.am
+    if spec.operator in F12_OPERATORS:
+        return f"metric_{lP}{lQ}_{spec.operator.value}"
+    return f"metric_{lP}{lQ}"
+
+
+F12_NOTE = (
+    "F12 (#815): the {op} operator at the runtime exponent g (a kernel "
+    "parameter); every [0]^(m) from Ten-no's {fn}, U = g^2 / (4 theta^2) "
+    "(ir.Yukawa, rys/yukawa.py), the recurrence, tables and output "
+    "Coulomb's unchanged")
+
+
+def _kernel(spec: Spec, name: str | None, body: tuple[Stmt, ...]) -> Kernel:
+    """The class's `Kernel`: an F12 key's with `g` appended to the
+    parameters and its note first (#815); a Coulomb key's as before."""
+    params = _params()
+    if spec.operator in F12_OPERATORS:
+        op = spec.operator.value
+        params = (*params, Param(G_PARAM, Scalar.F64))
+        body = (Note(F12_NOTE.format(
+            op=op, fn="G_m(T, U)" if op == "yukawa" else "G_(m-1) - G_m")), *body)
+    return Kernel(name or metric_name(spec), params, body)
 
 
 def _spec(cls: Spec | tuple[int, int]) -> Spec:
@@ -295,6 +328,10 @@ def _live(body: tuple[Stmt, ...], wanted: set[str]) -> tuple[Stmt, ...]:
             if st.dst not in live:
                 continue
             live |= _reads(st.t)
+        elif isinstance(st, Yukawa):
+            if st.dst not in live:
+                continue
+            live |= _reads(st.t) | _reads(st.u)
         elif not isinstance(st, Note):
             raise TypeError(f"_live takes Decls, Notes and Boys, got "
                             f"{type(st).__name__}")
@@ -359,8 +396,8 @@ def build_metric_kernel(cls: Spec | tuple[int, int], *,
     for st in contract:
         wanted |= _reads(st.value)
 
-    prelude, fundamental = fundamental_prelude(
-        [m for (r, m) in order if not any(r)])
+    prelude, fundamental = prelude_of(
+        [m for (r, m) in order if not any(r)], spec.operator)
     tower = _live((*prelude, *recurrence_body(dag, order, fundamental)),
                   wanted)
 
@@ -454,7 +491,7 @@ def build_metric_kernel(cls: Spec | tuple[int, int], *,
             Fn.MUL, Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, pair, Var("n_pair")), per_pair),
     )
-    return Kernel(name or f"metric_{lP}{lQ}", _params(), body)
+    return _kernel(spec, name, body)
 
 
 def _params() -> tuple[Param, ...]:
@@ -549,8 +586,8 @@ def _build_lowstack(spec: Spec, name: str | None) -> Kernel:
     pair, ip, iq = Var(PAIR), Var(BRA), Var(KET)
     targets = live_targets(lP, lQ)
 
-    prelude, fundamental = fundamental_prelude(
-        [m for (r, m) in order if not any(r)])
+    prelude, fundamental = prelude_of(
+        [m for (r, m) in order if not any(r)], spec.operator)
     tower = store_targets(_live((*prelude, *recurrence_body(
         dag, order, fundamental)), {node_name((r, 0)) for r in targets}),
         targets, L, R_ARRAY)
@@ -683,4 +720,4 @@ def _build_lowstack(spec: Spec, name: str | None) -> Kernel:
             Fn.MUL, Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, pair, Var("n_pair")), per_pair),
     )
-    return Kernel(name or f"metric_{lP}{lQ}", _params(), body)
+    return _kernel(spec, name, body)
