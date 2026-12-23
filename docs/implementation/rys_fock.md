@@ -1,4 +1,4 @@
-# Rys quadrature: the fused `F` (`Target.F`), the split `J` and `K` (`Target.J`, `Target.K`) the DF metric (`Target.METRIC`) and the three-center `(mn|P)` (`Target.ERI3`) on `Engine.RYS`
+# Rys quadrature: the fused `F` (`Target.F`), the split `J` and `K` (`Target.J`, `Target.K`), their nuclear gradients, the DF metric (`Target.METRIC`) and the three-center `(mn|P)` (`Target.ERI3`) on `Engine.RYS`
 
 **Status: implemented and interpreted; emitted for both vendors; NOT
 compiled by nvcc or hipcc and NOT run on either card.** The session that
@@ -26,6 +26,11 @@ though not run on a card either. The fifth, **the three-center `(mn|P)`** (`reri
 `kernel_hgp`'s `(mn|P)` skeleton with the same rule and VRR and a
 single-centre ket), "The three-center `(mn|P)` on Rys", is compiled by
 nvcc and hipcc too, and not run on a card.
+The sixth, **the nuclear gradients of `E_J`, `E_K` and the fused `E_2e`**
+(`grj_`, `grk_`, `grf_` units: the HGP gradient kernels `ghj_`, `ghk_`,
+`gf_` with the same rule and VRR), "The nuclear gradients on Rys", is
+interpreted and emitted, NOT compiled by nvcc or hipcc and NOT run on a
+card.
 
 ## What it is
 
@@ -589,3 +594,104 @@ the root loop into the accumulators.
   whole fixture).
 - **Nothing measured**, no `gpu` backend spelling, no screen, nothing above
   `L = 9`, Cartesian only.
+
+## The nuclear gradients on Rys: `J`, `K` and `F` at `derivative_order = 1`
+
+**Status: implemented and interpreted; emitted for both vendors; NOT
+compiled by nvcc or hipcc and NOT run on either card.** The session that
+built it (2026-12-23) had no card and neither device compiler: all 183 cuda
+units through `(dd|dd)` (81 `grj_`, 81 `grk_`, 21 `grf_`) passed clang 18's
+CUDA front end (device side, `-fsyntax-only -Wall -Wextra`, a runtime stub
+for the CUDA keywords and `sqrt` / `exp` / `atomicAdd`) with no diagnostic,
+a proxy and nothing more; the hip units differ in the prologue alone and
+were not put through a HIP front end. **Nothing is measured or scored.**
+
+`gradient/kernel_grys.py` builds three keys, each the HGP gradient key with
+the engine swapped (`kernel_grys.hgp_twin`), legal through
+`spec.GRADIENT_OFF_NATIVE`:
+
+| Key | Unit | The HGP kernel it is a drop-in for |
+|---|---|---|
+| `coulomb/d1/(la,lb\|lc,ld)/b1/j.rys/literal` | `grj_{la}{lb}{lc}{ld}`, one per ORDERED class | `ghj_` (`gradient.md`, "The Coulomb gradient on the HGP recurrence"): `dE_J/dR`, the bra derivative over every ordered quartet |
+| `coulomb/d1/(la,lc\|lb,ld)/b1/k.rys/literal` | `grk_{la}{lc}_{lb}{ld}`, K's Hermite pairing | `ghk_` ("The exchange gradient on HGP"): `dE_K/dR`, `D` symmetric |
+| `coulomb/d1/(la,lb\|lc,ld)/b1/f.rys/literal` | `grf_{la}{lb}{lc}{ld}`, AO order | `gf_` ("The fused Fock gradient on HGP"): `dE_J - 1/2 dE_K`, all four centres, `kernel_f`'s canonical half and derived weights |
+
+**One thing replaced.** Each HGP gradient kernel takes the derivative by
+the Cartesian rule on contracted values: per primitive quartet one VRR to
+Boys order `L + 1` over the union of the raised and lowered classes'
+boundaries, the values summed into weighted families (`2 alpha`, `2 beta`,
+... ride on the primitive, eq 28 being linear in its boundary), one HRR per
+derivative class after the nest, then the deposit. Only the VRR is the
+engine's, so the Rys kernel replaces it alone, through a seam each HGP
+builder now exposes, and every HGP unit's IR is unchanged (198 `ghj_` /
+`ghk_` / `gf_` classes through `L = 5` compared by hash before and after;
+every `ghk_` / `gf_` golden and digest still matches):
+
+| Seam | Contract | The Rys part |
+|---|---|---|
+| `kernel_ghj.build_ghj_kernel(..., values_of=)`, `kernel_gf.build_gf_kernel(..., values_of=)` | `(am, boundary) -> (need, body)`: `body` leaves every boundary value of the primitive quartet in the local the HGP VRR would declare (`vrr_name((e, f, 0))`); `need` the record scalars it reads | `kernel_grys.rys_values`: each value declared zero, the quartet scalars and the rule, the root loop adding `I_x I_y I_z` into it; the HGP kernel's own weighted accumulate reads it unchanged |
+| `kernel_ghk.build_ghk_kernel(..., nest_of=)` | `kernel_hj`'s `Nest`: every boundary value added into the ket-inner sums `acc_name(e, f)` | `kernel_rj.rys_nest` of `ghk`'s VRR class, statement for statement |
+
+**The size of the rule.** A boundary value with `|e| + |f| = M` is, per
+axis, a polynomial of degree `floor(M / 2)` in the node, so `N = M // 2 +
+1` nodes are exact; a gradient's highest value is one order above the
+class, so `N = n_roots(L + 1)` (`kernel_grys.n_roots_of`) and the reach is
+`L <= 8`, `(dd|dd)`, five nodes -- the d0 Rys kernels' own. `grf_`'s union
+of boundaries spans one order above the class on BOTH sides (its
+bra-raised and ket-raised classes), so its tables would carry a corner
+`I(la + lb + 1, lc + ld + 1)` no value reads; `rys.recurrence.root_loop`
+now spells only the 2D entries a boundary reaches and `scalar_needs` /
+`quartet_rule` (`boundary=`) only the scalars those read, and
+`quartet_rule`'s `n_roots=` sizes the rule by the highest value rather than
+the span. For a class's own boundary every entry is reached, so every d0
+Rys unit is byte-identical (all 177 units of `--fock-l 2 --rys`,
+`--hgp-j-l 2 --rys`, `--hgp-k-l 2 --rys`, `--rys-one-e-l`, `--rys-quad-l`,
+`--rys-metric-l`, `--rys-eri3-l` diffed against the parent commit's
+generator, both backends).
+
+**Interpreted runners.** `gradient.interpreted`'s `ghj_class_gradient` /
+`ghj_gradient`, the new `ghk_class_gradient` / `ghk_gradient` (over
+`host.hgp_exchange_launches`) and `gf_run` / `gf_gradient` take
+`engine="hgp" | "rys"`: the same records and launches, the Rys unit built
+and the rule injected (`rys=rys.roots.roots_weights`). `interpreted_runners`
+takes `coulomb="rys"` and `exchange="rys"` (and `exchange="hgp"`, which
+`ghk_` lacked) for `gradient.rhf`'s assembly.
+
+### How it is checked (interpreted)
+
+`test/test_kernel_grys.py`, on the HGP gradient tests' own bases, records
+and witnesses (it imports their helpers), every class through `(dd|dd)`,
+`slow` above `L + 1 = 4`. Measured 2026-12-23, interpreted, no card:
+
+| Check | Worst | Gate |
+|---|---|---|
+| the IR outside the innermost primitive loop `==` the HGP twin's (opening `Note` aside), one `Rys` of `n_roots(L + 1)` nodes, no `Boys`; nine classes over the three families | equal | equal |
+| `grj_`, every ordered class with each `l <= 2` summed per unordered group (36 groups), against `host.coulomb_gradient` restricted to it | 3.6e-15 of the per-shell scale | `1e-12` (test_kernel_ghj.py's) |
+| `grk_`, every K class of the s, p pair and the d classes of the `spd` basis, against `host.exchange_gradient`; three classes on a mixed-degree basis | 4.4 eps of the `absolute=True` twin | 16 eps (test_kernel_ghk.py's) |
+| `grf_`, all 21 ladder classes as launched and transposed, one quartet on four atoms, against `eri.eri`'s derivative integrals contracted with the derived weights | 1.0e-15 of the absolute twin | `1e-13` (test_kernel_gf.py's) |
+| each family against its HGP twin on the same launches, per class | 1.4e-14 of the twin's `max\|G\|` (`grk_`; `grj_` 5.8e-15, `grf_` 1.2e-14) | `1e-13` |
+| `grf_` whole synthetic bases (s, p, d on the second atom; `a = b`, `c = d`, `P = Q` all met) against `coulomb - 1/2 exchange` | 2.1e-15 of `max\|G\|`, net force 9.4e-16 | `1e-13` / `1e-12` |
+| H₂O/STO-3G and H₂O/STO-3G plus a d primitive: the Coulomb and exchange terms through `interpreted_runners(coulomb="rys", exchange="rys")` against PySCF's `grad:j` / `grad:k`; `grf_` against `grad:j + grad:k` | J 8.4e-15, K 4.2e-15, F 2.0e-14 absolute | `1e-10` absolute (#565's) |
+| a wrong `grf_` weight (`kernel_f`'s in-order count) | fails | excess `> 1e-3` |
+| a Rys unit run without `rys=` | `InterpError` | raises |
+
+Emission (`test/test_emit_grad_rys.py`): `python -m felizjueves.emit
+--grad-rys-l [LMAX]` (1 bare: 16 `grj_` + 16 `grk_` + 6 `grf_` = 38 units;
+0..2; above it a 2; never in the bare default nor in `KERNEL_GEN_CMD`), the
+three `(ss|ss)` units as text goldens per backend
+(`test/golden/{cuda,hip}/{grj_0000,grk_00_00,grf_0000}`) and the other 180
+per backend pinned by digest in `test/golden/grys_digests.json` (`slow`
+above `L + 1 = 4`). The nvcc / hipcc compile cases cover the bare ladder
+and have **not run**.
+
+### What is not done
+
+- **No vendor compile and nothing on a card**: `test_emit_grad_rys.py`'s
+  compile cases, then a device test (the HGP gradients' own have not run on
+  a card either: `ghj_` is not emitted at all, `ghk_` and `gf_` are
+  compiled only).
+- **Nothing measured**: no stack, register or clock reading; no low-stack
+  form (the HGP twins have none); no screen (theirs' reason); nothing
+  above `(dd|dd)` (`rys.roots.N_MAX = 5`).
+- No Rys `F` gradient in `gradient.rhf`'s runners (the fused term is not
+  one of `Runners`' terms, as for `gf_`), and no Rys Hessian.

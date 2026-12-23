@@ -303,7 +303,7 @@ beside the lever `rinv`, `V`'s per-nucleus operator term as a matrix
 (``nuclear/d1/(2,1)/b1/v/rinv``). `DQ` at d1 is the ket
 pre-contraction differentiated on each of the ket's two centres
 (`hessian.kernel_hdq`), which only the Hessian reads. Unbatched, for each
-target's d0 reason. NINE OFF-NATIVE PAIRS ARE LEGAL AT d1
+target's d0 reason. TWELVE OFF-NATIVE PAIRS ARE LEGAL AT d1
 (`GRADIENT_OFF_NATIVE`): `J` on `Engine.HGP`, the Coulomb energy's bra
 derivative over every ordered quartet of the class on the Head-Gordon-Pople
 recurrence (`gradient.kernel_ghj`), `am` the d0 HGP J class `(la, lb | lc,
@@ -333,7 +333,13 @@ tables), ``quadrupole/d1/(2,1)/b1/quadrupole.hgp/literal``.
 `F` at d1 is the fused Fock build's two-electron energy
 gradient, `dE_J - 1/2 dE_K`, its `am` the AO order as at d0, on F's
 native HGP engine (`gradient.kernel_gf`):
-``coulomb/d1/(1,0|0,0)/b1/f/literal``.
+``coulomb/d1/(1,0|0,0)/b1/f/literal``. `J`, `K` and `F` at d1 are legal on
+`Engine.RYS` too (`GRADIENT_OFF_NATIVE`; `gradient.kernel_grys`, `grj_`,
+`grk_`, `grf_`): the HGP gradient kernels of the same class with the
+primitive quartet's VRR replaced by the Rys rule and 2D VRR, through
+`(dd|dd)` (`L + 1 <= 9`, five nodes), keyed
+``coulomb/d1/(1,0|0,0)/b1/j.rys/literal``, ``.../k.rys/...`` (K's Hermite
+pairing) and ``.../f.rys/...``.
 
 AN EXCHANGE DERIVATIVE MATRIX IS A K CLASS AT d1 THAT WRITES A MATRIX
 (#689). The RHF Hessian's CPHF right-hand side needs, per perturbation
@@ -841,7 +847,9 @@ _D1_ONLY_REFUSAL = (
 # `METRIC` on HGP, the DF metric's (`gradient.kernel_hgmetric`), and
 # `DIPOLE` on HGP, the dipole's about a fixed origin on `hmu_`'s route
 # (`gradient.kernel_hgmu`), and `QUADRUPOLE` on HGP, the raw second
-# moments' on `hquad_`'s (`gradient.kernel_hgquad`).
+# moments' on `hquad_`'s (`gradient.kernel_hgquad`). And `J`, `K` and `F`
+# on Rys: the HGP J, K and fused F gradients with the primitive quartet's
+# VRR replaced by the Rys rule and 2D VRR (`gradient.kernel_grys`).
 # MMD `J` at d1 stays refused: its gradient is `JAB`'s, through the J chain.
 GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.K, Engine.HGP),
@@ -851,13 +859,16 @@ GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.ERI3, Engine.HGP),
                                  (Target.METRIC, Engine.HGP),
                                  (Target.DIPOLE, Engine.HGP),
-                                 (Target.QUADRUPOLE, Engine.HGP)))
+                                 (Target.QUADRUPOLE, Engine.HGP),
+                                 (Target.J, Engine.RYS),
+                                 (Target.K, Engine.RYS),
+                                 (Target.F, Engine.RYS)))
 
 _GRADIENT_REFUSAL = (
     "a first derivative is built for S, T, V, DIPOLE, QUADRUPOLE, JAB, JX, "
     "K, KX1, KXC, METRIC, ERI3, ERI and DQ on "
-    "the MMD engine, and for F, J, K, T, S, V, ERI3, METRIC, DIPOLE and "
-    "QUADRUPOLE on the HGP engine "
+    "the MMD engine, for F, J, K, T, S, V, ERI3, METRIC, DIPOLE and "
+    "QUADRUPOLE on the HGP engine, and for F, J and K on the Rys engine "
     "(felizjueves.gradient, "
     "felizjueves.hessian); this target's gradient is a follow-up"
 )

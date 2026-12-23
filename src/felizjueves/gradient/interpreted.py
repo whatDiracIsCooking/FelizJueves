@@ -4,11 +4,13 @@
     g1e_gradient(target, basis, nuclei, M, *, boys)      gs_ / gt_ / gv_
     gjab_gradient(basis, nuclei, D, *, boys)             [p|q]@L+1 -> gjab_
     gk_gradient(basis, nuclei, D, *, boys, lanes=)       gk_
-    ghj_gradient(basis, nuclei, D, *, boys, threads=)    ghj_ (HGP J)
+    ghj_gradient(basis, nuclei, D, *, boys, threads=, engine=)  ghj_ / grj_
     ghj_class_gradient(basis, nuclei, D, cls, *, boys)   one ordered class
+    ghk_gradient(basis, nuclei, D, *, boys, threads=, engine=)  ghk_ / grk_
+    ghk_class_gradient(basis, nuclei, D, am, *, boys)    one K class
     gf_launches(basis, nuclei)                           the fused F's stream
     gf_pair(basis, atoms, a, b) / gf_run(am, diag, ...)  one record / launch
-    gf_gradient(basis, nuclei, D, *, boys, threads=)     gf_, dE_J - 1/2 dE_K
+    gf_gradient(basis, nuclei, D, *, boys, threads=, engine=)  gf_ / grf_
 
 Every term of the RHF gradient from the GENERATED kernels, with no compiler
 and no card: one launch per class into one zeroed `G` (the kernels'
@@ -35,6 +37,15 @@ arrays packed as `test/grad_driver.py` packs them for a card:
   `kernel_f.pack`, one launch per pair of contraction degrees (a packed
   side is degree-uniform) -- plus each bra pair's exponents and atoms.
   `interpreted_runners(coulomb="hgp")` runs it in place of the J chain.
+- `ghk_{la}{lc}_{lb}{ld}`, the exchange term on the HGP recurrence: every
+  K class the basis's `l`s reach, `gradient.host.hgp_exchange_launches`'
+  records; `interpreted_runners(exchange="hgp")` runs it in place of `gk_`.
+- THE RYS TWINS (`gradient.kernel_grys`): `engine="rys"` on the J, K and F
+  runners builds `grj_`, `grk_`, `grf_` in place of `ghj_`, `ghk_`, `gf_`
+  on the SAME records and launches (a Rys unit is a drop-in), and injects
+  the Rys rule (`rys=`, `rys.roots.roots_weights`, the rule the device's
+  `fj_rys<N>` is bitwise; test/test_rys_roots.py);
+  `interpreted_runners(coulomb="rys", exchange="rys")` runs both.
 - `gf_{la}{lb}{lc}{ld}`, THE FUSED TWO-ELECTRON TERM (`gradient.kernel_gf`):
   not one of `Runners`' terms but their sum, `dE_J - 1/2 dE_K`, in one
   kernel per F class. `gf_launches` is its stream, built here from the
@@ -66,9 +77,12 @@ from felizjueves.eri.hjk.walk_hjk import pair_record
 from felizjueves.eri.j_coulomb.drive import KernelJP
 from felizjueves.gradient import host
 from felizjueves.gradient import kernel_gf as GF
+from felizjueves.gradient import kernel_grys as GR
 from felizjueves.gradient.kernel_g1e import build_g1e_kernel, launch_shape
 from felizjueves.gradient.kernel_ghj import build_ghj_kernel
 from felizjueves.gradient.kernel_ghj import launch_shape as ghj_launch_shape
+from felizjueves.gradient.kernel_ghk import build_ghk_kernel
+from felizjueves.gradient.kernel_ghk import launch_shape as ghk_launch_shape
 from felizjueves.gradient.kernel_gjab import build_gjab_kernel, n_p1
 from felizjueves.gradient.kernel_gk import build_gk_kernel
 from felizjueves.gradient.kernel_gk import launch_shape as gk_launch_shape
@@ -77,6 +91,7 @@ from felizjueves.ir import Kernel, Scalar
 from felizjueves.ir.interp import Interpreter, Launch
 from felizjueves.mmd.hermite import hermite_order
 from felizjueves.one_electron.potential import Nucleus
+from felizjueves.rys.roots import roots_weights
 from felizjueves.spec import Target
 
 Boys = Callable[[int, float], float]
@@ -98,14 +113,36 @@ def _gk(am: tuple[int, int, int, int]) -> Kernel:
     return build_gk_kernel(am)
 
 
-@cache
-def _ghj(am: tuple[int, int, int, int]) -> Kernel:
-    return build_ghj_kernel(am)
+ENGINES = ("hgp", "rys")  # the engines of ghj_ / ghk_ / gf_ and their twins
+
+
+def _engine(engine: str) -> str:
+    if engine not in ENGINES:
+        raise ValueError(f"engine = {engine!r} is not one of {ENGINES}")
+    return engine
 
 
 @cache
-def _gf(am: tuple[int, int, int, int]) -> Kernel:
-    return GF.build_gf_kernel(am)
+def _ghj(am: tuple[int, int, int, int], engine: str = "hgp") -> Kernel:
+    return (build_ghj_kernel(am) if _engine(engine) == "hgp"
+            else GR.build_grj_kernel(am))
+
+
+@cache
+def _ghk(am: tuple[int, int, int, int], engine: str = "hgp") -> Kernel:
+    return (build_ghk_kernel(am) if _engine(engine) == "hgp"
+            else GR.build_grk_kernel(am))
+
+
+@cache
+def _gf(am: tuple[int, int, int, int], engine: str = "hgp") -> Kernel:
+    return (GF.build_gf_kernel(am) if _engine(engine) == "hgp"
+            else GR.build_grf_kernel(am))
+
+
+def _rule(engine: str):
+    """The Rys rule the interpreter injects (`rys=`), on the Rys engine."""
+    return roots_weights if _engine(engine) == "rys" else None
 
 
 def _pair_classes(basis: Basis) -> list[tuple[int, int]]:
@@ -220,15 +257,16 @@ def _ordered_pairs(basis: Basis, la: int, lb: int) -> dict[int, list]:
 
 def ghj_class_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix,
                        cls: tuple[int, int, int, int], *, boys: Boys,
-                       threads: int = 4, G: np.ndarray | None = None
-                       ) -> np.ndarray:
+                       threads: int = 4, G: np.ndarray | None = None,
+                       engine: str = "hgp") -> np.ndarray:
     """One ordered class's `ghj_` launches over every ordered quartet of
-    it, added into `G` (zeroed when not given)."""
+    it, added into `G` (zeroed when not given); `engine="rys"` runs its Rys
+    twin `grj_` (`gradient.kernel_grys`) on the same records."""
     G = _zero(nuclei) if G is None else G
     Dx = np.asarray(D, dtype=np.float64)
     sh = basis.shells
     atom = host.shell_atoms(basis, nuclei)
-    kern = _ghj(tuple(cls))
+    kern = _ghj(tuple(cls), engine)
     la, lb, lc, ld = cls
     for bra in _ordered_pairs(basis, la, lb).values():
         for ket in _ordered_pairs(basis, lc, ld).values():
@@ -247,7 +285,7 @@ def ghj_class_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix,
                                      dtype=np.int32)}
             grid, block = ghj_launch_shape(pb.n, threads)
             G = Interpreter(kern, launch=Launch(grid, block, threads),
-                            boys=boys).run(
+                            boys=boys, rys=_rule(engine)).run(
                 n_bra=pb.n, n_ket=pk.n, k_ab=pb.degree, k_cd=pk.degree,
                 n_ao=basis.n_ao, n_atom=len(nuclei), D=Dx, G=G,
                 **{p.name: arrs[p.name] for p in kern.params
@@ -256,14 +294,56 @@ def ghj_class_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix,
 
 
 def ghj_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix, *,
-                 boys: Boys, threads: int = 4) -> np.ndarray:
-    """`dE_J/dR` on the HGP recurrence: every ordered class's `ghj_` unit
-    over every ordered quartet of it (module docstring)."""
+                 boys: Boys, threads: int = 4, engine: str = "hgp"
+                 ) -> np.ndarray:
+    """`dE_J/dR` on the HGP recurrence (or, `engine="rys"`, on Rys
+    quadrature): every ordered class's `ghj_` / `grj_` unit over every
+    ordered quartet of it (module docstring)."""
     G = _zero(nuclei)
     ls = sorted({s.l for s in basis.shells})
     for cls in product(ls, repeat=4):
         G = ghj_class_gradient(basis, nuclei, D, cls, boys=boys,
-                               threads=threads, G=G)
+                               threads=threads, G=G, engine=engine)
+    return G
+
+
+_HK_INTS = ("bra_ao", "bra_atom", "ket_ao")
+
+
+def ghk_class_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix,
+                       am: tuple[int, int, int, int], *, boys: Boys,
+                       threads: int = 4, G: np.ndarray | None = None,
+                       engine: str = "hgp") -> np.ndarray:
+    """One K class's `ghk_` launches (`host.hgp_exchange_launches`, every
+    quartet of `host.class_quartets(am)` once), added into `G` (zeroed when
+    not given); `engine="rys"` runs `grk_` on the same records."""
+    G = _zero(nuclei) if G is None else np.asarray(G, dtype=np.float64)
+    kern = _ghk(tuple(am), engine)
+    names = {p.name for p in kern.params if p.array}
+    Dx = np.asarray(D, dtype=np.float64)
+    for la in host.hgp_exchange_launches(basis, nuclei, tuple(am)):
+        arrs = {n: np.asarray(la[n], dtype=np.int32 if n in _HK_INTS
+                              else np.float64)
+                for n in names if n in la}
+        grid, block = ghk_launch_shape(la["n_bra"], threads)
+        G = Interpreter(kern, launch=Launch(grid, block, threads),
+                        boys=boys, rys=_rule(engine)).run(
+            n_bra=la["n_bra"], n_ket=la["n_ket"], k_ab=la["k_ab"],
+            k_cd=la["k_cd"], n_ao=basis.n_ao, n_atom=len(nuclei), M=Dx,
+            G=G, **arrs)["G"]
+    return G
+
+
+def ghk_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix, *,
+                 boys: Boys, threads: int = 4, engine: str = "hgp"
+                 ) -> np.ndarray:
+    """`dE_K/dR`, `E_K = 1/2 SUM D_ab D_cd (ac|bd)` (`D` symmetric), on the
+    HGP recurrence or Rys quadrature: every K class's `ghk_` / `grk_`."""
+    G = _zero(nuclei)
+    ls = sorted({s.l for s in basis.shells})
+    for am in product(ls, repeat=4):
+        G = ghk_class_gradient(basis, nuclei, D, am, boys=boys,
+                               threads=threads, G=G, engine=engine)
     return G
 
 
@@ -313,11 +393,12 @@ def gf_launches(basis: Basis, nuclei: Sequence[Nucleus]
 def gf_run(am: tuple[int, int, int, int], diag: int, bra: GF.Packed,
            ket: GF.Packed, n_atom: int, D: np.ndarray, G: np.ndarray, *,
            boys: Boys, threads: int = 4,
-           kernel: Kernel | None = None) -> np.ndarray:
+           kernel: Kernel | None = None, engine: str = "hgp") -> np.ndarray:
     """One `gf_` launch of class `am` over packed sides `bra` and `ket`,
     `G` (`n_atom x 3`) carried in and returned; `kernel` replaces the
-    class's built one (a test's mutation)."""
-    kern = _gf(tuple(am)) if kernel is None else kernel
+    class's built one (a test's mutation); `engine="rys"` builds `grf_`
+    and injects the Rys rule."""
+    kern = _gf(tuple(am), engine) if kernel is None else kernel
     arrs = {"n_bra": bra.n, "n_ket": ket.n, "k_ab": bra.degree,
             "k_cd": ket.degree, "n_atom": n_atom, "n_ao": D.shape[0],
             "diag": diag, "bra_prim": bra.prim, "AB": bra.sep,
@@ -333,13 +414,15 @@ def gf_run(am: tuple[int, int, int, int], diag: int, bra: GF.Packed,
         args[p.name] = v
     grid, block = GF.launch_shape(bra.n, threads)
     return Interpreter(kern, launch=Launch(grid, block, 1),
-                       boys=boys).run(**args)["G"]
+                       boys=boys, rys=_rule(engine)).run(**args)["G"]
 
 
 def gf_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix, *,
-                boys: Boys, threads: int = 4) -> np.ndarray:
-    """`dE_J/dR - 1/2 dE_K/dR` from the fused `gf_` kernels, every launch
-    of `gf_launches` into one zeroed `G`."""
+                boys: Boys, threads: int = 4, engine: str = "hgp"
+                ) -> np.ndarray:
+    """`dE_J/dR - 1/2 dE_K/dR` from the fused `gf_` kernels (or, on
+    `engine="rys"`, `grf_`), every launch of `gf_launches` into one zeroed
+    `G`."""
     G = _zero(nuclei)
     Dx = np.asarray(D, dtype=np.float64)
     if Dx.shape != (basis.n_ao, basis.n_ao) or not np.array_equal(Dx, Dx.T):
@@ -347,27 +430,44 @@ def gf_gradient(basis: Basis, nuclei: Sequence[Nucleus], D: Matrix, *,
                          "matrix (the derived weights assume D_ab = D_ba)")
     for am, diag, pb, pk in gf_launches(basis, nuclei):
         G = gf_run(am, diag, pb, pk, len(nuclei), Dx, G, boys=boys,
-                   threads=threads)
+                   threads=threads, engine=engine)
     return G
 
 
 def interpreted_runners(*, boys: Boys, lanes: int = 4,
-                        coulomb: str = "mmd") -> Runners:
+                        coulomb: str = "mmd", exchange: str = "mmd"
+                        ) -> Runners:
     """Every electronic term of `gradient.rhf` from the interpreted kernels
     (module docstring); `coulomb` picks the Coulomb term's engine, `"mmd"`
-    (the J chain, `gjab_`) or `"hgp"` (`ghj_`)."""
-    if coulomb not in ("mmd", "hgp"):
-        raise ValueError(f"coulomb = {coulomb!r} is not 'mmd' or 'hgp'")
-    jterm = gjab_gradient if coulomb == "mmd" else ghj_gradient
+    (the J chain, `gjab_`), `"hgp"` (`ghj_`) or `"rys"` (`grj_`), and
+    `exchange` the exchange term's, `"mmd"` (`gk_`), `"hgp"` (`ghk_`) or
+    `"rys"` (`grk_`)."""
+    if coulomb not in ("mmd", *ENGINES):
+        raise ValueError(f"coulomb = {coulomb!r} is not 'mmd', 'hgp' or "
+                         "'rys'")
+    if exchange not in ("mmd", *ENGINES):
+        raise ValueError(f"exchange = {exchange!r} is not 'mmd', 'hgp' or "
+                         "'rys'")
+    if coulomb == "mmd":
+        jterm = gjab_gradient
+    else:
+        def jterm(b, n, M, *, boys: Boys = boys) -> np.ndarray:
+            return ghj_gradient(b, n, M, boys=boys, engine=coulomb)
+    if exchange == "mmd":
+        def kterm(b, n, M) -> np.ndarray:
+            return gk_gradient(b, n, M, boys=boys, lanes=lanes)
+    else:
+        def kterm(b, n, M) -> np.ndarray:
+            return ghk_gradient(b, n, M, boys=boys, engine=exchange)
     return Runners(
         overlap=lambda b, n, M: g1e_gradient(Target.S, b, n, M, boys=boys),
         kinetic=lambda b, n, M: g1e_gradient(Target.T, b, n, M, boys=boys),
         potential=lambda b, n, M: g1e_gradient(Target.V, b, n, M, boys=boys),
         coulomb=lambda b, n, M: jterm(b, n, M, boys=boys),
-        exchange=lambda b, n, M: gk_gradient(b, n, M, boys=boys,
-                                             lanes=lanes))
+        exchange=kterm)
 
 
 __all__ = ["g1e_gradient", "gf_gradient", "gf_launches", "gf_pair", "gf_run",
-           "ghj_class_gradient", "ghj_gradient",
+           "ghj_class_gradient", "ghj_gradient", "ghk_class_gradient",
+           "ghk_gradient",
            "gjab_gradient", "gk_gradient", "interpreted_runners"]

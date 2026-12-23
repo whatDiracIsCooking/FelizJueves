@@ -166,6 +166,7 @@
    "gradient.kernel_gk",
    "gradient.kernel_gmetric",
    "gradient.kernel_gmu",
+   "gradient.kernel_grys",
    "gradient.kernel_hgeri3",
    "gradient.kernel_hgmetric",
    "gradient.kernel_hgmu",
@@ -1967,6 +1968,7 @@
    "gradient.kernel_gk",
    "gradient.kernel_gmetric",
    "gradient.kernel_gmu",
+   "gradient.kernel_grys",
    "gradient.kernel_hgeri3",
    "gradient.kernel_hgmetric",
    "gradient.kernel_hgmu",
@@ -1984,6 +1986,7 @@
    "ir.passes",
    "mmd.hermite",
    "one_electron.potential",
+   "rys.roots",
    "spec"
   ],
   "gradient.kernel_g1e": [
@@ -2180,6 +2183,26 @@
    "gradient.kernel_g1e",
    "ir",
    "mmd.e_fragment",
+   "spec"
+  ],
+  "gradient.kernel_grys": [
+   "eri.hjk.kernel_hj",
+   "eri.hjk.kernel_rj",
+   "gradient.kernel_gf",
+   "gradient.kernel_ghj",
+   "gradient.kernel_ghk",
+   "hgp",
+   "hgp.cost",
+   "hgp.etr",
+   "hgp.hrr",
+   "hgp.orbits",
+   "hgp.recurrence",
+   "hgp.vrr",
+   "ir",
+   "rys",
+   "rys.exact",
+   "rys.recurrence",
+   "rys.roots",
    "spec"
   ],
   "gradient.kernel_hgeri3": [
@@ -3277,6 +3300,7 @@
    "gradient.kernel_gk",
    "gradient.kernel_gmetric",
    "gradient.kernel_gmu",
+   "gradient.kernel_grys",
    "gradient.kernel_hgeri3",
    "gradient.kernel_hgmetric",
    "gradient.kernel_hgmu",

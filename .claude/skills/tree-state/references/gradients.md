@@ -766,3 +766,16 @@ H₂O/STO-3G plus a d primitive and H₂O/6-31G against PySCF's `grad:j`
 within `1e-10` absolute (raised `L + 1 > 4` and the whole cases `slow`).
 **Not emitted** (no ladder flag, no golden), **not compiled**, **not on
 a card**, not measured.
+**`dE_J/dR`, `dE_K/dR` and the fused `dE_2e/dR` on Rys quadrature:
+interpreted and emitted, not compiled by a vendor compiler, not on a card**
+(`rys_fock.md`, "The nuclear gradients on Rys"; `gradient.md`, "The J, K
+and F gradients on Rys"): `grj_`, `grk_`, `grf_` from
+`gradient/kernel_grys.py`, the `ghj_` / `ghk_` / `gf_` units above with the
+Rys rule and 2D VRR in place of the HGP VRR (keys `.../j.rys/...`,
+`.../k.rys/...`, `.../f.rys/...` at d1, `spec.GRADIENT_OFF_NATIVE`; through
+`(dd|dd)`). The HGP builders gained the seams (`values_of=`, `nest_of=`)
+with their output unchanged, and `gradient.interpreted` gained
+`ghk_class_gradient` / `ghk_gradient` and `engine="rys"` on the J, K and F
+runners (`interpreted_runners(coulomb=, exchange=)` take `"rys"`; `exchange`
+takes `"hgp"` too). The family's entry, with what each was held to, is in
+`rys-and-boys.md`.

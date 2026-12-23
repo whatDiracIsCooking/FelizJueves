@@ -88,6 +88,42 @@ run on a card** (`rys_fock.md`, "The three-center `(mn|P)` on Rys";
 `rys.recurrence`'s rule and root loop (a new `ket_centred=` option, every
 other Rys golden byte-identical). Its 22 units and runner programs are
 compiled by nvcc and hipcc, each carrying `fj_rys<N>`.
+**The nuclear gradients of `E_J`, `E_K` and the fused `E_2e` on Rys,
+interpreted and emitted, NOT compiled by nvcc / hipcc and NOT run on a
+card** (`rys_fock.md`, "The nuclear gradients on Rys"; 2026-12-23):
+`Target.J`, `K` and `F` at d1 on `Engine.RYS` (`spec.GRADIENT_OFF_NATIVE`,
+slots `j.rys` / `k.rys` / `f.rys` at d1, no lever, d2 refused),
+`gradient/kernel_grys.py`'s `grj_{la}{lb}{lc}{ld}` (every ordered class),
+`grk_{la}{lc}_{lb}{ld}` (K's Hermite pairing), `grf_{la}{lb}{lc}{ld}` (AO
+order): the HGP gradient kernels `ghj_` / `ghk_` / `gf_` with the primitive
+quartet's VRR replaced by the Rys rule and 2D VRR, through seams those
+builders now expose (`values_of=` on `build_ghj_kernel` /
+`build_gf_kernel`, `nest_of=` on `build_ghk_kernel`, its Rys part
+`kernel_rj.rys_nest`); every HGP unit's IR unchanged (198 classes hashed
+before and after, every `ghk_` / `gf_` golden and digest). The rule is
+`n_roots(L + 1)` (`quartet_rule`'s new `n_roots=`), reach `(dd|dd)`;
+`rys.recurrence.root_loop` now spells only the 2D entries a boundary
+reaches (and `scalar_needs` / `quartet_rule`'s `boundary=` only the scalars
+those read), which leaves every d0 Rys unit byte-identical (177 units per
+backend diffed against the parent commit) and removes `grf_`'s unread
+corner. Interpreted (`test_kernel_grys.py`, `L + 1 > 4` `slow`), every
+class through `(dd|dd)`: the IR outside the innermost primitive loop `==`
+the HGP twin's; `grj_` per group against `host.coulomb_gradient` 3.6e-15
+of the per-shell scale (gate 1e-12), `grk_` against
+`host.exchange_gradient` 4.4 eps of the absolute twin (gate 16 eps),
+`grf_` against `eri.eri`'s derivative integrals 1.0e-15 (gate 1e-13); each
+against its HGP twin within 1.4e-14 of `max|G|` (gate 1e-13); whole
+synthetic `grf_` bases 2.1e-15; H₂O/STO-3G (and plus a d, `slow`) against
+PySCF's `grad:j`, `grad:k` and their sum, worst 2.0e-14 absolute (gate
+1e-10). `gradient.interpreted`'s J / K / F runners take `engine="rys"`,
+`interpreted_runners` `coulomb="rys"`, `exchange="hgp" | "rys"`. Ladder
+`python -m felizjueves.emit --grad-rys-l [LMAX]` (1 bare: 38 units, 0..2),
+never in the bare default nor in `KERNEL_GEN_CMD`; 3 goldens per backend
+plus 180 digests (`test_emit_grad_rys.py`, `grys_digests.json`). All 183
+cuda units passed clang 18's CUDA front end (a proxy, `-Wall -Wextra`, no
+diagnostic); the nvcc / hipcc compile cases (the bare ladder) are written
+and have not run. Registry `rys`/`j|k|f`/d1, L 0..8 interpreted, compile
+at L 0..4 (cost modelled). Nothing measured.
 **The device Boys is one template, `fj_boys<M>`** (#301; `emit/_c.py`'s
 `BOYS_DEVICE`, every unit with a fundamental): every order `F_0..F_M` of one
 `T` from one `exp(−T)`, the Kummer series at `M` and the downward recurrence

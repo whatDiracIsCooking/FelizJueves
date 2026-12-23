@@ -96,7 +96,7 @@ nor the interpreter nor `reference/` (test/test_layering.py, rule
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from types import MappingProxyType
 
 from felizjueves.eri.fock.kernel_f import MAX_PRIM_PAIRS, REC
@@ -152,9 +152,11 @@ __all__ = [
     "AB_EX",
     "G_OUT",
     "ROLES",
+    "ValuesOf",
     "build_ghj_kernel",
     "ghj_name",
     "ghj_spec",
+    "hgp_values",
     "hrr_classes",
     "launch_shape",
     "params_of",
@@ -346,19 +348,41 @@ def _deposit(am: AmClass) -> list[Stmt]:
     return out
 
 
-def build_ghj_kernel(cls: AmClass | Spec, *, name: str | None = None) -> Kernel:
+# The seam (`build_ghj_kernel`'s `values_of`): `(am, boundary) -> (need,
+# body)`, the primitive quartet's engine part. `body` runs inside the
+# `K_CD` loop after the ket record's reads and must leave every boundary
+# value `(e, f)` of the quartet in the local `vrr_name((e, f, 0))`; `need`
+# is the record scalars (`PA_*`, `QC_*`) it reads.
+ValuesOf = Callable[[AmClass, Sequence[tuple[Cart, Cart]]],
+                    tuple[frozenset[str], tuple[Stmt, ...]]]
+
+
+def hgp_values(am: AmClass, bnd: Sequence[tuple[Cart, Cart]]
+               ) -> tuple[frozenset[str], tuple[Stmt, ...]]:
+    """The HGP engine's part: `kernel_hj`'s quartet scalars, one Boys
+    evaluation at order `L + 1` and the VRR `vrr_dag(am)`, whose locals
+    are the boundary values."""
+    prelude, fundamental = fundamental_prelude(sum(am) + 1)
+    vbody = tuple(vrr_body(vrr_dag(am), fundamental))
+    vf = _factors(vbody)
+    vneed = frozenset(vf | {i2 for n, i2, _ in _DERIVED if n in vf})
+    return vneed, (*_quartet_scalars(vneed), *prelude, *vbody)
+
+
+def build_ghj_kernel(cls: AmClass | Spec, *, name: str | None = None,
+                     values_of: ValuesOf = hgp_values,
+                     opening: str | None = None) -> Kernel:
     """The HGP `J` gradient kernel of one ordered class (module
     docstring). `cls` is a d1 `Target.J`, `Engine.HGP` `Spec`, or `(la, lb,
-    lc, ld)`."""
+    lc, ld)`. `values_of` is the primitive quartet's engine part (the HGP
+    VRR by default; `gradient/kernel_grys.py` passes the Rys rule) and
+    `opening` replaces the opening `Note`: left alone, the HGP kernel."""
     spec = _spec_of(cls)
     am: AmClass = tuple(spec.am)  # type: ignore[assignment]
     la, lb, lc, ld = am
     sets = _sets(spec)
-    dag = vrr_dag(spec)
-    prelude, fundamental = fundamental_prelude(sum(am) + 1)
-    vbody = tuple(vrr_body(dag, fundamental))
-    vf = _factors(vbody)
-    vneed = frozenset(vf | {i2 for n, i2, _ in _DERIVED if n in vf})
+    bnd = tuple(dict.fromkeys(ef for b in sets.values() for ef in b))
+    vneed, vbody = values_of(am, bnd)
 
     roles = hrr_classes(spec)
     hbody: list[Stmt] = []
@@ -398,8 +422,6 @@ def build_ghj_kernel(cls: AmClass | Spec, *, name: str | None = None) -> Kernel:
           if Factor.qc(d).value in vneed),
         _F("q", ket_prim(_ZETA)),
         _F("Uq", ket_prim(_U)),
-        *_quartet_scalars(vneed),
-        *prelude,
         *vbody,
         *accumulate,
     )
@@ -451,7 +473,8 @@ def build_ghj_kernel(cls: AmClass | Spec, *, name: str | None = None) -> Kernel:
             per_ket),
     )
     body = (
-        Note(f"dE_J/dR by the HGP recurrence, class ({la}{lb}|{lc}{ld}) at "
+        Note(opening if opening is not None else
+             f"dE_J/dR by the HGP recurrence, class ({la}{lb}|{lc}{ld}) at "
              "d1: one VRR (Boys order L + 1) into the contractions "
              f"{', '.join(sets)}, the HRRs {', '.join(roles)} after the nest, "
              "then the bra derivative on a's and b's atoms (G zeroed by the "

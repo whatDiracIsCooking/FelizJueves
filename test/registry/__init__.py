@@ -211,6 +211,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "hgmetric": ("hgp", "metric", 1),
     "hgd2metric": ("hgp", "metric", 2), "hgd2eri3": ("hgp", "eri3", 2),
     "fr": ("rys", "f", 0), "rj": ("rys", "j", 0), "rk": ("rys", "k", 0),
+    "grj": ("rys", "j", 1), "grk": ("rys", "k", 1), "grf": ("rys", "f", 1),
     "rs": ("rys", "s", 0), "rt": ("rys", "t", 0), "rv": ("rys", "v", 0),
     "rmu": ("rys", "dipole", 0),
     "rmetric": ("rys", "metric", 0),

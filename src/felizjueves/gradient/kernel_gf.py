@@ -103,7 +103,7 @@ backend or a device.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -154,12 +154,15 @@ __all__ = [
     "GradWeights",
     "MAX_PRIM_PAIRS",
     "Packed",
+    "ValuesOf",
     "WEIGHTS",
+    "boundary_of",
     "build_gf_kernel",
     "derivative_classes",
     "derive_gradient_weights",
     "gf_name",
     "gf_spec",
+    "hgp_values",
     "launch_shape",
     "pack",
     "params_of",
@@ -520,21 +523,53 @@ def params_of(cls: Spec | AmClass) -> tuple[str, ...]:
             G_OUT)
 
 
-def build_gf_kernel(cls: Spec | AmClass, *, name: str | None = None,
-                    weights: GradWeights = WEIGHTS) -> Kernel:
-    """The fused Fock gradient kernel of one F class (module docstring).
-    `cls` is a d1 `Target.F` `Spec` or `(la, lb, lc, ld)` in AO order.
-    `weights` is the derived `WEIGHTS` unless a test substitutes a wrong
-    one to watch it fail."""
-    am = _class(cls)
-    if not isinstance(weights, GradWeights):
-        raise TypeError(f"weights {weights!r} is not a GradWeights")
-    la, lb, lc, ld = am
-    hrrs, fams, vdag = _plan(am)
+# The seam (`build_gf_kernel`'s `values_of`): `(am, boundary) -> (need,
+# body)`, the primitive quartet's engine part. `body` runs inside the
+# `K_AB` loop after the bra record's reads and must leave every boundary
+# value `(e, f)` of the quartet in the local `vrr_name((e, f, 0))`; `need`
+# is the record scalars (`PA_*`, `QC_*`) it reads.
+ValuesOf = Callable[[AmClass, Sequence[tuple[Cart, Cart]]],
+                    tuple[frozenset[str], tuple[Stmt, ...]]]
+
+
+def hgp_values(am: AmClass, bnd: Sequence[tuple[Cart, Cart]]
+               ) -> tuple[frozenset[str], tuple[Stmt, ...]]:
+    """The HGP engine's part: `kernel_f`'s quartet scalars, one Boys
+    evaluation at order `L + 1` and the union VRR of `_plan(am)`, whose
+    locals are the boundary values."""
+    vdag = _plan(am)[2]
     prelude, fundamental = fundamental_prelude(vdag.cls[0])
     vbody = tuple(vrr_body(vdag, fundamental))
     vf = _factors(vbody)
     vneed = frozenset(vf | {i2 for n, i2, _ in _DERIVED if n in vf})
+    return vneed, (*_quartet_scalars(vneed), *prelude, *vbody)
+
+
+def boundary_of(cls: Spec | AmClass) -> tuple[tuple[Cart, Cart], ...]:
+    """The union of every derivative class's boundary, in the order the
+    families list it: what a `values_of` must leave in its locals."""
+    fams = _plan(_class(cls))[1]
+    return tuple(dict.fromkeys(ef for fam in ("0", *CENTRES)
+                               for ef in fams[fam]))
+
+
+def build_gf_kernel(cls: Spec | AmClass, *, name: str | None = None,
+                    weights: GradWeights = WEIGHTS,
+                    values_of: ValuesOf = hgp_values,
+                    opening: str | None = None) -> Kernel:
+    """The fused Fock gradient kernel of one F class (module docstring).
+    `cls` is a d1 `Target.F` `Spec` or `(la, lb, lc, ld)` in AO order.
+    `weights` is the derived `WEIGHTS` unless a test substitutes a wrong
+    one to watch it fail. `values_of` is the primitive quartet's engine
+    part (the HGP VRR by default; `gradient/kernel_grys.py` passes the Rys
+    rule) and `opening` replaces the opening `Note`: left alone, the HGP
+    kernel."""
+    am = _class(cls)
+    if not isinstance(weights, GradWeights):
+        raise TypeError(f"weights {weights!r} is not a GradWeights")
+    la, lb, lc, ld = am
+    hrrs, fams, _ = _plan(am)
+    vneed, vbody = values_of(am, boundary_of(am))
     hbodies = [tuple(hrr_body(h.dag, lambda e, f, fam=h.fam: Var(
         _acc(fam, e, f)), name=_hname(h.tag))) for h in hrrs]
     hneed = frozenset(set().union(*(_factors(b) for b in hbodies)))
@@ -569,8 +604,6 @@ def build_gf_kernel(cls: Spec | AmClass, *, name: str | None = None,
         _F("Ub", bra_prim(_U)),
         _F("Ea", _c(Fn.MUL, Lit(2.0), bra_prim(_E1))),
         _F("Eb", _c(Fn.MUL, Lit(2.0), bra_prim(_E2))),
-        *_quartet_scalars(vneed),
-        *prelude,
         *vbody,
         *accumulate,
     )
@@ -709,7 +742,8 @@ def build_gf_kernel(cls: Spec | AmClass, *, name: str | None = None,
           for a in range(3)),
     )
     body = (
-        Note(f"dE_2e/dR by the HGP recurrence, F class ({la}{lb}|{lc}{ld}) "
+        Note(opening if opening is not None else
+             f"dE_2e/dR by the HGP recurrence, F class ({la}{lb}|{lc}{ld}) "
              "in AO order at derivative order 1: kernel_f's mapping, one "
              "VRR to L + 1 over the derivative classes' boundaries, five "
              "weighted contracted families, one HRR per derivative class, "
