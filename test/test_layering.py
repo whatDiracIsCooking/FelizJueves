@@ -5195,6 +5195,78 @@ def test_the_hgmetric_builder_reaches_neither_the_plan_nor_the_mmd_engine(
         assert not hit, f"kernel_hgmetric reaches {hit}"
 
 
+# The DF gradients on Rys quadrature (`gradient.kernel_rgmetric`,
+# `gradient.kernel_rgeri3`): the HGP twins' seams
+# (`kernel_hgmetric.metric_gradient_kernel`,
+# `kernel_hgeri3.three_center_gradient_kernel`) with `rys.recurrence`'s rule
+# and root loop as the values -- so, like the HGP twins and `kernel_reri3`,
+# they reach neither the plan nor the MMD engine, nor their witnesses.
+# ---------------------------------------------------------------------------
+
+for _mod, _twin, _what in (
+        ("gradient.kernel_rgmetric", "gradient.kernel_hgmetric",
+         "the DF metric gradient"),
+        ("gradient.kernel_rgeri3", "gradient.kernel_hgeri3",
+         "the three-center DF gradient")):
+    _key = _mod.rpartition(".kernel_")[2] + "_builder"
+    RULES[_key] = _rule(
+        f"{_mod.rpartition('.')[2]}.py: {_what} kernel on Rys quadrature -- "
+        f"key -> IR, the HGP twin's seam (`{_twin}`) with the Rys rule and "
+        "2D VRR as its per-record values",
+        ("spec", "=ir", "hgp", "rys", "eri.density_fit.kernel_hgp", _twin),
+        plan=RULES["hgp"].must_not["plan"],
+        ao=_GRAD_WITNESS, **{"gradient.host_df": _GRAD_WITNESS},
+        mmd="the other engine: the MMD gradient kernels are this builder's "
+            "cross-engine witnesses, not its ancestors",
+        **{"gradient.kernel_gmetric": "reaches `plan/`; a witness",
+           "gradient.kernel_geri3": "reaches `plan/`; a witness",
+           "gradient.kernel_g1e": "reaches the MMD engine"},
+        reference=_GROUND_TRUTH, **_NO_MACHINE)
+    RULE_OF[_mod] = _key
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys DF gradient "
+                       "ladders through `kernel_rgmetric`, `kernel_rgeri3`",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_rgmetric",
+                                    "gradient.kernel_rgeri3")),
+                       RULES["driver"].must_not)
+EDGES["gradient.kernel_rgmetric"] = frozenset(
+    ("eri.density_fit.kernel_hgp", "gradient.kernel_hgmetric",
+     "hgp.recurrence", "ir", "rys.recurrence", "rys.roots", "spec"))
+EDGES["gradient.kernel_rgeri3"] = frozenset(
+    ("eri.density_fit.kernel_hgp", "gradient.kernel_hgeri3", "hgp.recurrence",
+     "hgp.vrr", "ir", "rys.recurrence", "rys.roots", "spec"))
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_rgmetric", "gradient.kernel_rgeri3"))
+
+
+def _rys_df_gradient_reach(mod: str) -> None:
+    graph = _graph()
+    seen: set[str] = set()
+    todo = [mod]
+    while todo:
+        for e in graph.get(todo.pop(), set()):
+            if e not in seen:
+                seen.add(e)
+                todo.append(e)
+    assert {"rys.recurrence", "rys.roots", "hgp.vrr"} <= seen
+    for banned in (_REF, "plan", "mmd", "ao", *_LEFT_AO, "ir.interp", "emit",
+                   "performance.device", "gradient.host_df",
+                   "gradient.kernel_gmetric", "gradient.kernel_geri3",
+                   "gradient.kernel_g1e"):
+        hit = sorted(e for e in seen if _under(e, banned))
+        assert not hit, f"{mod} reaches {hit}"
+
+
+def test_the_rys_metric_gradient_builder_reaches_neither_plan_nor_mmd(
+        ) -> None:
+    _rys_df_gradient_reach("gradient.kernel_rgmetric")
+
+
+def test_the_rys_eri3_gradient_builder_reaches_neither_plan_nor_mmd(
+        ) -> None:
+    _rys_df_gradient_reach("gradient.kernel_rgeri3")
+
+
 # ---------------------------------------------------------------------------
 # The uncontracted DF metric derivative (`gradient.kernel_ipmetric`, #693):
 # `kernel_gmetric`'s tower and launch, `kernel_metric`'s `s_aux`, and the

@@ -3,7 +3,9 @@ boundary `[e0|f0]^(0)` as a product of three 2D integrals.
 
     root_loop(cls, boundary, acc, *, n_roots, ket_centred=False) -> (Stmt, ...)
     scalar_needs(cls, *, ket_centred=False) -> frozenset[str]   what it reads
-    quartet_rule(cls, scalar) -> (Stmt, ...)  those scalars, T, S, the rule
+    loop_reads(loop) -> frozenset[str]        what one built loop reads
+    quartet_rule(cls, scalar, *, bra=, ket=, n_roots=) -> (Stmt, ...)
+                                              those scalars, T, S, the rule
 
 THE FORM (#468, settled against libcint and a 50-digit route, every sign
 flipped alone and caught; `experimental/rys/README.md`). With `x` a node,
@@ -72,8 +74,8 @@ from felizjueves.ir import (
 )
 from felizjueves.rys.roots import n_roots as _n_roots
 
-__all__ = ["NODES", "ROOT", "WEIGHTS", "WEIGHT_SCALE", "quartet_rule",
-           "root_loop", "scalar_needs"]
+__all__ = ["NODES", "ROOT", "WEIGHTS", "WEIGHT_SCALE", "loop_reads",
+           "quartet_rule", "root_loop", "scalar_needs"]
 
 NODES, WEIGHTS = "rys_x", "rys_w"  # the rule's two local arrays
 ROOT = "r"  # the root loop's variable
@@ -212,6 +214,7 @@ def root_loop(cls: AmClass, boundary: Sequence[tuple[Cart, Cart]],
                     tables[2][e[2], f[2]])
         a = Var(acc(e, f))
         body.append(Assign(a, _c(Fn.ADD, a, prod)))
+    body = _pruned(body)
     return (
         Note(f"the Rys root loop: N = {n_roots} nodes, per axis the 2D VRR "
              f"I(i, k), i <= {lab}, k <= {lcd} (rys/recurrence.py)"),
@@ -219,8 +222,56 @@ def root_loop(cls: AmClass, boundary: Sequence[tuple[Cart, Cart]],
     )
 
 
-def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl]
-                 ) -> tuple[Stmt, ...]:
+def _reads(e: Expr | None) -> set[str]:
+    """Every local an expression of the root loop reads."""
+    if isinstance(e, Var):
+        return {e.name}
+    if isinstance(e, Index):
+        return {e.array}.union(*(_reads(i) for i in e.at))
+    if isinstance(e, Call):
+        return set().union(*(_reads(a) for a in e.args))
+    return set()
+
+
+def loop_reads(loop: tuple[Stmt, ...]) -> frozenset[str]:
+    """Every name `root_loop`'s statements read, for `quartet_rule(...,
+    need=)`."""
+    out: set[str] = set()
+    for st in loop:
+        if isinstance(st, For):
+            for b in st.body:
+                if isinstance(b, Decl):
+                    out |= _reads(b.init)
+                elif isinstance(b, Assign):
+                    out |= _reads(b.value)
+    return frozenset(out)
+
+
+def _pruned(body: list[Stmt]) -> list[Stmt]:
+    """`body` without the `Decl`s nothing kept reads, one backward pass from
+    the boundary's `Assign`s: a boundary whose `|e|` and `|f|` do not fill
+    the class's rectangle -- the DF gradients' raised and lowered classes
+    over one rectangle (`gradient/kernel_rgeri3.py`) -- leaves 2D entries
+    (and coefficients) no product reads, and a dead local is a device
+    compiler's warning (#92). A boundary that fills it loses nothing."""
+    kept: list[Stmt] = []
+    live: set[str] = set()
+    for st in reversed(body):
+        if isinstance(st, Decl):
+            if st.name not in live:
+                continue
+            live |= _reads(st.init)
+        elif isinstance(st, Assign):
+            live |= _reads(st.value) | _reads(st.dst)
+        kept.append(st)
+    return kept[::-1]
+
+
+def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl], *,
+                 bra: tuple[str, str, str] = ("p", "Pb", "Ub"),
+                 ket: tuple[str, str, str] = ("q", "Qk", "Uq"),
+                 n_roots: int | None = None,
+                 need: frozenset[str] | None = None) -> tuple[Stmt, ...]:
     """One primitive quartet's scalars and its Rys rule, after the two
     records' reads (`Pb0..2`, `p`, `Ub` and `Qk0..2`, `q`, `Uq`, and the
     `PA_*` / `QC_*` that `scalar_needs` names): `PQ`, `p + q`, `rho`,
@@ -229,37 +280,48 @@ def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl]
     U_P U_Q`, `T = rho |PQ|^2`, `S = pair (2/sqrt(pi)) theta`, then the
     `N`-point rule into `NODES` / `WEIGHTS` -- everything `root_loop`
     reads. `scalar(name, init)` declares each floating local (a builder's
-    own typing hook); `T`, `S` and the two arrays are plain fp64."""
-    need = scalar_needs(cls)
-    n = _n_roots(sum(cls))
+    own typing hook); `T`, `S` and the two arrays are plain fp64.
+
+    `bra` / `ket` name the records' locals, `(exponent, centre prefix,
+    pair factor)`, for a caller whose records read under other names (the
+    DF gradients, `gradient/kernel_rgmetric.py`, `kernel_rgeri3.py`).
+    `n_roots` overrides the rule's `N = sum(cls) // 2 + 1` when `cls` is a
+    rectangle spanning a boundary whose highest `|e| + |f|` is below
+    `sum(cls)` (the gradient's raised classes: `kernel_rgeri3`). `need`
+    overrides `scalar_needs(cls)` with what the caller's root loop really
+    reads (`loop_reads`): a boundary that does not fill the rectangle may
+    never step both sides at once, and an unread `inv2pq` is a warning."""
+    need = scalar_needs(cls) if need is None else need
+    n = _n_roots(sum(cls)) if n_roots is None else n_roots
     pq = [Var(v) for v in PQ_PARAMS]
     theta = Var(THETA)
+    p, q = Var(bra[0]), Var(ket[0])
     out: list[Stmt] = [
         Note("quartet geometry: W - P and W - Q with kernel_f's derived "
              "signs, and the 2D recurrence's scalars"),
-        *(scalar(name, _c(Fn.SUB, Var(f"Pb{d}"), Var(f"Qk{d}")))
+        *(scalar(name, _c(Fn.SUB, Var(f"{bra[1]}{d}"), Var(f"{ket[1]}{d}")))
           for d, name in enumerate(PQ_PARAMS)),
-        scalar("ppq", _c(Fn.ADD, Var("p"), Var("q"))),
-        scalar("rho", _c(Fn.DIV, _c(Fn.MUL, Var("p"), Var("q")), Var("ppq"))),
+        scalar("ppq", _c(Fn.ADD, p, q)),
+        scalar("rho", _c(Fn.DIV, _c(Fn.MUL, p, q), Var("ppq"))),
         scalar(THETA, _c(Fn.SQRT, Var("rho"))),
     ]
     wp = any(f"WP_{a}" in need for a in _AXES)
     wq = any(f"WQ_{a}" in need for a in _AXES)
     if wp or "q_ppq" in need:
-        out.append(scalar("q_ppq", _c(Fn.DIV, Var("q"), Var("ppq"))))
+        out.append(scalar("q_ppq", _c(Fn.DIV, q, Var("ppq"))))
     if wq or "p_ppq" in need:
-        out.append(scalar("p_ppq", _c(Fn.DIV, Var("p"), Var("ppq"))))
+        out.append(scalar("p_ppq", _c(Fn.DIV, p, Var("ppq"))))
     for d, a in enumerate(_AXES):
         if f"WP_{a}" in need:
             out.append(scalar(f"WP_{a}", _c(Fn.SUB, Lit(0.0), _c(
                 Fn.MUL, Var("q_ppq"), pq[d]))))
         if f"WQ_{a}" in need:
             out.append(scalar(f"WQ_{a}", _c(Fn.MUL, Var("p_ppq"), pq[d])))
-    for name, x in (("inv2p", "p"), ("inv2q", "q"), ("inv2pq", "ppq")):
+    for name, x in (("inv2p", p), ("inv2q", q), ("inv2pq", Var("ppq"))):
         if name in need:
-            out.append(scalar(name, _c(Fn.DIV, Lit(0.5), Var(x))))
+            out.append(scalar(name, _c(Fn.DIV, Lit(0.5), x)))
     out += [
-        scalar(PAIR, _c(Fn.MUL, Var("Ub"), Var("Uq"))),
+        scalar(PAIR, _c(Fn.MUL, Var(bra[2]), Var(ket[2]))),
         Note(f"the Rys rule: N = {n} nodes and weights of (1/2) x^(-1/2) "
              "exp(-T x) dx on [0, 1] at T = rho |PQ|^2 (rys/roots.py); "
              "S = U_P U_Q (2/sqrt(pi)) theta, the HGP fundamental's scale"),
