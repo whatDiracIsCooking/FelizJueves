@@ -81,6 +81,8 @@ A builder: vendor-neutral IR. It imports neither `ao/` nor
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+
 from felizjueves.gradient.kernel_g1e import ATOMIC_REASON, ZEROED_G, Locals, weights
 from felizjueves.hgp import hrr, vrr
 from felizjueves.hgp.recurrence import hrr_body, hrr_name, vrr_body, vrr_name
@@ -116,12 +118,19 @@ from felizjueves.spec import OPERATOR_OF, Engine, Spec, Target
 __all__ = [
     "L_MAX",
     "PAIR",
+    "WEIGHT",
+    "Record",
+    "Table",
+    "acc_name",
+    "assemble",
     "build_hgt_kernel",
+    "hgp_record",
     "hgt_name",
     "hgt_spec",
     "launch_shape",
     "pair_arrays",
     "tables",
+    "weight_decls",
 ]
 
 L_MAX = 3  # shells through f: the scope this builder is built and checked for
@@ -130,9 +139,11 @@ _AXES = "xyz"
 _REC = "kr"  # the record loop's variable
 
 Table = tuple[int, int]  # (p, n): weight (2 alpha)^p beta^n
+# A per-record body: `(la, lb, bounds) -> statements` (`assemble`).
+Record = Callable[[int, int, dict[Table, tuple[Cart, ...]]], list[Stmt]]
 
 # each table's per-record weight, by name; None is unweighted
-_WEIGHT: dict[Table, str | None] = {
+WEIGHT: dict[Table, str | None] = {
     (0, 0): None, (0, 1): "eb", (0, 2): "ebb",
     (1, 0): "ea2", (1, 1): "ea2eb", (1, 2): "ea2ebb",
 }
@@ -219,9 +230,9 @@ def _kets(lb: int, n: int) -> tuple[Cart, ...]:
 
 def tables(la: int, lb: int) -> dict[Table, tuple[hrr.Node, ...]]:
     """Each contracted table's HRR targets `(a'|b')` (module docstring), an
-    empty one left out, in `_WEIGHT` order."""
+    empty one left out, in `WEIGHT` order."""
     out = {}
-    for t in _WEIGHT:
+    for t in WEIGHT:
         p, n = t
         tg = tuple((a, b, ZERO, ZERO) for a in _bras(la, p)
                    for b in _kets(lb, n))
@@ -234,7 +245,8 @@ def _digits(v: Cart) -> str:
     return "_".join(str(c) for c in v)
 
 
-def _acc(t: Table, e: Cart) -> str:
+def acc_name(t: Table, e: Cart) -> str:
+    """Table `t`'s contracted accumulator of boundary element `e`."""
     return f"acc{t[0]}{t[1]}_{_digits(e)}"
 
 
@@ -312,18 +324,36 @@ def _gradient(la: int, lb: int, pool: Locals) -> list[Stmt]:
     return out
 
 
-def build_hgt_kernel(cls: Spec | tuple[int, int], *,
-                     name: str | None = None) -> Kernel:
-    """The HGP kinetic-energy gradient kernel of one class.
+def weight_decls(tables: Iterable[Table]) -> list[Stmt]:
+    """The per-record weights `(2 alpha)^p beta^n` that the tables in
+    `tables` (an iterable of `Table`) read: `eb` and `ea2` always, their
+    products only where a table reads them."""
+    k = Var(_REC)
+    out: list[Stmt] = [
+        Note("the tables' weights (2 alpha)^p beta^n: alpha the bra "
+             "exponent, beta the ket's"),
+        Decl("eb", Scalar.F64, init=Index("eb_ket", (k,))),
+        Decl("ea2", Scalar.F64, init=_mul(Lit(2.0), Index("ea_bra", (k,)))),
+    ]
+    wanted = {WEIGHT[t] for t in tables} - {None, "eb", "ea2"}
+    products = {"ebb": ("eb", "eb"), "ea2eb": ("ea2", "eb"),
+                "ea2ebb": ("ea2", "ebb")}
+    if "ea2ebb" in wanted:
+        wanted.add("ebb")
+    for w in ("ebb", "ea2eb", "ea2ebb"):
+        if w in wanted:
+            x, y = products[w]
+            out.append(Decl(w, Scalar.F64, init=_mul(Var(x), Var(y))))
+    return out
 
-    `cls` is an HGP d1 `Target.T` `Spec`, or `(la, lb)`. See the module
-    docstring.
-    """
-    la, lb = _class(cls)
-    hrrs, bounds = table_dags(tables(la, lb))
+
+def hgp_record(la: int, lb: int,
+               bounds: dict[Table, tuple[Cart, ...]]) -> list[Stmt]:
+    """The HGP route's per-record body: the seed, the weights, the overlap
+    VRR to `la + lb + 3` (cut to the tables' union) and the weighted
+    accumulation into `acc_name(t, e)`. `assemble`'s default `record`;
+    `gradient.kernel_rys_grad` passes the Rys route's in its place."""
     vdag = vrr_dag(boundary_union(bounds), nuclear=False)
-
-    # --- per record: the seed, the VRR, the weighted accumulation ----------
     k = Var(_REC)
     vstmts = vrr_body(vdag, lambda m: Var("u"))
     used = factors(vstmts)
@@ -343,36 +373,55 @@ def build_hgt_kernel(cls: Spec | tuple[int, int], *,
             Fn.EXP, _mul(Var("zeta"), _sum([
                 _mul(Index(f"pa_{a}", (k,)), Index(f"pb_{a}", (k,)))
                 for a in _AXES]))))),
-        Note("the tables' weights (2 alpha)^p beta^n: alpha the bra "
-             "exponent, beta the ket's"),
-        Decl("eb", Scalar.F64, init=Index("eb_ket", (k,))),
-        Decl("ea2", Scalar.F64, init=_mul(Lit(2.0), Index("ea_bra", (k,)))),
+        *weight_decls(bounds),
     ]
-    wanted = {_WEIGHT[t] for t in hrrs} - {None, "eb", "ea2"}
-    products = {"ebb": ("eb", "eb"), "ea2eb": ("ea2", "eb"),
-                "ea2ebb": ("ea2", "ebb")}
-    if "ea2ebb" in wanted:
-        wanted.add("ebb")
-    for w in ("ebb", "ea2eb", "ea2ebb"):
-        if w in wanted:
-            x, y = products[w]
-            record.append(Decl(w, Scalar.F64, init=_mul(Var(x), Var(y))))
     record += vstmts
     for t, bnd in bounds.items():
-        w = _WEIGHT[t]
+        w = WEIGHT[t]
         for e in bnd:
             x: Expr = Var(vrr_name((e, ZERO, 0)))
             if w is not None:
                 x = _mul(Var(w), x)
-            record.append(Assign(Var(_acc(t, e)),
-                                 _c(Fn.ADD, Var(_acc(t, e)), x)))
+            record.append(Assign(Var(acc_name(t, e)),
+                                 _c(Fn.ADD, Var(acc_name(t, e)), x)))
+    return record
+
+
+def build_hgt_kernel(cls: Spec | tuple[int, int], *,
+                     name: str | None = None) -> Kernel:
+    """The HGP kinetic-energy gradient kernel of one class.
+
+    `cls` is an HGP d1 `Target.T` `Spec`, or `(la, lb)`. See the module
+    docstring.
+    """
+    la, lb = _class(cls)
+    return assemble(la, lb, name=name or hgt_name((la, lb)))
+
+
+def assemble(la: int, lb: int, *, name: str,
+             record: Record = hgp_record,
+             title: str = "HGP gradient of the kinetic energy",
+             source: str = "gradient/kernel_hgt.py",
+             per_record: str = ("the pair's primitive pairs, serially: the "
+                                "VRR per record ([Fock] eq 25 at f = 0)")
+             ) -> Kernel:
+    """The kinetic-gradient kernel of class `(la, lb)` around a per-record
+    body: `record(la, lb, bounds)` fills each table's contracted boundary
+    (`bounds[t]`, into `acc_name(t, e)`, weighted by `WEIGHT[t]`); the
+    tables, their HRRs on contracted values, the kinetic combination, the
+    gradient, the scatter, the mapping and the parameter block are this
+    module's. The HGP route's record is `hgp_record`; the Rys route's is
+    `gradient.kernel_rys_grad`'s, a drop-in for the `hgt_` unit."""
+    hrrs, bounds = table_dags(tables(la, lb))
+    assert list(hrrs) == list(bounds)  # the weights read one key set
+    rec = record(la, lb, bounds)
 
     # --- per pair: the HRRs on contracted values, the gradient, the scatter
     hstmts: list[Stmt] = []
     for t, dag in hrrs.items():
         hstmts.append(Note(f"table ({t[0]}, {t[1]}): SUM c_a c_b "
                            f"(2 alpha)^{t[0]} beta^{t[1]} (e|0)"))
-        hstmts += hrr_body(dag, lambda e, f, t=t: Var(_acc(t, e)),
+        hstmts += hrr_body(dag, lambda e, f, t=t: Var(acc_name(t, e)),
                            name=lambda node, t=t: _hname(t, node))
     pool = Locals()
     grad = _gradient(la, lb, pool)
@@ -394,7 +443,7 @@ def build_hgt_kernel(cls: Spec | tuple[int, int], *,
     head.append(Note("the contracted boundary (e|0) of every table, summed "
                      "from 0.0 over the pair's records"))
     for t, bnd in bounds.items():
-        head += [Decl(_acc(t, e), Scalar.F64, init=Lit(0.0)) for e in bnd]
+        head += [Decl(acc_name(t, e), Scalar.F64, init=Lit(0.0)) for e in bnd]
     scatter: list[Stmt] = [Note(ATOMIC_REASON + "; dT/dB = -dT/dA "
                                 "(translational invariance)")]
     for kk in range(3):
@@ -405,9 +454,8 @@ def build_hgt_kernel(cls: Spec | tuple[int, int], *,
                                  _mul(Lit(-1.0), Var(f"gA{kk}"))))
     per_pair = (
         *head,
-        Note("the pair's primitive pairs, serially: the VRR per record "
-             "([Fock] eq 25 at f = 0)"),
-        For(_REC, Var("r0"), Var("r1"), Lit(1), tuple(record)),
+        Note(per_record),
+        For(_REC, Var("r0"), Var("r1"), Lit(1), tuple(rec)),
         *hstmts,
         *weights(la, lb),
         Note("T(a', b) of each table pair, kernel_hgp's kinetic "
@@ -418,9 +466,9 @@ def build_hgt_kernel(cls: Spec | tuple[int, int], *,
         *scatter,
     )
     body: tuple[Stmt, ...] = (
-        Note(f"HGP gradient of the kinetic energy, class (la, lb) = ({la}, "
+        Note(f"{title}, class (la, lb) = ({la}, "
              f"{lb}): G[A, k] += SUM_mn M_mn dT_mn/dR_{{A,k}} "
-             "(gradient/kernel_hgt.py)"),
+             f"({source})"),
         Note(ZEROED_G),
         Note("launch: one thread per contracted shell pair"),
         Decl(PAIR, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _mul(
@@ -443,4 +491,4 @@ def build_hgt_kernel(cls: Spec | tuple[int, int], *,
         Param("G", Scalar.F64, array=True, intent=Intent.OUT,
               shape=(nat, Lit(3))),
     ]
-    return Kernel(name or hgt_name((la, lb)), tuple(params), body)
+    return Kernel(name, tuple(params), body)
