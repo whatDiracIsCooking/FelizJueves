@@ -62,8 +62,10 @@ from felizjueves.spec import Target
 
 FIXTURE_ARRAY = {Target.S: "int1e_ovlp", Target.T: "int1e_kin",
                  Target.V: "int1e_nuc"}
-TARGETS = [t.value for t in kh.TARGETS if t is not Target.QUADRUPOLE]
-MOMENTS = [t.value for t in kh.MOMENTS]
+TARGETS = [t.value for t in kh.TARGETS
+           if t not in (Target.QUADRUPOLE, Target.OCTOPOLE)]
+# the dipole and quadrupole: the octopole has no card program (yet)
+MOMENTS = [t.value for t in (Target.DIPOLE, Target.QUADRUPOLE)]
 # Each moment case: (target, what it is held to), the fast cut by its
 # basis's top class (tiers.by_l).
 MOMENT_CASES = [

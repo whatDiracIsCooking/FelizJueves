@@ -69,7 +69,10 @@ tracked `.npy` bit for bit (`numeric_drift`).
 `--quadrupole` (the same way) is the quadrupole witness instead
 (`quadrupole_build`): libcint's `int1e_rr_cart` on `hf_ccpvtz_spd_dipole`'s
 inputs at its origin and at 0, written to `quadrupole/` and loaded by
-`manifest.quadrupole_integrals`.
+`manifest.quadrupole_integrals`. `--octopole` is the octopole witness
+(`octopole_build`): libcint's `int1e_rrr_cart` on `hf_ccpvtz_dipole`'s
+inputs at its origin, written to `octopole/` and loaded by
+`manifest.octopole_integrals`.
 """
 
 from __future__ import annotations
@@ -2277,6 +2280,149 @@ def quadrupole_main(regenerate: bool) -> int:
 
 
 # ---------------------------------------------------------------------------
+# The octopole witness (manifest.octopole_integrals)
+# ---------------------------------------------------------------------------
+
+OCTOPOLE_COMMAND = ("PYTHONPATH=test uv run --group oracle python -m "
+                    "oracle.generate --octopole")
+
+
+def _rrr27(mol: Any, origin: Sequence[float]) -> np.ndarray:
+    """libcint's 27 components of `int1e_rrr_cart` at common origin `C`,
+    refused unless every permutation of an index triple equals the sorted
+    one bitwise."""
+    nao = int(mol.nao_nr())
+    with mol.with_common_orig(origin):
+        rrr = np.ascontiguousarray(mol.intor("int1e_rrr_cart", comp=27))
+    if rrr.shape != (27, nao, nao):
+        raise ValueError(f"int1e_rrr_cart has shape {rrr.shape}")
+    for d in range(3):
+        for e in range(3):
+            for f in range(3):
+                s = sorted((d, e, f))
+                if not np.array_equal(rrr[9 * d + 3 * e + f],
+                                      rrr[9 * s[0] + 3 * s[1] + s[2]]):
+                    raise ValueError(f"int1e_rrr_cart component "
+                                     f"{9 * d + 3 * e + f} is not its sorted "
+                                     "twin")
+    return rrr
+
+
+def rrr_array(mol: Any, origin: Sequence[float]) -> np.ndarray:
+    """libcint's `<m|(r - C)_d (r - C)_e (r - C)_f|n>`, the ten components
+    `manifest.OCTOPOLE_COMPONENTS`, (10, nao, nao)."""
+    from .manifest import RRR_KEPT
+
+    return np.ascontiguousarray(_rrr27(mol, origin)[list(RRR_KEPT)])
+
+
+def octopole_build() -> dict[str, Any]:
+    """The octopole witness (manifest.octopole_integrals), computed now:
+    `rrr_array` at the parent's origin, cross-checked before it is returned
+    against the shift from `C = 0` (libcint's `rrr`, `rr`, `r` and `S` at
+    0), to 1e-14 of the largest `|O(0)|`:
+
+        O_def(C) = O_def(0) - C_d Q_ef(0) - C_e Q_df(0) - C_f Q_de(0)
+                   + C_d C_e r_f(0) + C_d C_f r_e(0) + C_e C_f r_d(0)
+                   - C_d C_e C_f S
+    """
+    import pyscf
+
+    from .manifest import (
+        F_DIPOLE,
+        OCTOPOLE,
+        OCTOPOLE_COMPONENTS,
+        OCTOPOLE_MIRROR_TOL,
+        OCTOPOLE_SCHEMA,
+    )
+
+    case = CASES[F_DIPOLE]
+    mol = _mole(case)
+    c = np.asarray(DIPOLE_ORIGIN, dtype=np.float64)
+    rrr = rrr_array(mol, c)
+    o0 = _rrr27(mol, np.zeros(3))
+    with mol.with_common_orig(np.zeros(3)):
+        q0 = mol.intor("int1e_rr_cart", comp=9)
+    r0 = r_array(mol, np.zeros(3))
+    s = mol.intor("int1e_ovlp")
+    trips = [(d, e, f) for d in range(3) for e in range(d, 3)
+             for f in range(e, 3)]
+    scale = float(np.max(np.abs(o0)))
+    for k, (d, e, f) in enumerate(trips):
+        want = (o0[9 * d + 3 * e + f]
+                - c[d] * q0[3 * e + f] - c[e] * q0[3 * d + f]
+                - c[f] * q0[3 * d + e]
+                + c[d] * c[e] * r0[f] + c[d] * c[f] * r0[e]
+                + c[e] * c[f] * r0[d] - c[d] * c[e] * c[f] * s)
+        err = float(np.max(np.abs(rrr[k] - want)))
+        if err > 1e-14 * scale:
+            raise ValueError(f"int1e_rrr_cart's {OCTOPOLE_COMPONENTS[k]} at "
+                             f"C and its shift from 0 differ by {err:.3e}")
+    # only the upper triangle is recorded (manifest's note): the lower must
+    # be its mirror to round-off
+    mirror = float(np.max(np.abs(rrr - rrr.transpose(0, 2, 1))))
+    if mirror > OCTOPOLE_MIRROR_TOL * float(np.max(np.abs(rrr))):
+        raise ValueError(f"int1e_rrr_cart is {mirror:.3e} from symmetric")
+    iu = np.triu_indices(rrr.shape[1])
+    return {
+        "schema": OCTOPOLE_SCHEMA,
+        "name": OCTOPOLE,
+        "description": (
+            f"libcint's int1e_rrr_cart (<m|(r - C)_d (r - C)_e (r - C)_f|n>) "
+            f"on {F_DIPOLE}'s molecule and basis under "
+            f"mol.with_common_orig(C) at C = {DIPOLE_ORIGIN} bohr (the "
+            "parent's dipole_origin); the ten components xxx ... zzz of "
+            "libcint's 27, every permutation checked equal first, and the "
+            "whole checked against its shift from C = 0; each component's "
+            "upper triangle m <= n (np.triu_indices) only, the lower checked "
+            "its mirror to round-off."),
+        "provenance": {
+            "pyscf": pyscf.__version__,
+            "libcint": _libcint_version(),
+            "numpy": np.__version__,
+            "date": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d"),
+            "host": _host(),
+            "command": OCTOPOLE_COMMAND,
+            "mol": {"atom": case.atom, "unit": case.unit,
+                    "charge": case.charge, "spin": case.spin},
+            "basis": _basis_name(case),
+            "cart": case.cart,
+            "nao": int(mol.nao_nr()),
+        },
+        "parent": F_DIPOLE,
+        "components": list(OCTOPOLE_COMPONENTS),
+        "arrays": {
+            "origin": encode_array(c),
+            "int1e_rrr_cart:origin:upper": encode_array(
+                np.stack([rrr[k][iu] for k in range(len(rrr))])),
+        },
+    }
+
+
+def octopole_main(regenerate: bool) -> int:
+    """`--octopole`: rewrite the witness, or (`--check`) compare."""
+    import json
+
+    from .manifest import OCTOPOLE, OCTOPOLE_DIR, octopole_integrals
+
+    path = OCTOPOLE_DIR / f"{OCTOPOLE}.json"
+    fresh = octopole_build()
+    if regenerate:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(dumps(fresh))
+        octopole_integrals()
+        print(f"wrote {path}")
+        return 0
+    tracked = json.loads(path.read_text())
+    if comparable(fresh) == comparable(tracked):
+        print(f"{OCTOPOLE}: matches the tracked witness")
+        return 0
+    print(f"{path}: PySCF now computes it differently from the tracked "
+          "witness; news about PySCF until proven otherwise")
+    return 1
+
+
+# ---------------------------------------------------------------------------
 # The numerical golden store (#655, oracle.numeric)
 # ---------------------------------------------------------------------------
 
@@ -2722,6 +2868,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="the quadrupole witness "
                          "(manifest.quadrupole_integrals) instead of the "
                          "fixtures")
+    ap.add_argument("--octopole", action="store_true",
+                    help="the octopole witness "
+                         "(manifest.octopole_integrals) instead of the "
+                         "fixtures")
     ap.add_argument("--k-gradient", action="store_true",
                     help="the exchange-gradient witness (#618, "
                          "manifest.k_gradient) instead of the fixtures")
@@ -2753,6 +2903,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.error("--j-gradient takes no case names and no other witness")
     if args.quadrupole and (args.names or args.df_gradient):
         ap.error("--quadrupole takes no case names and no --df-gradient")
+    if args.octopole and (args.names or args.df_gradient or args.quadrupole
+                          or args.numeric or args.k_gradient
+                          or args.j_gradient or args.kx):
+        ap.error("--octopole takes no case names and no other witness")
 
     # `oracle.basis` (the converted slot) imports felizjueves.ao.shell,
     # and `oracle.numeric` felizjueves.ao.bse. pytest
@@ -2779,6 +2933,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return df_gradient_main(args.regenerate)
     if args.quadrupole:
         return quadrupole_main(args.regenerate)
+    if args.octopole:
+        return octopole_main(args.regenerate)
     if args.k_gradient:
         return k_gradient_main(args.regenerate)
     if args.j_gradient:

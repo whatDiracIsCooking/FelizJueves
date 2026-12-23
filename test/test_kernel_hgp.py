@@ -141,7 +141,7 @@ def _host(basis, nuclei, target, C=ORIGIN, q=1.0):
         return np.array(kinetic_matrix(basis))
     if target is Target.V:
         return np.array(potential_matrix(basis, nuclei, one_centre=one_centre))
-    e = 2 if target is Target.QUADRUPOLE else 1
+    e = {Target.QUADRUPOLE: 2, Target.OCTOPOLE: 3}.get(target, 1)
     return np.array(multipole_matrix(basis, C, e=e, q=q))
 
 
@@ -171,12 +171,12 @@ def test_the_key_and_the_name() -> None:
     assert kh.hgp_spec(Target.QUADRUPOLE, 2, 3).key() == \
         "quadrupole/d0/(2,3)/b1/quadrupole.hgp/literal"
     names = {kh.hgp_name((t, la, lb)) for t in kh.TARGETS for la, lb in CLASSES}
-    assert len(names) == 20
+    assert len(names) == 24
     assert kh.hgp_name((Target.T, 1, 1)) == "ht_11"
     assert kh.hgp_name((Target.DIPOLE, 0, 1)) == "hmu_01"
     assert kh.hgp_name((Target.QUADRUPOLE, 3, 2)) == "hquad_32"
-    assert [kh.l_max(t) for t in kh.TARGETS] == [1, 1, 1, 3, 3]
-    assert [kh.n_components(t) for t in kh.TARGETS] == [1, 1, 1, 3, 6]
+    assert [kh.l_max(t) for t in kh.TARGETS] == [1, 1, 1, 3, 3, 3]
+    assert [kh.n_components(t) for t in kh.TARGETS] == [1, 1, 1, 3, 6, 10]
     for t in kh.TARGETS:
         k = kh.build_hgp_kernel((t, 1, 0))
         assert k.name == kh.hgp_name((t, 1, 0))
@@ -269,7 +269,8 @@ def test_the_vrr_reaches_the_operators_ket_shift(target, cls) -> None:
     # S and V read up to (a|b); MU also (a|b+1_d); T and Q (a|b+2): the
     # VRR's top is la + lb plus the shift the operator puts on the ket.
     _, bounds = kh.contracted_tables(target, *cls)
-    e = {Target.DIPOLE: 1, Target.QUADRUPOLE: 2, Target.T: 2}.get(target, 0)
+    e = {Target.DIPOLE: 1, Target.QUADRUPOLE: 2, Target.OCTOPOLE: 3,
+         Target.T: 2}.get(target, 0)
     assert max(sum(b) for bnd in bounds.values() for b in bnd) == sum(cls) + e
 
 

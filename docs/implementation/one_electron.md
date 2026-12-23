@@ -795,6 +795,90 @@ pass under nvcc and hipcc with no warning; its device case first ran on
 2026-10-30 and passed on the RTX 3080 and the RX 9060 XT. Nothing
 above (dd), nothing spherical, no traceless tensor, no consumer.
 
+## The octopole, on all three engines
+
+**Status: implemented on MMD, HGP and Rys and interpreted through (ff),
+held to libcint at f; emitted for both vendors; every unit (ss) through (ff) compiled warning-free by hipcc (gfx1200, ROCm 7.2.4), 30 of 30, 2026-12-23, a device-less cloud container; nvcc not run
+(no CUDA toolkit in the session that built it); on no card.** The
+Cartesian third moments `O^{def}_ab = <a| q (r_d - C_d)(r_e - C_e)(r_f -
+C_f) |b>`, the ten components xxx, xxy, xxz, xyy, xyz, xzz, yyy, yyz, yzz,
+zzz (`cartesians(3)` order, the distinct entries of libcint's 27-component
+`int1e_rrr`). Raw third moments, not the traceless octupole tensor. Nothing
+here is scored or measured.
+
+**The key.** `Target.OCTOPOLE` (`octopole`, operator `Operator.OCTOPOLE`),
+appended LAST to both enums so no slot table and no stored key moves; a pair
+class `(la, lb)`, d0 only, unbatched for the dipole's structural reason.
+Three slots: `octopole` (MMD), `octopole.hgp`, `octopole.rys`, none with a
+lever.
+
+**The three kernels.**
+
+- MMD, `kernel_mu.build_oct_kernel` (`oct_{la}{lb}`): the dipole's builder
+  at `e = 3` (`kernel_mu.ORDER[OCTOPOLE] = 3`), the same parameter block,
+  record, `sq = q s` and per-component scatter into `MU[10, n_ao, n_ao]`;
+  `half_inv_zeta` formed (`M^3_1` reads it). `with_overlap` refused.
+- HGP, `kernel_hgp.build_hgp_kernel((Target.OCTOPOLE, la, lb))`
+  (`hoct_{la}{lb}`): the operator moved onto the ket three times, the eight
+  terms of `(|+1_d> + BC_d)(|+1_e> + BC_e)(|+1_f> + BC_f)` (most shifts
+  first), one table whose HRR reads `(a|b + 1_d + 1_e + 1_f)` and every
+  lower shift, the VRR to `la + lb + 3`. Plain stores, no atomics, as the
+  other moments. Every `hmu_` / `hquad_` text is byte-identical.
+- Rys, `kernel_rys.build_rys_kernel((Target.OCTOPOLE, la, lb))`
+  (`roct_{la}{lb}`): the overlap's nodeless 1D tables to `la + lb + 3` into
+  `hoct_`'s skeleton, a drop-in for `hoct_` (parameter blocks tested equal).
+  No Rys node, as for every moment. Every `rquad_` text byte-identical.
+
+The plan carries it: `OneEClass.arrays` / `hgp_arrays(Target.OCTOPOLE)` and
+`walk_one_electron(..., Target.OCTOPOLE, origin=, q=)`, ten components.
+**The host** is `multipole_matrix(basis, C, e=3)`, unchanged.
+
+**The oracle.** A separate witness:
+`test/oracle/octopole/hf_ccpvtz_octopole.json` (273 KB), libcint's
+`int1e_rrr_cart` under `mol.with_common_orig(C)` on `hf_ccpvtz_dipole`'s
+inputs (HF/cc-pVTZ WITH its f shells, 50 AOs, every class (ss) through
+(ff)) at the parent's origin only, each component's upper triangle `m <= n`
+only (the whole would pass the 512 KB file cap; the loader mirrors it).
+`python -m oracle.generate --regenerate --octopole` writes it and refuses
+unless every permutation of an index triple equals its sorted twin bitwise,
+the shift from a fresh `C = 0` call (libcint's `rrr`, `rr`, `r` and `S` at
+0) holds to `1e-14`, and libcint's lower triangle is its upper's mirror to
+`1e-14` of `max|rrr|` (it is 1.6e-14 apart in absolute terms, not bitwise);
+`manifest.octopole_integrals()` holds its inputs to the parent's exactly.
+This is the first moment witness at f (the quadrupole has none).
+
+**Witnesses, all interpreted** (`test_kernel_oct.py`; fast below the cut,
+`slow` above):
+
+- MMD, per ordered class (ss)–(ff): one launch over the class **bitwise**
+  the host block, at both origins and `q = 1, -1, 0.75`; the whole matrix
+  bitwise the placed host and `multipole_matrix(e=3)` off the diagonal
+  shell pairs bitwise, on them within `16 eps`;
+- HGP and Rys against the MMD host on a synthetic off-axis basis through d
+  and f (worst 1.8e-16 / 2.7e-16 of `max|O|` at f), and Rys against `hoct_`;
+  the charge an exact factor;
+- libcint: every engine over the plan, the blocks with `la + lb <= 4` in the
+  fast tier and the whole (ff) matrix `slow`, within `1e-12` of
+  `max|rrr|` (measured 1.06e-15 MMD, 1.20e-15 HGP and Rys); the walk against
+  libcint and `==` `multipole_matrix`; libcint at `C = 0` through the shift;
+- the origin shift on every engine's output, every lower term an MMD kernel
+  (`O(C') = O(C) + δ·Q + δδ·μ + δδδ q S`, the three-index expansion),
+  within `1e-14`.
+
+**The generator.** `python -m felizjueves.emit --oct-l [LMAX]` (2 bare,
+**0..3 only**, exit 2 above) adds `oct_`, `hoct_` and `roct_{la}{lb}` for
+every `la <= lb <= LMAX`, class-major, beside the J ladders, never in the
+bare default nor in `KERNEL_GEN_CMD`; `--hgp-mu-l` keeps writing the dipole
+and quadrupole only (`HGP_MU_TARGETS`). Goldens through (dd), 18 per
+backend, and sha256 digests for the f classes
+(`test/golden/oct_digests.json`), in `test_emit_oct.py`, which also carries
+the nvcc and hipcc compile cases of all 30 units. Registry cases
+`{mmd,hgp,rys}/octopole` L 0..6, compile only, costs modelled.
+
+**Not done:** no card program (`mu_driver` / `hgp_one_e_driver` do not
+carry it), nvcc never run, no derivative, nothing spherical, no traceless
+tensor, no consumer.
+
 ## The HGP route: `S`, `T`, `V`, `MU` and the quadrupole on engine #2
 
 **Status: `S`, `T`, `V` and `MU` built and interpreted, s and p shells;

@@ -30,10 +30,11 @@ from tiers import split_by_l
 
 from felizjueves.emit import __main__ as emit_cli
 from felizjueves.ir import Raw, walk
-from felizjueves.one_electron.kernel_hgp import MOMENTS, build_hgp_kernel, hgp_name
+from felizjueves.one_electron.kernel_hgp import build_hgp_kernel, hgp_name
 
 __all__ = ["_no_tier_env"]  # the autouse fixture, re-exported to this module
 
+MOMENTS = emit_cli.HGP_MU_TARGETS  # the dipole and quadrupole: hoct_ is --oct-l's
 CLASSES = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]
 UNITS = [(t, la, lb) for la, lb in CLASSES for t in MOMENTS]
 ALL = [(t, la, lb) for la, lb in emit_cli.hgp_mu_classes(3) for t in MOMENTS]

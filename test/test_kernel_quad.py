@@ -144,7 +144,8 @@ def test_the_key_and_the_name() -> None:
     assert quad_spec(2, 1).key() == "quadrupole/d0/(2,1)/b1/quadrupole/literal"
     assert quad_name((2, 1)) == build_quad_kernel((2, 1)).name == "quad_21"
     assert build_mu_kernel(quad_spec(2, 1)).name == "quad_21"
-    assert ORDER == {Target.DIPOLE: 1, Target.QUADRUPOLE: 2}
+    assert ORDER == {Target.DIPOLE: 1, Target.QUADRUPOLE: 2,
+                     Target.OCTOPOLE: 3}
     assert n_components(e=2) == NCOMP
     assert ef.multipole_components(2) == ((2, 0, 0), (1, 1, 0), (1, 0, 1),
                                           (0, 2, 0), (0, 1, 1), (0, 0, 2))

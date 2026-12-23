@@ -163,3 +163,33 @@ bare default nor `KERNEL_GEN_CMD`; 8 goldens per backend plus 2 digests
 (`test_emit_rys_quad.py`). Every unit (ss) through (ff) compiled
 warning-free by nvcc (sm_86) and hipcc (gfx1200), 2026-11-09, a device-less
 cloud container. No card program runs it; nothing measured.
+**The octopole (raw third moments) is generated on all three engines,
+interpreted through (ff) and held to libcint at f, compiled by hipcc, on
+no card** (`one_electron.md`, "The octopole, on all three engines"):
+`Target.OCTOPOLE` (`spec.py`, "AN OCTOPOLE CLASS"; appended last to
+`Target` and `Operator`, so no slot or stored key moved; `am` a pair, d0
+only, unbatched, no lever; slots `octopole`, `octopole.hgp`,
+`octopole.rys`): the ten components xxx ... zzz (`cartesians(3)`) of
+`<a| q (r - C)_d (r - C)_e (r - C)_f |b>` into `MU[10, n_ao, n_ao]`. MMD
+is the dipole's builder at `e = 3` (`kernel_mu.build_oct_kernel`,
+`oct_{la}{lb}`); HGP is `kernel_hgp`'s moment skeleton with the operator
+moved onto the ket three times (`hoct_`, eight terms per component, VRR to
+`la + lb + 3`); Rys fills that skeleton with the nodeless 1D tables
+(`roct_`, a drop-in for `hoct_`). Every `mu_` / `quad_` / `hmu_` /
+`hquad_` / `rquad_` text byte-identical; `--hgp-mu-l` pinned to the dipole
+and quadrupole (`HGP_MU_TARGETS`). The oracle is a separate witness,
+`test/oracle/octopole/hf_ccpvtz_octopole.json` (libcint's `int1e_rrr_cart`
+on `hf_ccpvtz_dipole`'s f-bearing inputs at its origin; `python -m
+oracle.generate --regenerate --octopole`, `manifest.octopole_integrals`).
+Interpreted (`test_kernel_oct.py`, fast below the cut, `slow` above): MMD
+bitwise the host block per class (ss)–(ff); HGP and Rys within 2.7e-16 of
+`max|O|` of the MMD host at f; every engine against libcint over the whole
+(ff) matrix, worst 1.2e-15; the origin shift on every engine. `python -m
+felizjueves.emit --oct-l [LMAX]` (2 bare, 0..3 only) writes all three per
+class, never in the bare default nor `KERNEL_GEN_CMD`; goldens through (dd)
+(18 per backend) plus `oct_digests.json` for f (`test_emit_oct.py`). Every
+unit (ss) through (ff), 30 of 30, compiled warning-free by hipcc
+(gfx1200, ROCm 7.2.4), 2026-12-23, a device-less cloud container; **nvcc
+never run** (no CUDA toolkit there). No card program; nothing measured;
+registry cases `{mmd,hgp,rys}/octopole` L 0..6, compile only, costs
+modelled.
