@@ -269,3 +269,19 @@ Cite by number, or by the short key an entry defines (`[Fock]`, `[JEngine]`,
     Journal of Computational Chemistry **29**, 167–175 (2008).
     doi:10.1002/jcc.20702 — def2-universal-JKFIT, the auxiliary basis of the
     numerical golden store's DF metric case (`test/oracle/numeric.py`).
+61. S. Ten-no, "Initiation of explicitly correlated Slater-type geminal
+    theory," Chemical Physics Letters **398**, 56–61 (2004).
+    doi:10.1016/j.cplett.2004.09.041 — the Slater-type geminal `exp(-g r12)`
+    and its Gaussian integrals over `G_m(T, U)`, the F12 operators of the HGP
+    DF metric and `(mn|P)` (#816, `rys/yukawa.py`).
+62. S. Ten-no, "New implementation of second-order Møller-Plesset
+    perturbation theory with an analytic Slater-type geminal," The Journal
+    of Chemical Physics **126**, 014108 (2007). doi:10.1063/1.2403853 — the
+    analytic evaluation of `G_m(T, U)` (closed forms in `erfcx`, the
+    recurrence in `m`) that `rys/yukawa.py`'s upward branch follows (#816).
+63. R. Ahlrichs, "A simple algebraic derivation of the Obara–Saika scheme
+    for general two-electron interaction potentials," Physical Chemistry
+    Chemical Physics **8**, 3072–3077 (2006). doi:10.1039/b605188j — why the
+    Coulomb VRR holds for any operator given its fundamental `[00|00]^(m)`,
+    so the HGP builders swap only the fundamental (#816,
+    `hgp/recurrence.py`'s THE F12 FUNDAMENTALS).

@@ -544,7 +544,29 @@ Ladder `--hgp-grad-eri3-l [LMAX]` (s and p, 0..1, bare 1: 6 units), never
 in the bare default nor in `KERNEL_GEN_CMD`; 12 goldens
 (`test_emit_hgp_grad_df.py`), compiled by nvcc and hipcc warning-free on a
 device-less container (2026-10-30). **No card, no device harness**, not
-measured. **The UNCONTRACTED `(mn|P)` derivative integrals, interpreted
+measured. **The DF gradients on RYS too, `rgmetric_` and
+`rgeri3_`, interpreted through L = 8 and compiled by nvcc and hipcc, on no
+card** (`rys_fock.md`, "The DF gradients on Rys"): keyed
+`.../d1/.../metric.rys/...` and `.../d1/.../eri3.rys/...`
+(`spec.GRADIENT_OFF_NATIVE`), `gradient/kernel_rgmetric.py` and
+`kernel_rgeri3.py`: `hgmetric`'s and `hgeri3`'s whole kernels through seams
+they now expose (`metric_gradient_kernel`, `three_center_gradient_kernel`;
+every `hgmetric_` / `hgeri3_` golden byte-identical) with the Rys rule and
+2D VRR forming each record pair's raised and lowered values, `N = (L + 1)
+// 2 + 1` nodes; so the same parameters, launch and `G` contract.
+`lP + lQ <= 8`, `la + lb + lP <= 8` (`N <= 5`). Interpreted
+(`test_kernel_rgmetric.py`, `test_kernel_rgeri3.py`): every class to L = 8
+against `host_df`, within 16 eps of the split-centre scale at L <= 4 (worst
+9.74 eps) and 128 / 64 eps above it (worst 62.9 eps at (f|g), the 2D
+recurrence's cancellation, 28 eps with 40-digit nodes); against `gmetric` /
+`geri3` and the HGP twins at L <= 4 within 32 eps; against the libcint DF
+gradient witness through (g|g), (f|h), (d|i) and (df|f), (pp|i), (sf|h),
+worst 1.68e-14 of max. Ladders `--rys-grad-metric-l [LMAX]` (bare 4) and
+`--rys-grad-eri3-l [LMAX]` (bare 2), 0..8, never in the bare default nor in
+`KERNEL_GEN_CMD`; 32 goldens (`test_emit_rys_grad_df.py`), those 16 units
+and four L = 8 tops compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4
+(`gfx1200`) warning-free on a device-less cloud container (2026-12-23).
+**No card, no device harness**, not measured. **The UNCONTRACTED `(mn|P)` derivative integrals, interpreted
 and compiled only** (#692; `gradient.md`, "The uncontracted three-center derivative"):
 `gradient/kernel_xeri3.py`'s `xeri3_{la}{lb}{lP}`, keyed
 `coulomb/d1/(la,lb|lP)/b1/eri3/uncontracted` (#693's kernel-body lever

@@ -85,6 +85,16 @@ ROUND-OFF, NOT BITWISE, against the hosts (`eri.density_fit.metric`,
 `eri.density_fit.eri3`, McMurchie & Davidson on `reference.pq`) and against
 the MMD kernels: another recurrence associates differently.
 
+THE F12 OPERATORS (#816). A key whose operator is `YUKAWA` (`exp(-g r12) /
+r12`) or `SLATER` (`exp(-g r12)`) builds the same kernel with the seed of
+`hgp.recurrence.f12_prelude` in place of the Coulomb one -- the VRR, HRR,
+staging, launch and scatter unchanged -- and ONE more parameter, the scalar
+`g` (fp64, one per launch), right after the integer counts. Names:
+`hymetric_` / `hsmetric_` and `hyeri3_` / `hseri3_` (`y` Yukawa, `s`
+Slater). The plain operators: `f12 = -exp(-g r12) / g`'s `-1/g` is the
+caller's. A Coulomb key builds exactly the kernel it built before (an IR
+hash over the ladder is held unchanged by test_kernel_hgp_f12.py).
+
 SCOPE. The builders accept any class the DAGs accept, but correctness is
 tested for s and p shells only (`HGP_DF_L_MAX = 1`: the metric's (s|s),
 (s|p), (p|p) and `(mn|P)`'s six classes `la <= lb <= 1`, `lP <= 1`), and the
@@ -115,6 +125,7 @@ from felizjueves.hgp.recurrence import PAIR as PAIR_FACTOR
 from felizjueves.hgp.recurrence import (
     PQ_PARAMS,
     THETA,
+    f12_prelude,
     fundamental_prelude,
     hrr_body,
     hrr_name,
@@ -143,6 +154,7 @@ from felizjueves.ir import (
     Stmt,
     Var,
     Weighted,
+    Yukawa,
     walk,
 )
 from felizjueves.spec import Engine, Operator, Spec, Target
@@ -155,6 +167,7 @@ __all__ = [
     "S_AUX",
     "build_heri3_kernel",
     "build_hmetric_kernel",
+    "G_PARAM",
     "acc_name",
     "eri3_class",
     "heri3_name",
@@ -179,6 +192,9 @@ HGP_DF_L_MAX = 1  # the highest shell l the HGP DF kernels are tested for
 PAIR, BRA, KET, OUT = "pair", "ip", "iq", "metric"  # the metric
 CELL, BRA3, KET3, OUT3 = "cell", "ib", "ik", "eri3"  # the three-center
 S_AUX = "s_aux"  # the aux record's `s`, as the MMD kernels spell it
+G_PARAM = "g"  # the F12 operator's exponent, one per launch (#816)
+_F12 = (Operator.YUKAWA, Operator.SLATER)
+_LETTER = {Operator.COULOMB: "", Operator.YUKAWA: "y", Operator.SLATER: "s"}
 _DIAGONAL = (
     "diagonal aux shell pair (off_p == off_q): the lower triangle a >= b "
     "only, each mirrored once -- kernel_jab's diagonal rule, so (P|Q) and "
@@ -193,16 +209,16 @@ _PA = frozenset(Factor.pa(d) for d in range(3))
 ZERO_QC, ZERO_PA = _QC, _PA  # public, for gradient.kernel_hgmetric
 
 
-def hmetric_spec(lP: int, lQ: int) -> Spec:
+def hmetric_spec(lP: int, lQ: int,
+                 operator: Operator = Operator.COULOMB) -> Spec:
     """The aux class `(lP, lQ)` on the HGP engine: `.../metric.hgp/...`."""
-    return Spec(Operator.COULOMB, 0, (lP, lQ), Target.METRIC,
-                engine=Engine.HGP)
+    return Spec(operator, 0, (lP, lQ), Target.METRIC, engine=Engine.HGP)
 
 
-def heri3_spec(la: int, lb: int, lP: int) -> Spec:
+def heri3_spec(la: int, lb: int, lP: int,
+               operator: Operator = Operator.COULOMB) -> Spec:
     """The class `(la, lb, lP)` on the HGP engine: `.../eri3.hgp/...`."""
-    return Spec(Operator.COULOMB, 0, (la, lb, lP), Target.ERI3,
-                engine=Engine.HGP)
+    return Spec(operator, 0, (la, lb, lP), Target.ERI3, engine=Engine.HGP)
 
 
 def _spec(cls, target: Target, make) -> Spec:
@@ -215,17 +231,25 @@ def _spec(cls, target: Target, make) -> Spec:
     return spec
 
 
+def _letter(cls: object) -> str:
+    return _LETTER[cls.operator] if isinstance(cls, Spec) else ""
+
+
 def hmetric_name(cls: Spec | tuple[int, int]) -> str:
-    """`hmetric_` and the two `l`s, `_`-separated once any is two digits."""
+    """`hmetric_` and the two `l`s, `_`-separated once any is two digits;
+    an F12 key's `hymetric_` / `hsmetric_` (module docstring)."""
     am = cls.am if isinstance(cls, Spec) else tuple(cls)
-    return "hmetric_" + ("_" if max(am) > 9 else "").join(map(str, am))
+    return (f"h{_letter(cls)}metric_"
+            + ("_" if max(am) > 9 else "").join(map(str, am)))
 
 
 def heri3_name(cls: Spec | tuple[int, int, int]) -> str:
     """`heri3_` and the three `l`s, `_`-separated once any is two digits:
-    `h` before `kernel_eri3.eri3_name`'s spelling (`heri3_011`)."""
+    `h` before `kernel_eri3.eri3_name`'s spelling (`heri3_011`); an F12
+    key's `hyeri3_` / `hseri3_`."""
     am = cls.am if isinstance(cls, Spec) else tuple(cls)
-    return "heri3_" + ("_" if max(am) > 9 else "").join(map(str, am))
+    return (f"h{_letter(cls)}eri3_"
+            + ("_" if max(am) > 9 else "").join(map(str, am)))
 
 
 def metric_class(cls: Spec | tuple[int, int]) -> AmClass:
@@ -278,8 +302,9 @@ def _expr_reads(e: object) -> set[str]:
 
 
 def _reads(body: tuple[Stmt, ...]) -> set[str]:
-    """Every name the `Decl`, `Assign`, `Boys` and `Rys` statements of
-    `body` read, and a `For`'s bounds, nested statements included."""
+    """Every name the `Decl`, `Assign`, `Boys`, `Rys` and `Yukawa`
+    statements of `body` read, and a `For`'s bounds, nested statements
+    included."""
     out: set[str] = set()
     for st in walk(body):
         if isinstance(st, Decl):
@@ -288,6 +313,8 @@ def _reads(body: tuple[Stmt, ...]) -> set[str]:
             out |= _expr_reads(st.value)
         elif isinstance(st, (Boys, Rys)):
             out |= _expr_reads(st.t)
+        elif isinstance(st, Yukawa):
+            out |= _expr_reads(st.t) | _expr_reads(st.u)
         elif isinstance(st, For):
             out |= set().union(*(_expr_reads(e)
                                  for e in (st.start, st.stop, st.step)))
@@ -310,8 +337,12 @@ def _live(body: tuple[Stmt, ...], wanted: set[str]) -> tuple[Stmt, ...]:
             if st.dst not in live:
                 continue
             live |= _expr_reads(st.t)
+        elif isinstance(st, Yukawa):
+            if st.dst not in live:
+                continue
+            live |= _expr_reads(st.t) | _expr_reads(st.u)
         elif not isinstance(st, Note):
-            raise TypeError(f"_live takes Decls, Notes and Boys, got "
+            raise TypeError(f"_live takes Decls, Notes, Boys and Yukawa, got "
                             f"{type(st).__name__}")
         kept.append(st)
     return tuple(reversed(kept))
@@ -365,15 +396,20 @@ def _quartet_scalars(p: Expr, q: Expr, ket_pair: Expr) -> tuple[Stmt, ...]:
 
 
 def vrr_ket_body(dag: vrr.VrrDag, zero: frozenset[Factor], centre: str,
-                 ket: Var) -> tuple[Stmt, ...]:
+                 ket: Var, operator: Operator = Operator.COULOMB
+                 ) -> tuple[Stmt, ...]:
     """One aux record's statements inside the bra loop, up to the VRR: the
     aux exponent `aq`, `PQ`, the quartet scalars, the prelude and `dag`'s
     VRR with its `zero` terms dropped and everything its targets do not read
     gone with them; every target `(e, f, 0)` is the local `vrr_name` of it.
     `centre` names the bra centre's three locals (`A`, `P`); the bra
-    exponent and pair factor are the locals `pe` and `up`."""
-    prelude, fundamental = fundamental_prelude(max(
-        n[2] for n in dag.terms if vrr.is_leaf(n)))
+    exponent and pair factor are the locals `pe` and `up`. An F12
+    `operator` takes `f12_prelude`'s seed, `g` the kernel's `G_PARAM`."""
+    top = max(n[2] for n in dag.terms if vrr.is_leaf(n))
+    if operator in _F12:
+        prelude, fundamental = f12_prelude(top, operator, Var(G_PARAM))
+    else:
+        prelude, fundamental = fundamental_prelude(top)
     body: tuple[Stmt, ...] = (
         *(Decl(n, Scalar.F64, init=_c(Fn.SUB, Var(f"{centre}{d}"),
                                       Index("A", (ket, Lit(d)))))
@@ -392,7 +428,8 @@ def vrr_ket_body(dag: vrr.VrrDag, zero: frozenset[Factor], centre: str,
 
 
 def _ket_body(cls: AmClass, zero: frozenset[Factor], centre: str,
-              ket: Var) -> tuple[tuple[Stmt, ...], list[tuple[Cart, Cart]]]:
+              ket: Var, operator: Operator = Operator.COULOMB
+              ) -> tuple[tuple[Stmt, ...], list[tuple[Cart, Cart]]]:
     """`vrr_ket_body` of `cls`'s whole DAG, then one `c += V` per boundary
     value; and the boundary `(e, f)` in `hgp.vrr.targets` order."""
     bnd = [(e, f) for e, f, _ in vrr.targets(cls)]
@@ -400,7 +437,7 @@ def _ket_body(cls: AmClass, zero: frozenset[Factor], centre: str,
         Assign(Var(_acc(e, f)), _c(Fn.ADD, Var(_acc(e, f)),
                                    Var(vrr_name((e, f, 0)))))
         for e, f in bnd)
-    return (*vrr_ket_body(vrr.build(cls), zero, centre, ket),
+    return (*vrr_ket_body(vrr.build(cls), zero, centre, ket, operator),
             *accumulate), bnd
 
 
@@ -430,12 +467,19 @@ def _i32(n: str, shape: tuple[Expr, ...]) -> Param:
     return Param(n, Scalar.I32, array=True, shape=shape)
 
 
-def metric_params() -> tuple[Param, ...]:
-    """`kernel_metric`'s parameters, in its order."""
+def _g(operator: Operator) -> tuple[Param, ...]:
+    """The F12 kernels' one extra parameter, `g`; none for Coulomb."""
+    return (Param(G_PARAM, Scalar.F64),) if operator in _F12 else ()
+
+
+def metric_params(operator: Operator = Operator.COULOMB
+                  ) -> tuple[Param, ...]:
+    """`kernel_metric`'s parameters, in its order; an F12 operator adds
+    `g` after the counts."""
     npair, nrec, naux = Var("n_pair"), Var("n_rec"), Var("n_aux")
     return (
         Param("n_pair", Scalar.I32), Param("n_rec", Scalar.I32),
-        Param("n_aux", Scalar.I32),
+        Param("n_aux", Scalar.I32), *_g(operator),
         _f64("A", (nrec, Lit(3))), _f64("alpha", (nrec,)),
         _f64(S_AUX, (nrec,)),
         *(_i32(n, (npair,)) for n in ("p_rec0", "p_rec1", "q_rec0",
@@ -445,12 +489,15 @@ def metric_params() -> tuple[Param, ...]:
     )
 
 
-def _eri3_params() -> tuple[Param, ...]:
-    """`kernel_eri3`'s parameters, in its order."""
+def _eri3_params(operator: Operator = Operator.COULOMB
+                 ) -> tuple[Param, ...]:
+    """`kernel_eri3`'s parameters, in its order; an F12 operator adds `g`
+    after the counts."""
     ncell, nbra, naux_rec = Var("n_cell"), Var("n_bra_rec"), Var("n_aux_rec")
     return (
         *(Param(n, Scalar.I32) for n in ("n_cell", "n_bra_rec", "n_aux_rec",
                                          "n_ao", "n_aux")),
+        *_g(operator),
         _f64("zeta_ab", (nbra,)), _f64("P", (nbra, Lit(3))),
         _f64("XPA", (nbra, Lit(3))), _f64("XPB", (nbra, Lit(3))),
         _f64("s_ab", (nbra,)),
@@ -464,7 +511,8 @@ def _eri3_params() -> tuple[Param, ...]:
 
 
 def metric_kernel(lP: int, lQ: int, bra: tuple[Stmt, ...],
-                  ket: tuple[Stmt, ...], *, name: str, title: str) -> Kernel:
+                  ket: tuple[Stmt, ...], *, name: str, title: str,
+                  operator: Operator = Operator.COULOMB) -> Kernel:
     """The metric kernel's engine-neutral skeleton: one thread per staged aux
     shell pair, the accumulators `metric_acc(e, f)` zeroed, the P records
     walked serially (`bra`, the bra record's statements, then the Q records,
@@ -521,7 +569,7 @@ def metric_kernel(lP: int, lQ: int, bra: tuple[Stmt, ...],
         Note(title),
         *_thread(PAIR, "n_pair", per_pair, "aux shell pair"),
     )
-    return Kernel(name, metric_params(), body)
+    return Kernel(name, metric_params(operator), body)
 
 
 def metric_acc(e: Cart, f: Cart) -> str:
@@ -539,7 +587,7 @@ def build_hmetric_kernel(cls: Spec | tuple[int, int], *,
     rowsP, rowsQ = vrr.cartesians(lP), vrr.cartesians(lQ)
     ip = Var(BRA)
     ket_body, bnd = _ket_body(metric_class(spec), _PA | _QC, "A",
-                              Var(KET))
+                              Var(KET), spec.operator)
     assert bnd == [(e, f) for e in rowsP for f in rowsQ]
     bra: tuple[Stmt, ...] = (
         Decl("pe", Scalar.F64, init=Index("alpha", (ip,))),
@@ -548,11 +596,13 @@ def build_hmetric_kernel(cls: Spec | tuple[int, int], *,
         Note("U_P = s_aux of the bra record: c (pi/alpha)^(3/2), K = 1"),
         Decl("up", Scalar.F64, init=Index(S_AUX, (ip,))),
     )
+    what = ("DF Coulomb metric" if spec.operator is Operator.COULOMB else
+            f"DF {spec.operator} two-center integral (#816)")
     return metric_kernel(
         lP, lQ, bra, ket_body, name=name or hmetric_name(spec),
-        title=(f"DF Coulomb metric on the HGP engine, class (lP, lQ) = "
+        title=(f"{what} on the HGP engine, class (lP, lQ) = "
                f"({lP}, {lQ}): (P|Q) = ({lP}0|{lQ}0) with exponent-0 partners "
-               "(eri/density_fit/kernel_hgp.py)"))
+               "(eri/density_fit/kernel_hgp.py)"), operator=spec.operator)
 
 
 KetBody = Callable[[AmClass, Var],
@@ -564,10 +614,13 @@ def build_heri3_kernel(cls: Spec | tuple[int, int, int], *,
     """The HGP three-center kernel of one class (module docstring); its
     parameters, launch and output are `kernel_eri3.build_eri3_kernel`'s."""
     spec = _spec(cls, Target.ERI3, heri3_spec)
+    op = spec.operator
     return three_center_kernel(
-        spec, lambda hcls, ket: _ket_body(hcls, _QC, "P", ket),
+        spec, lambda hcls, ket: _ket_body(hcls, _QC, "P", ket, op),
         name=name or heri3_name(spec),
-        title="three-center DF integral on the HGP engine",
+        title=("three-center DF integral on the HGP engine"
+               if op is Operator.COULOMB else
+               f"three-center DF {op} integral on the HGP engine (#816)"),
         origin="eri/density_fit/kernel_hgp.py")
 
 
@@ -684,4 +737,4 @@ def three_center_kernel(spec: Spec, ket: KetBody, *, name: str, title: str,
         *_thread(CELL, "n_cell", per_cell,
                  "(AO shell pair, aux shell) cell"),
     )
-    return Kernel(name, _eri3_params(), body)
+    return Kernel(name, _eri3_params(spec.operator), body)

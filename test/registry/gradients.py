@@ -60,6 +60,12 @@ CASES = [
     # The metric's HGP twin (kernel_hgmetric): interpreted through L = 4,
     # compiled for s and p (test_emit_hgp_df.py), on no card.
     *ladder("hgp", "metric", 1, compile=range(3), interpreted=range(5)),
+    # The DF gradients on Rys (kernel_rgmetric, kernel_rgeri3): interpreted
+    # through L = 8 (N = 5), compiled by nvcc and hipcc on the bare ladders
+    # and at L = 8 (test_emit_rys_grad_df.py), on no card.
+    *ladder("rys", "metric", 1, compile=(0, 1, 2, 3, 4, 8),
+            interpreted=range(9)),
+    *ladder("rys", "eri3", 1, compile=(0, 1, 2, 8), interpreted=range(9)),
     # The dipole and quadrupole gradients (kernel_gmu): interpreted and
     # compiled by nvcc and hipcc through (ff); no device test.
     *(case for q in ("dipole", "quadrupole") for case in ladder(
@@ -186,6 +192,8 @@ TESTS = {
         Classes("hgp", "k", 1),
     "test/test_emit_hgp_grad_df.py::test_X_compiles_the_hgp_gradient_unit":
         Classes("hgp", "eri3", 1),
+    "test/test_emit_rys_grad_df.py::test_X_compiles_the_rys_gradient_unit":
+        Classes("rys", "eri3", 1),
     "test/test_emit_grad_f.py::test_X_compiles_the_fock_gradient_unit":
         Classes("hgp", "f", 1),
     "test/test_emit_grad_dfx.py::test_X_compiles_the_xeri3_unit":

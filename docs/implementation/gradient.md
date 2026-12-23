@@ -37,7 +37,11 @@ card; the kinetic, overlap and nuclear-attraction gradients on HGP
 (`hgt_`, `hgs_`, `ghv_`, through (ff)) are interpreted and compiled, not
 run on a card, and so are their Rys twins (`rgs_`, `rgt_`, `rgv_`, "The
 one-electron gradients on Rys"); the HGP `(mn|P)` gradient `hgeri3` is interpreted and
-compiled only, no card. The uncontracted `(nabla m n|P)` of `xeri3_`
+compiled only, no card. The two DF gradients on Rys quadrature,
+`rgmetric_` and `rgeri3_` (`rys_fock.md`, "The DF gradients on Rys": the
+HGP twins' seams with the Rys rule), are interpreted through L = 8 against
+the host, the MMD and HGP kernels and libcint, and compiled by nvcc and
+hipcc; no card. The uncontracted `(nabla m n|P)` of `xeri3_`
 (#692, "The uncontracted three-center derivative") is interpreted through
 (ff|i) against a host held to libcint, and compiled by nvcc and hipcc; it
 has not run on a card. The uncontracted metric derivative `ipmetric_`

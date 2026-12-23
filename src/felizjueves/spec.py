@@ -149,6 +149,26 @@ argument, not the key's, since both layouts run the same block. Like
 `total_am` indexes no [JEngine] row, and it is unbatched by decision
 (`_ERI_BATCH_REFUSAL`).
 
+A SPIN-ORBIT CLASS IS DECLARED BEFORE IT IS BUILT (#817, milestone 22).
+The Breit-Pauli two-electron spin-orbit integral `W_k(ab|cd) = ((nabla a x
+nabla b)_k|cd)` -- real, antisymmetric in `a, b`, symmetric in `c, d`,
+libcint's `int2e_p1vxp1` in libcint's sign, three components, the axis `k`
+outermost -- is contracted three ways, one target per shape:
+`Target.SOJ`, the Coulomb matrix `J_k(mn) = SUM_ls D_ls W_k(mn|ls)`, a PAIR
+class `(la, lb)` (the output pair, as `JX`'s); `Target.SOK`, the exchange
+matrix `K_k(mn) = SUM_ls D_ls W_k(ml|sn)`, a quartet in K's Hermite pairing
+`(la, lc, lb, ld)` (the kernel writes `K_k`, the caller forms `K_k -
+K_k^T`); and `Target.SOERI3`, the three-center `W_k(mn|P) = ((nabla m x
+nabla n)_k|P)`, libcint's `int3c2e_pvxp1`, a TRIPLE `(la, lb, lP)`. Their
+operator is `COULOMB` and their order 0: the gradients act on electron
+coordinates, not on nuclei. Every one is refused on EVERY engine
+(`SPIN_ORBIT_ISSUES`), each message naming the issue that builds that
+(target, engine) kernel and lifts that one refusal -- #818..#820 on MMD,
+#821..#823 on HGP, #824..#826 on Rys -- so no spin-orbit key exists yet and
+every pre-existing key is byte-identical. The host reference all nine are
+held to is `gradient.host_so`, itself held to libcint
+(`oracle.manifest.so_witness`).
+
 A CROSS-OVERLAP CLASS IS AN ORDERED PAIR ACROSS TWO BASES. `Target.SX` is
 the rectangular overlap `S_{B1,B2}[m, n] = <m|n>` with `m` an AO of one
 basis and `n` of another (the same molecule in two basis sets, or two
@@ -320,7 +340,11 @@ route's point-charge VRR, per nucleus, its Hellmann-Feynman row by
 translational invariance). And
 `ERI3` on `Engine.HGP`, ``coulomb/d1/(0,1|2)/b1/eri3.hgp/literal``
 (`gradient.kernel_hgeri3`: the three-center DF gradient, the Cartesian rule
-on all three centres by `kernel_hgp`'s VRR and the bra HRR).
+on all three centres by `kernel_hgp`'s VRR and the bra HRR). And `ERI3`
+and `METRIC` on `Engine.RYS`, ``coulomb/d1/(0,1|2)/b1/eri3.rys/literal``
+and ``coulomb/d1/(1,2)/b1/metric.rys/literal`` (`gradient.kernel_rgeri3`,
+`gradient.kernel_rgmetric`: the HGP twins with the Rys rule and its 2D
+VRR forming the raised and lowered values).
 `DIPOLE` and `QUADRUPOLE` at d1 are the moments' nuclear gradients,
 `G[c, A, k] += SUM_mn M_mn dMU^c_mn/dR_{A,k}` per component about a fixed
 origin (`gradient.kernel_gmu`, `gmu_` / `gquad_`), `am` the pair:
@@ -481,6 +505,10 @@ class Operator(StrEnum):
     DIPOLE = "dipole"  # q (r - C): mu_ab = <a|q (r - C)|b>, e = 1
     # The second-moment (quadrupole) operator: e = 2, six components.
     QUADRUPOLE = "quadrupole"  # q (r - C)(r - C): <a|q (r-C)_d (r-C)_e|b>
+    # The F12 correlation-factor operators (#816), density-fitted only:
+    # `METRIC` and `ERI3` at derivative order 0 (`F12_OPERATORS` below).
+    YUKAWA = "yukawa"  # exp(-g r12) / r12, g a runtime argument
+    SLATER = "slater"  # exp(-g r12)
 
 
 class Target(StrEnum):
@@ -563,6 +591,17 @@ class Target(StrEnum):
     # class of every ordering (eri/full_eri/kernel_dense, module docstring
     # "A DENSE-ERI CLASS").
     ERI_DENSE = "eri_dense"
+    # The Breit-Pauli two-electron spin-orbit integral, W_k(ab|cd) =
+    # ((nabla a x nabla b)_k|cd) (#817; module docstring "A SPIN-ORBIT
+    # CLASS"), contracted three ways, each DECLARED and refused on every
+    # engine until its kernel issue lifts the refusal (`SPIN_ORBIT_ISSUES`):
+    # the Coulomb matrix J_k(mn) = SUM_ls D_ls W_k(mn|ls), a PAIR class
+    # (la, lb); the exchange matrix K_k(mn) = SUM_ls D_ls W_k(ml|sn), K's
+    # Hermite pairing (la, lc, lb, ld); the three-center W_k(mn|P), a
+    # TRIPLE (la, lb, lP).
+    SOJ = "soj"
+    SOK = "sok"
+    SOERI3 = "soeri3"
 
 
 class Engine(StrEnum):
@@ -588,7 +627,7 @@ AM_LENGTH: dict[Target, int] = {
     Target.SX: 2, Target.METRIC: 2, Target.ERI3: 3, Target.PAIR_BOUND: 2,
     Target.RECORD_BOUND: 2, Target.DIPOLE: 2, Target.QUADRUPOLE: 2,
     Target.KX1: 4, Target.KXC: 4, Target.JX: 2, Target.ERI: 4,
-    Target.ERI_DENSE: 4,
+    Target.ERI_DENSE: 4, Target.SOJ: 2, Target.SOK: 4, Target.SOERI3: 3,
 }
 
 
@@ -608,7 +647,36 @@ OPERATOR_OF: dict[Target, Operator] = {
     Target.KX1: Operator.COULOMB, Target.KXC: Operator.COULOMB,
     Target.JX: Operator.COULOMB, Target.ERI: Operator.COULOMB,
     Target.ERI_DENSE: Operator.COULOMB,
+    # #817: the spin-orbit integrals are Coulomb integrals of gradients of
+    # the functions (electron coordinates, not nuclear: derivative order 0)
+    Target.SOJ: Operator.COULOMB, Target.SOK: Operator.COULOMB,
+    Target.SOERI3: Operator.COULOMB,
 }
+
+# THE F12 OPERATORS (#816). `OPERATOR_OF` stays each target's one DEFAULT
+# operator; the density-fitting targets `METRIC` and `ERI3` also take the
+# Yukawa `exp(-g r12)/r12` and the Slater `exp(-g r12)` -- the two-electron
+# integrals over the correlation factor a DF-MP2-F12 energy needs. `g` is a
+# runtime kernel argument, not a key field; the operator is already the key's
+# first segment, so every Coulomb key is byte-identical. Each refusal below
+# says why.
+F12_OPERATORS = (Operator.YUKAWA, Operator.SLATER)
+F12_TARGETS = frozenset((Target.METRIC, Target.ERI3))
+# The engines whose METRIC / ERI3 builders take an F12 operator. HGP's twins
+# land with #816; MMD's and Rys's are the sibling issues #815 and #814, and
+# until they land their builders spell the Coulomb fundamental only, so a key
+# that reached them would build the wrong operator.
+F12_ENGINES = frozenset((Engine.HGP,))
+_F12_TARGET_REFUSAL = (
+    "the F12 operators are density-fitted only (#816): the two- and "
+    "three-center METRIC and ERI3; the four-center, one-electron and "
+    "bound targets are Coulomb's or their own operator's")
+_F12_ORDER_REFUSAL = (
+    "an F12 integral is built at derivative order 0 only (#816); its "
+    "gradient is a later issue")
+_F12_ENGINE_REFUSAL = (
+    "only the HGP engine builds the F12 fundamental G_m(T, U) so far (#816); "
+    "the MMD and Rys twins are #815 and #814")
 
 
 # Each target's NATIVE engine (#401): the one its key does not spell. `F` is
@@ -694,6 +762,36 @@ _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
         "the fused F is built on HGP only ([Fock] §3.2); a fused MMD F is "
         "#326, not yet built"
     ),
+}
+
+
+# The spin-orbit targets (#817, module docstring "A SPIN-ORBIT CLASS"):
+# declared, and refused on EVERY engine, each (target, engine) naming the
+# issue that builds its kernel and lifts that one refusal -- delete its
+# entry here when it lands. The host reference all nine are held to is
+# `gradient.host_so`.
+SPIN_ORBIT_TARGETS = frozenset((Target.SOJ, Target.SOK, Target.SOERI3))
+SPIN_ORBIT_ISSUES: dict[tuple[Target, Engine], tuple[int, str]] = {
+    (Target.SOERI3, Engine.MMD): (818, "soeri3_"),
+    (Target.SOJ, Engine.MMD): (819, "soj_"),
+    (Target.SOK, Engine.MMD): (820, "sok_"),
+    (Target.SOERI3, Engine.HGP): (821, "hsoeri3_"),
+    (Target.SOJ, Engine.HGP): (822, "hsoj_"),
+    (Target.SOK, Engine.HGP): (823, "hsok_"),
+    (Target.SOERI3, Engine.RYS): (824, "rsoeri3_"),
+    (Target.SOJ, Engine.RYS): (825, "rsoj_"),
+    (Target.SOK, Engine.RYS): (826, "rsok_"),
+}
+_SO_WHAT = {
+    Target.SOJ: "spin-orbit Coulomb matrix J_k",
+    Target.SOK: "spin-orbit exchange matrix K_k",
+    Target.SOERI3: "three-center spin-orbit tensor W_k(mn|P)",
+}
+_ENGINE_REFUSAL |= {
+    (t, e): (f"the {_SO_WHAT[t]} on {e} is declared, not built: its kernel "
+             f"{prefix} is #{n} (gradient.host_so is the host reference it "
+             "is held to)")
+    for (t, e), (n, prefix) in SPIN_ORBIT_ISSUES.items()
 }
 
 
@@ -845,9 +943,12 @@ _D1_ONLY_REFUSAL = (
 # `METRIC` on HGP, the DF metric's (`gradient.kernel_hgmetric`), and
 # `DIPOLE` on HGP, the dipole's about a fixed origin on `hmu_`'s route
 # (`gradient.kernel_hgmu`), and `QUADRUPOLE` on HGP, the raw second
-# moments' on `hquad_`'s (`gradient.kernel_hgquad`); and `S`, `T` and `V`
-# on Rys, the one-electron gradients by the Rys factorisation on the HGP
-# twins' skeletons (`gradient.kernel_rys_grad`, `rgs_` / `rgt_` / `rgv_`).
+# moments' on `hquad_`'s (`gradient.kernel_hgquad`); and `ERI3` and
+# `METRIC` on Rys, the same two DF gradients with the Rys rule and its 2D
+# VRR in place of the HGP VRR (`gradient.kernel_rgeri3`,
+# `gradient.kernel_rgmetric`); and `S`, `T` and `V` on Rys, the
+# one-electron gradients by the Rys factorisation on the HGP twins'
+# skeletons (`gradient.kernel_rys_grad`, `rgs_` / `rgt_` / `rgv_`).
 # MMD `J` at d1 stays refused: its gradient is `JAB`'s, through the J chain.
 GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.K, Engine.HGP),
@@ -858,6 +959,8 @@ GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.METRIC, Engine.HGP),
                                  (Target.DIPOLE, Engine.HGP),
                                  (Target.QUADRUPOLE, Engine.HGP),
+                                 (Target.ERI3, Engine.RYS),
+                                 (Target.METRIC, Engine.RYS),
                                  (Target.S, Engine.RYS),
                                  (Target.T, Engine.RYS),
                                  (Target.V, Engine.RYS)))
@@ -866,7 +969,8 @@ _GRADIENT_REFUSAL = (
     "a first derivative is built for S, T, V, DIPOLE, QUADRUPOLE, JAB, JX, "
     "K, KX1, KXC, METRIC, ERI3, ERI and DQ on "
     "the MMD engine, and for F, J, K, T, S, V, ERI3, METRIC, DIPOLE and "
-    "QUADRUPOLE on the HGP engine, and for S, T and V on the Rys engine "
+    "QUADRUPOLE on the HGP engine, and for ERI3, METRIC, S, T and V on "
+    "the Rys engine "
     "(felizjueves.gradient, "
     "felizjueves.hessian); this target's gradient is a follow-up"
 )
@@ -961,13 +1065,26 @@ class Spec:
             raise ValueError(f"operator {self.operator!r} is not an Operator")
         if not isinstance(self.target, Target):
             raise ValueError(f"target {self.target!r} is not a Target")
-        if self.operator is not OPERATOR_OF[self.target]:
+        if self.engine is None:
+            object.__setattr__(self, "engine", NATIVE_ENGINE[self.target])
+        if self.operator in F12_OPERATORS:
+            if self.target not in F12_TARGETS:
+                raise ValueError(
+                    f"operator {self.operator} on target {self.target}: "
+                    f"{_F12_TARGET_REFUSAL}")
+            if self.derivative_order != 0:
+                raise ValueError(
+                    f"operator {self.operator} at derivative order "
+                    f"{self.derivative_order!r}: {_F12_ORDER_REFUSAL}")
+            if self.engine not in F12_ENGINES:
+                raise ValueError(
+                    f"operator {self.operator} on engine {self.engine}: "
+                    f"{_F12_ENGINE_REFUSAL}")
+        elif self.operator is not OPERATOR_OF[self.target]:
             raise ValueError(
                 f"target {self.target} is built from operator "
                 f"{OPERATOR_OF[self.target]}, not {self.operator}"
             )
-        if self.engine is None:
-            object.__setattr__(self, "engine", NATIVE_ENGINE[self.target])
         if not isinstance(self.engine, Engine):
             raise ValueError(f"engine {self.engine!r} is not an Engine")
         why = _ENGINE_REFUSAL.get((self.target, self.engine))
