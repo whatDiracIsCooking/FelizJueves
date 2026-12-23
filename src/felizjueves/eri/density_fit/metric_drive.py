@@ -40,6 +40,7 @@ from felizjueves.eri.density_fit.kernel_metric import (
     PARAM_OF,
     build_metric_kernel,
     launch_shape,
+    metric_spec,
 )
 from felizjueves.eri.density_fit.kernel_rmetric import build_rmetric_kernel
 from felizjueves.eri.density_fit.metric import MetricClass, metric_classes
@@ -64,9 +65,13 @@ def metric_kernel(lP: int, lQ: int, engine: Engine = Engine.MMD,
     launch and output), built once. `lowstack` forces the MMD kernel's form (None:
     the builder's default)."""
     if operator is not Operator.COULOMB:
+        if engine is Engine.MMD:  # #815, either form
+            return build_metric_kernel(metric_spec(lP, lQ, operator),
+                                       lowstack=lowstack)
         if engine is not Engine.HGP:
             raise ValueError(f"operator {operator} on engine {engine}: only "
-                             "the HGP twins take an F12 operator (#816)")
+                             "the HGP (#816) and MMD (#815) twins take an "
+                             "F12 operator")
         return build_hmetric_kernel(hmetric_spec(lP, lQ, operator))
     if engine is Engine.HGP:
         return build_hmetric_kernel((lP, lQ))

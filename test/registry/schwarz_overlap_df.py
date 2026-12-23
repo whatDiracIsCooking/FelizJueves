@@ -12,9 +12,12 @@ CASES = [
     *ladder("mmd", "schwarz", 0, compile=(0, 2, 4), gpu=(0, 2, 4),
             cards=dict.fromkeys(BOTH, (0, 2, 4))),
     # The metric through (i|i) and (mn|P) through (ff|i): both cards since #606.
-    *ladder("mmd", "metric", 0, compile=range(5), gpu=range(13),
+    # Compiled through the same reach since the F12 twins (#815): their
+    # units compile at every class of it (test_emit_f12.py); Coulomb's own
+    # compile-only tests stop at L = 4.
+    *ladder("mmd", "metric", 0, compile=range(13), gpu=range(13),
             cards=dict.fromkeys(BOTH, range(13))),
-    *ladder("mmd", "eri3", 0, compile=range(5), gpu=range(13),
+    *ladder("mmd", "eri3", 0, compile=range(13), gpu=range(13),
             cards=dict.fromkeys(BOTH, range(13))),
     # The HGP twins, s and p: the RTX 3080 only.
     *ladder("hgp", "metric", 0, compile=range(3), gpu=range(3),
@@ -79,6 +82,12 @@ TESTS = {
         span("mmd", "metric", 0, range(5)),
     # (mn|P).
     "test/test_emit_eri3.py::test_X_compiles_the_eri3_class": Classes("mmd", "eri3"),
+    # The F12 twins (#815): Yukawa and Slater, every d0 mode, the operator
+    # not part of the key (a variant of the case, as a mode is).
+    "test/test_emit_f12.py::test_X_compiles_the_f12_metric":
+        Classes("mmd", "metric"),
+    "test/test_emit_f12.py::test_X_compiles_the_f12_eri3":
+        Classes("mmd", "eri3"),
     "test/test_eri3_device.py::test_X_every_eri3_class_through_l4_matches_the_host":
         span("mmd", "eri3", 0, range(5)),
     "test/test_eri3_device.py::test_X_eri3_through_ff_i_matches_libcint":

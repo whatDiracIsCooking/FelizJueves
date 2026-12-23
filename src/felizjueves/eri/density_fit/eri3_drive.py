@@ -78,6 +78,7 @@ from felizjueves.eri.density_fit.kernel_eri3 import (
     build_bra_transform_kernel,
     build_eri3_kernel,
     build_warp_eri3_kernel,
+    eri3_spec,
     launch_shape,
     warp_launch_shape,
 )
@@ -105,9 +106,13 @@ def eri3_kernel(la: int, lb: int, lP: int, engine: Engine = Engine.MMD,
     once. `lowstack` forces the MMD kernel's form (None: the builder's
     default)."""
     if operator is not Operator.COULOMB:
+        if engine is Engine.MMD:  # #815, either form
+            return build_eri3_kernel(eri3_spec(la, lb, lP, operator),
+                                     lowstack=lowstack)
         if engine is not Engine.HGP:
             raise ValueError(f"operator {operator} on engine {engine}: only "
-                             "the HGP twins take an F12 operator (#816)")
+                             "the HGP (#816) and MMD (#815) twins take an "
+                             "F12 operator")
         return build_heri3_kernel(heri3_spec(la, lb, lP, operator))
     if engine is Engine.HGP:
         return build_heri3_kernel((la, lb, lP))
@@ -180,18 +185,26 @@ def packed_kernel(la: int, lb: int, lP: int,
                   spherical_aux: bool = False,
                   spherical_bra: bool = False,
                   rolled: bool = False, warp: bool = False,
-                  mixed: bool = False) -> Kernel:
+                  mixed: bool = False,
+                  operator: Operator = Operator.COULOMB) -> Kernel:
     """`build_eri3_kernel((la, lb, lP), packed=True)`, built once;
     `spherical_aux` its solid-harmonic aux mode, `spherical_bra` with it
     the fully spherical one (#745), and `rolled` either one's rolled form
     (#748); `warp` the warp-per-cell form of either (#749); `mixed` the
-    rolled form's mixed-precision one."""
+    rolled form's mixed-precision one. `operator` an F12 one's twin (#815:
+    the square, packed and spherical modes; the rolled, mixed and warp
+    forms are Coulomb's and refuse it)."""
+    if warp and operator is not Operator.COULOMB:
+        raise ValueError(f"the warp form is Coulomb's, not {operator}'s "
+                         "(#815)")
     if warp:
         if not spherical_aux or rolled or lowstack is False:
             raise ValueError("the warp form is a spherical-aux one")
         return build_warp_eri3_kernel((la, lb, lP),
                                       spherical_bra=spherical_bra)
-    return build_eri3_kernel((la, lb, lP), lowstack=lowstack, packed=True,
+    cls = ((la, lb, lP) if operator is Operator.COULOMB
+           else eri3_spec(la, lb, lP, operator))  # #815: an F12 twin
+    return build_eri3_kernel(cls, lowstack=lowstack, packed=True,
                              spherical_aux=spherical_aux,
                              spherical_bra=spherical_bra, rolled=rolled,
                              mixed=mixed)
@@ -203,7 +216,9 @@ def launch_packed(cls: Eri3Class, cells: dict[str, Sequence[int]],
                   spherical_aux: bool = False,
                   spherical_bra: bool = False,
                   rolled: bool = False, warp: bool = False,
-                  mixed: bool = False) -> np.ndarray:
+                  mixed: bool = False,
+                  operator: Operator = Operator.COULOMB, g: float = 0.0,
+                  yukawa: YukawaRule | None = None) -> np.ndarray:
     """One interpreted launch of `cls`'s packed kernel over the cells
     `cells` names (`PACKED_CELL_ARRAYS`, `packed_cells`' arrays), writing
     into (a copy of) `out`, `(n_col, n_aux)`, which is returned. The
@@ -213,7 +228,8 @@ def launch_packed(cls: Eri3Class, cells: dict[str, Sequence[int]],
     in spherical aux columns; `spherical_bra` (with it) the fully spherical
     mode, `n_col` in spherical bra functions (#745); `rolled` the rolled
     form of either (#748); `warp` the warp-per-cell form (#749), a block
-    of `WARP_LANES` per cell (`threads` unused)."""
+    of `WARP_LANES` per cell (`threads` unused). `operator` an F12 one's
+    twin at exponent `g` (#815), whose `Yukawa` needs `yukawa`."""
     n_col, naux = out.shape
     n_cell = len(cells["dst"])
     grid, block = (warp_launch_shape(n_cell) if warp
@@ -223,10 +239,12 @@ def launch_packed(cls: Eri3Class, cells: dict[str, Sequence[int]],
                if k in (*cls.BRA_ARRAYS, *cls.AUX_ARRAYS)}
     flat = Interpreter(packed_kernel(cls.la, cls.lb, cls.lP, lowstack,
                                      spherical_aux, spherical_bra, rolled,
-                                     warp, mixed),
-                       launch=Launch(grid, block, 1), boys=boys).run(
+                                     warp, mixed, operator),
+                       launch=Launch(grid, block, 1), boys=boys,
+                       yukawa=yukawa).run(
         n_cell=n_cell, n_bra_rec=cls.n_bra_rec, n_aux_rec=cls.n_aux_rec,
         n_col=n_col, n_aux=naux, **{OUT: out.reshape(-1)}, **records,
+        **({} if operator is Operator.COULOMB else {"g": float(g)}),
         **{k: np.array(cells[k], dtype=np.int32)
            for k in PACKED_CELL_ARRAYS})[OUT]
     return np.asarray(flat).reshape(n_col, naux)
