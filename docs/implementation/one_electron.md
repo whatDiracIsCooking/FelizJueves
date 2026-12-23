@@ -1014,6 +1014,10 @@ HGP kernels are untouched; every HGP golden is byte-identical.
 `dipole.rys` are engine slots that refuse every lever. `QUADRUPOLE` is
 legal too (below, `quadrupole.rys`); `SX` stays refused on Rys. Units are `rs_{la}{lb}`, `rt_`, `rv_`, `rmu_`, every
 shell `l <= 3` (`kernel_rys.L_MAX`).
+`S`, `T` and `V` at d1 on Rys (`rgs_`, `rgt_`, `rgv_`) are
+`gradient.md`'s, "The one-electron gradients on Rys": these 1D tables on the
+HGP gradients' weighted contracted tables; the moments stay refused at d1
+and d2 on Rys.
 
 **The route.** Per primitive pair, each boundary value is a product of
 three 1D integrals:

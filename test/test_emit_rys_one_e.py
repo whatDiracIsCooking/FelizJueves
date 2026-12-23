@@ -223,13 +223,16 @@ def test_above_f_says_why(tmp_path, capsys) -> None:
 # --- the compile (a compiler, no card) ----------------------------------------
 
 
-def _compile(tc, backend: str, unit, tmp_path: Path) -> None:
+def _compile(tc, backend: str, unit, tmp_path: Path, *,
+             build=build_rys_kernel) -> None:
+    """Compile `build(unit)`'s unit alone (test_emit_rys_grad.py passes
+    its own builder)."""
     import devcache
 
     from felizjueves.performance import measured
 
     emit, arch, ext = BACKEND[backend]
-    k = build_rys_kernel(unit)
+    k = build(unit)
     main = f"{k.name}.{ext}"
     target = (f"-arch=sm_{tc.arch}" if tc.name == "nvcc"
               else f"--offload-arch={tc.arch}")
