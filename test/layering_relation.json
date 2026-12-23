@@ -2308,6 +2308,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "gradient.kernel_rgmetric": [
@@ -2325,6 +2327,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "gradient.kernel_xeri3": [
