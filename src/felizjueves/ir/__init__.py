@@ -8,7 +8,7 @@ dataclass over tuples, so a `Kernel` is hashable and two of them compare with
     Kernel(name, params, body, consts=())
     Const(name, type, values)     -- a read-only table, `__constant__` (#748)
     Stmt = Decl | Assign | For | If | Break | WarpReduce | LaneBroadcast
-         | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys
+         | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys | Yukawa
     Expr = Weighted | Index | Call | Lit | Var
     Fragment(name, binds, body)   -- spliced into a kernel by Inline(fragment, bindings)
 
@@ -81,7 +81,7 @@ PRECISION HYGIENE (#338). Every expression has a type (`expr_type`), and a
 - `SQRT` and `EXP` keep their argument's float type (an I32 argument is F64,
   as before). `Boys` is fp64 only: its `T` may not be F32 and its `dst` must
   be an F64 array -- there is no fp32 Boys function. `Rys` likewise: an
-  F64 `T` into two F64 arrays.
+  F64 `T` into two F64 arrays; `Yukawa` an F64 `T` and `U` into one.
 - A store (`Assign`, a `Decl`'s init, `AtomicAdd`, `WarpReduce`) of F32 into
   F64, of F64 into F32, or of F32 into I32 is refused; an I32 into either
   float type converts. `For` bounds may not be F32.
@@ -827,6 +827,50 @@ class Rys:
         _expr(self.t, "Rys t")
 
 
+@dataclass(frozen=True)
+class Yukawa:
+    """`dst[0] = sqrt(u) G_-1(t, u)` and `dst[m + 1] = G_m(t, u)` for every
+    `m` in `0..top`: the fundamentals' special function of the Yukawa and
+    Slater operators (#816; `felizjueves.rys.yukawa`),
+
+        G_m(T, U) = integral_0^1 u^(2m) exp(-T u^2 - U (1 - u^2) / u^2) du
+
+    `Boys`'s two-argument twin: `U = 0` is `F_m(T)` (and slot 0 the finite
+    `sqrt(pi)/2`-scaled limit, not the divergent `G_-1`). One statement for
+    every order, as `Boys` is. `dst` is a LOCAL F64 array `Decl`'d with the
+    one extent `top + 2`, which the `Kernel` checks; `top` is an int fixed
+    at build (the writer spells it as a template argument). `t` and `u` are
+    fp64. Its semantics are INJECTED into the interpreter (`yukawa=`), as
+    `Boys`'s are.
+
+    `slater=True` fills the Slater operator's DIFFERENCES instead, `dst[0] =
+    sqrt(u) (G_-1 - G_0)` and `dst[m] = G_(m-1) - G_m` for `m` in `1..top`,
+    extent `top + 1`: formed where they cancel least (`rys.yukawa.slater`).
+    """
+
+    dst: str
+    top: int
+    t: Expr
+    u: Expr
+    slater: bool = False
+
+    @property
+    def extent(self) -> int:
+        """The one extent `dst` is `Decl`'d with."""
+        return self.top + 1 if self.slater else self.top + 2
+
+    def __post_init__(self) -> None:
+        _ident(self.dst, "Yukawa dst")
+        if type(self.top) is not int or self.top < 0:
+            raise ValueError(f"Yukawa top must be an int >= 0, not "
+                             f"{self.top!r}")
+        _expr(self.t, "Yukawa t")
+        _expr(self.u, "Yukawa u")
+        if type(self.slater) is not bool:
+            raise ValueError(f"Yukawa slater must be a bool, not "
+                             f"{self.slater!r}")
+
+
 # ---------------------------------------------------------------------------
 # Fragments: a device-code block with a checked binding contract
 # ---------------------------------------------------------------------------
@@ -907,6 +951,10 @@ def _free_uses(body: tuple[Stmt, ...]) -> tuple[dict[str, str], set[str], set[st
                 read(s.t)
                 use(s.nodes, "array")
                 use(s.weights, "array")
+            elif isinstance(s, Yukawa):
+                read(s.t)
+                read(s.u)
+                use(s.dst, "array")
             elif isinstance(s, For):
                 read(s.start)
                 read(s.stop)
@@ -1031,9 +1079,9 @@ class Inline:
 
 
 Stmt = (Decl | Assign | For | If | Break | WarpReduce | LaneBroadcast
-        | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys)
+        | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys | Yukawa)
 STMT_TYPES = (Decl, Assign, For, If, Break, WarpReduce, LaneBroadcast,
-              AtomicAdd, Note, Raw, Inline, Barrier, Boys, Rys)
+              AtomicAdd, Note, Raw, Inline, Barrier, Boys, Rys, Yukawa)
 
 
 # ---------------------------------------------------------------------------
@@ -1118,6 +1166,8 @@ def _exprs_of(s: Stmt) -> tuple[Expr | None, ...]:
         return tuple(e for _, e in s.bindings)
     if isinstance(s, (Boys, Rys)):
         return (s.t,)
+    if isinstance(s, Yukawa):
+        return (s.t, s.u)
     return ()
 
 
@@ -1329,6 +1379,14 @@ def _check_types(params: tuple[Param, ...], body: tuple[Stmt, ...],
             if dst is not None and dst is not Scalar.F64:
                 raise PrecisionError(f"Boys into {s.dst!r}: an {dst.name} "
                                      "array, not F64")
+        elif isinstance(s, Yukawa):
+            if Scalar.F32 in (ty(s.t), ty(s.u)):
+                raise PrecisionError(f"Yukawa into {s.dst!r}: fp64 only, "
+                                     "there is no fp32 G_m; TO_F64 its T, U")
+            dst = lookup(s.dst)
+            if dst is not None and dst is not Scalar.F64:
+                raise PrecisionError(f"Yukawa into {s.dst!r}: an {dst.name} "
+                                     "array, not F64")
         elif isinstance(s, Rys):
             if ty(s.t) is Scalar.F32:
                 raise PrecisionError(f"Rys into {s.nodes!r}: fp64 only, there "
@@ -1479,6 +1537,16 @@ class Kernel:
                 raise ValueError(
                     f"Boys into {s.dst!r} needs a LOCAL F64 array Decl'd "
                     f"with the one extent {s.top + 1} (top + 1)")
+        for s in stmts:
+            if not isinstance(s, Yukawa):
+                continue
+            d = arrays.get(s.dst)
+            if (d is None or d.space is not Space.LOCAL or d.type is not Scalar.F64
+                    or len(d.shape) != 1 or not isinstance(d.shape[0], Lit)
+                    or d.shape[0].value != s.extent):
+                raise ValueError(
+                    f"Yukawa into {s.dst!r} needs a LOCAL F64 array Decl'd "
+                    f"with the one extent {s.extent}")
         for s in stmts:
             if not isinstance(s, Rys):
                 continue

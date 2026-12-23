@@ -145,7 +145,8 @@ def test_rys_eri3_l_adds_its_units_beside_the_df_ladders(tmp_path) -> None:
     assert _run(tmp_path, "cuda", "--L", "0", "--rys-eri3-l", "1",
                 "--eri3-l", "0", "--hgp-eri3-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.cu", "eri3_000.cu",
-                                "heri3_000.cu", "reri3_000.cu",
+                                "heri3_000.cu", "hyeri3_000.cu",
+                                "hseri3_000.cu", "reri3_000.cu",
                                 "reri3_001.cu", "reri3_010.cu"}
 
 

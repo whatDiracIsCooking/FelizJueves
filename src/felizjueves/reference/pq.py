@@ -15,6 +15,15 @@ THE THETA CONVENTION LIVES IN `fundamental`, AND NOWHERE ELSE IN THIS PACKAGE.
 `theta` is the argument every function here takes; `theta_of` is how it is
 formed from the pair exponents. Both are pinned there, with the citation.
 
+THE F12 OPERATORS (#816, `operator_pq`). The Yukawa `exp(-g r)/r` and the
+Slater `exp(-g r)` keep the recurrence and swap the fundamental's `F_m(T)`
+for `G_m(T, U)`, `U = g^2 / (4 theta^2)`, or for `(g / (2 theta^2))
+(G_(m-1) - G_m)`: the recurrence needs only `d/dT G_m = -G_(m+1)`, which
+holds. Those come from `rys.yukawa_exact` at 17 digits -- the 40-digit route,
+sharing nothing with the fp64 one a kernel runs (`rys.yukawa`) -- and the
+Slater difference is formed THERE, in decimal, so the host carries no
+cancellation the kernel does. Memoised per `(T, U)`.
+
 float64 throughout. Read by tests and by the interpreter's pins; nothing that
 emits kernel text may import this module.
 """
@@ -26,6 +35,7 @@ import struct
 from functools import cache
 
 from felizjueves.reference.boys import boys
+from felizjueves.rys.yukawa_exact import yukawa_exact
 
 R = tuple[int, int, int]
 Vec = tuple[float, float, float]
@@ -58,6 +68,70 @@ def fundamental(m: int, pq: Vec, theta: float) -> float:
     return _TWO_OVER_SQRT_PI * theta * (-2.0 * t2) ** m * boys(m, T)
 
 
+# The highest `m` the F12 fundamental is formed to at once: every order a
+# call asks below it is one decimal evaluation per (T, U).
+_F12_TOP = 20
+
+
+@cache
+def _f12_moments(operator: str, T: float, U: float, g: float
+                 ) -> tuple[float, ...]:
+    """`X_m(T, U)`, m = 0.._F12_TOP: `G_m` (Yukawa) or `(g / (2 theta^2))
+    (G_(m-1) - G_m)` (Slater; `g / (2 theta^2) = 2 U / g`), in decimal."""
+    if U == 0.0:
+        if operator == "yukawa":
+            return tuple(boys(m, T) for m in range(_F12_TOP + 1))
+        raise ValueError("the Slater host at g = 0 is the overlap product; "
+                         "it is not formed here")
+    import decimal
+    with decimal.localcontext() as ctx:
+        ctx.prec = 40
+        G = yukawa_exact(_F12_TOP, T, U, digits=20)
+        if operator == "yukawa":
+            return tuple(float(x) for x in G[1:])
+        w = 2 * decimal.Decimal(U) / decimal.Decimal(g)
+        return tuple(float(w * (G[m] - G[m + 1]))
+                     for m in range(_F12_TOP + 1))
+
+
+def operator_fundamental(m: int, pq: Vec, theta: float, *, operator: str,
+                         g: float) -> float:
+    """[0]^(m) of an F12 operator: `fundamental`'s weight times `X_m`."""
+    if not 0 <= m <= _F12_TOP:
+        raise ValueError(f"m = {m} above the F12 host's top {_F12_TOP}")
+    t2 = theta * theta
+    T = t2 * (pq[0] * pq[0] + pq[1] * pq[1] + pq[2] * pq[2])
+    U = 0.25 * g * g / t2
+    x = _f12_moments(operator, T, U, g)[m]
+    return _TWO_OVER_SQRT_PI * theta * (-2.0 * t2) ** m * x
+
+
+def operator_pq(operator: str, g: float):
+    """`pq(p, q, PQ, theta)` of the Yukawa or Slater operator at exponent
+    `g` (module docstring): the evaluator the DF hosts take as `pq=`. The
+    operator is named by its key spelling, `"yukawa"` or `"slater"`
+    (`spec.Operator`'s values; this module does not import `spec`)."""
+    if operator not in ("yukawa", "slater"):
+        raise ValueError(f"operator_pq takes 'yukawa' or 'slater', not "
+                         f"{operator!r}")
+    g = float(g)
+    if not g >= 0.0:
+        raise ValueError(f"g = {g!r} must be >= 0")
+
+    def fund(m: int, pqv: Vec, theta: float) -> float:
+        return operator_fundamental(m, pqv, theta, operator=operator, g=g)
+
+    def evaluate(p: R, q: R, pqv: Vec, theta: float) -> float:
+        _check_r(p)
+        _check_r(q)
+        r = (p[0] + q[0], p[1] + q[1], p[2] + q[2])
+        sign = -1.0 if sum(q) % 2 else 1.0
+        pqv = (float(pqv[0]), float(pqv[1]), float(pqv[2]))
+        return sign * _nodes(pqv, theta, fund, (operator, g))(r, 0)
+
+    return evaluate
+
+
 def _check_r(r: R) -> None:
     if len(r) != 3 or not (type(r[0]) is int and r[0] >= 0
                            and type(r[1]) is int and r[1] >= 0
@@ -80,7 +154,7 @@ def one_centre(r: R, m: int, pq: Vec, theta: float) -> float:
     return _nodes(pq, theta)(tuple(r), m)
 
 
-def _nodes(pq: Vec, theta: float):
+def _nodes(pq: Vec, theta: float, fund=None, tag=None):
     """The memoised `node(r, m)` of one `(PQ, theta)`, kept across calls.
 
     A caller walks every `(p, q)` of a block at one `(PQ, theta)`, and each
@@ -91,23 +165,26 @@ def _nodes(pq: Vec, theta: float):
     by the four float64s' bytes, which tell -0.0 from 0.0 where `==` would
     not; a theta that is not a float gets a memo of its own, uncached.
     """
+    fund = fundamental if fund is None else fund
     if type(theta) is not float:
-        return _node_fn(pq, theta)
+        return _node_fn(pq, theta, fund)
     key = _KEY(pq[0], pq[1], pq[2], theta)
+    if tag is not None:
+        key = (key, tag)
     node = _MEMOS.get(key)
     if node is None:
         if len(_MEMOS) >= _MEMOS_MAX:
             del _MEMOS[next(iter(_MEMOS))]  # the oldest
-        node = _MEMOS[key] = _node_fn(pq, theta)
+        node = _MEMOS[key] = _node_fn(pq, theta, fund)
     return node
 
 
 _KEY = struct.Struct("<4d").pack
-_MEMOS: dict[bytes, object] = {}
+_MEMOS: dict[object, object] = {}
 _MEMOS_MAX = 64
 
 
-def _node_fn(pq: Vec, theta: float):
+def _node_fn(pq: Vec, theta: float, fund=fundamental):
     @cache
     def node(r: R, m: int) -> float:
         for d in range(3):
@@ -119,7 +196,7 @@ def _node_fn(pq: Vec, theta: float):
                     down2 = r[:d] + (r[d] - 2,) + r[d + 1 :]
                     value += (r[d] - 1) * node(down2, m + 1)
                 return value
-        return fundamental(m, pq, theta)
+        return fund(m, pq, theta)
 
     return node
 

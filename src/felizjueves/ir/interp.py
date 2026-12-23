@@ -106,6 +106,11 @@ compare against (test/test_layering.py).
 device routine's own operation order), and a kernel that runs a `Rys`
 without one raises.
 
+`Yukawa` likewise (#816): `yukawa=(top, T, U, slater) -> (sqrt(U) G_-1,
+G_0, .., G_top)`, or the Slater differences when `slater` (the pins pass
+`felizjueves.rys.yukawa.moments`, the device routine's own operation
+order), and a kernel that runs a `Yukawa` without one raises.
+
 FRAGMENTS. An `Inline` evaluates its bindings in the host's scope -- a scalar
 bind is a read-only copy typed by its value, an array bind an alias of the
 host array -- then runs the fragment's body with ONLY those names visible,
@@ -156,6 +161,7 @@ from felizjueves.ir import (
     Var,
     WarpReduce,
     Weighted,
+    Yukawa,
     is_f32,
 )
 
@@ -712,6 +718,8 @@ class _Thread:
             self.boys(s)
         elif isinstance(s, Rys):
             self.rys(s)
+        elif isinstance(s, Yukawa):
+            self.yukawa(s)
         elif isinstance(s, Inline):
             yield from self.inline(s)
         elif isinstance(s, Raw):
@@ -757,6 +765,26 @@ class _Thread:
         for i in range(s.n):
             self.store(Index(s.nodes, (Lit(i),)), float(x[i]))
             self.store(Index(s.weights, (Lit(i),)), float(w[i]))
+
+    def yukawa(self, s: Yukawa) -> None:
+        """`dst[0] = sqrt(U) G_-1`, `dst[m + 1] = G_m(T, U)`, m = 0..top, from
+        the injected evaluator (module docstring)."""
+        rule = getattr(self.interp, "yukawa", None)
+        if rule is None:
+            raise InterpError("Yukawa run but no yukawa= evaluator injected")
+        T, U = self.eval(s.t), self.eval(s.u)
+        if type(T) is F32 or type(U) is F32:
+            raise InterpError("Yukawa of an F32: there is no fp32 G_m")
+        arr = self.array(s.dst)
+        if arr.type is not Scalar.F64 or arr.data.shape != (s.extent,):
+            raise InterpError(f"Yukawa into {s.dst!r}: not an F64 array of "
+                              f"{s.extent}")
+        g = rule(s.top, float(T), float(U), s.slater)
+        if len(g) != s.extent:
+            raise InterpError(f"yukawa= returned {len(g)} values for top = "
+                              f"{s.top}")
+        for i in range(s.extent):
+            self.store(Index(s.dst, (Lit(i),)), float(g[i]))
 
     def inline(self, s: Inline) -> Generator[Any, Any, None]:
         """Bind the names in the host's scopes, then run the body in isolation.
@@ -855,6 +883,8 @@ def _butterfly(values: list[float | int]) -> int | float:
 
 # The injected Rys rule: `(n, T) -> (nodes, weights)`, each `n` floats.
 RysRule = Callable[[int, float], tuple[Any, Any]]
+# The injected G_m: `(top, T, U, slater) -> the statement's values`.
+YukawaRule = Callable[[int, float, float, bool], Any]
 
 
 class Interpreter:
@@ -862,13 +892,15 @@ class Interpreter:
 
     def __init__(self, kernel: Kernel, *, launch: Launch | None = None,
                  boys: Callable[[int, float], float] | None = None,
-                 rys: RysRule | None = None) -> None:
+                 rys: RysRule | None = None,
+                 yukawa: YukawaRule | None = None) -> None:
         if not isinstance(kernel, Kernel):
             raise TypeError("interpret takes a Kernel")
         self.kernel = kernel
         self.launch = Launch() if launch is None else launch
         self.boys = boys
         self.rys = rys
+        self.yukawa = yukawa
         self.iterations: Counter[str] = Counter()
         # Array params whose declared extents could not be evaluated, and why.
         self.unchecked: dict[str, str] = {}
@@ -1020,13 +1052,15 @@ class _Warp:
 def interpret(kernel: Kernel, *, launch: Launch | None = None,
               boys: Callable[[int, float], float] | None = None,
               rys: RysRule | None = None,
+              yukawa: YukawaRule | None = None,
               **inputs: Any) -> dict[str, np.ndarray]:
     """Execute every Stmt: Decl, Assign, For, If, Break, WarpReduce, AtomicAdd.
 
     Returns a copy of every OUT array after the launch. The warp reduction is
     emulated on the host (see the module docstring for the machine).
     """
-    return Interpreter(kernel, launch=launch, boys=boys, rys=rys).run(**inputs)
+    return Interpreter(kernel, launch=launch, boys=boys, rys=rys,
+                       yukawa=yukawa).run(**inputs)
 
 
 class _Alone:

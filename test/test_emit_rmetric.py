@@ -154,6 +154,7 @@ def test_it_adds_its_units_beside_the_other_metric_ladders(tmp_path) -> None:
                 "--hgp-metric-l", "0", "--metric-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.cu", "rmetric_00.cu",
                                 "rmetric_01.cu", "hmetric_00.cu",
+                                "hymetric_00.cu", "hsmetric_00.cu",
                                 "metric_00.cu"}
 
 
