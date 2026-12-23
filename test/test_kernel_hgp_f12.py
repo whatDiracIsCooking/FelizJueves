@@ -305,6 +305,7 @@ def test_an_f12_kernel_needs_its_evaluator_and_its_engine() -> None:
     with pytest.raises(InterpError, match="yukawa="):
         metric_matrix_kernel(AUX, boys=boys, engine=HGP,
                              operator=Operator.SLATER, g=1.0)
-    with pytest.raises(ValueError, match="only the HGP twins"):
-        metric_matrix_kernel(AUX, boys=boys, operator=Operator.YUKAWA, g=1.0,
-                             yukawa=moments)
+    # MMD takes an F12 operator since #815; Rys does not yet (#814)
+    with pytest.raises(ValueError, match="F12 operator"):
+        metric_matrix_kernel(AUX, boys=boys, engine=Engine.RYS,
+                             operator=Operator.YUKAWA, g=1.0, yukawa=moments)
