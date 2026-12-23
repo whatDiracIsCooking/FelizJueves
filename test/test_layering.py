@@ -4301,6 +4301,32 @@ RULES["gradient_host_so"] = _rule(
 RULE_OF["gradient.host_so"] = "gradient_host_so"
 EDGES["gradient.host_so"] = frozenset(
     ("ao.shell", "eri.density_fit.eri3", "eri.eri"))
+# The spin-orbit exchange matrix kernel (#820, `gradient.kernel_sok`):
+# `kernel_kx`'s rolled form with the curl, on `kernel_gk`'s tables and K's
+# plan two bra orders up; `gradient.host_so` is its witness.
+_SO_WITNESS = ("`gradient.host_so` is the witness the kernel is held to; "
+               "the builder must not reach it")
+RULES["sok_builder"] = _rule(
+    "kernel_sok.py: the spin-orbit exchange matrix kernel -- key -> IR, K's "
+    "plan two bra orders up, `kernel_gk`'s compact tables, rolled sums and "
+    "ket signs, the K seams' fragment bindings and the per-axis `E` tables "
+    "(`e_fragment`)",
+    ("spec", "=ir", "plan", "mmd.e_fragment", "mmd.recurrence",
+     "mmd.kernel", "gradient.kernel_gk", "eri.k_exchange.kernel_k",
+     "eri.k_exchange.levers.seams"),
+    ao=_SO_WITNESS, **{"gradient.host_so": _SO_WITNESS,
+                       "gradient.host": _SO_WITNESS},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_sok"] = "sok_builder"
+EDGES["gradient.kernel_sok"] = frozenset(
+    ("eri.k_exchange.kernel_k", "eri.k_exchange.levers.seams",
+     "gradient.kernel_gk", "ir", "mmd.e_fragment", "mmd.kernel",
+     "mmd.recurrence", "plan.schedule", "plan.targets", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the spin-orbit "
+                       "exchange ladder through `kernel_sok`",
+                       RULES["driver"].may | {"gradient.kernel_sok"},
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_sok"}
 RULES["driver"] = Rule(RULES["driver"].why + ", and the DF gradient ladder "
                        "through `kernel_gmetric`, `kernel_geri3`",
                        RULES["driver"].may | frozenset(_DF_GRAD_BUILDERS),

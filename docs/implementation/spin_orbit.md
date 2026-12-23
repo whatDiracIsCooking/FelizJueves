@@ -6,7 +6,8 @@ refused until its kernel issue (#818..#826) lands. Landed: `soeri3_` on MMD
 (#818), generated, interpreted against the host and libcint's witness,
 nvcc- and hipcc-compiled through (dd|d), on no card, not measured
 ("`soeri3_`" below), and `soj_` on MMD (#819), the same through (dd)
-("The Coulomb kernel `soj_`" below), and `soeri3_`'s HGP twin `hsoeri3_`
+("The Coulomb kernel `soj_`" below), `sok_` on MMD (#820), the same
+through (dd|dd) ("The exchange kernel `sok_`" below), and `soeri3_`'s HGP twin `hsoeri3_`
 (#821), the same as `soeri3_` ("`hsoeri3_`" below), and its Rys twin
 `rsoeri3_` (#824), the same ("`rsoeri3_`" below). Everything else:
 nothing generated, compiled, run on a
@@ -253,3 +254,45 @@ of max|W|); the aux block, the row window (bitwise) and sub-cells as
 `soeri3_`'s. All 18 classes through (dd|d) compiled alone by nvcc 13.0
 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) with no warning in generated text.
 On no card; not measured. One form.
+
+## The exchange kernel `sok_` (#820)
+
+`gradient/kernel_sok.py`, one unit `sok_{la}{lc}_{lb}{ld}` per K class
+(`Target.SOK`, MMD, d0, `COULOMB`; `--sok-l [LMAX]`, 0..2, 1 bare, never in
+the default nor in `KERNEL_GEN_CMD`):
+
+    K_k(ab) = SUM_cd D_cd W_k(ac|db)       bra record (a, c), ket (b, d)
+
+scattered by `atomicAdd` into a caller-zeroed `X[3, n_ao, n_ao]`; the
+caller forms `K_k - K_k^T`. It is `hessian.kernel_kx`'s rolled form (one
+warp per bra record, kets over `threadIdx.y`, per-axis compact tables,
+`I_bd[p]` per `(b, d)` row, `Y[3 n_a]` per `b` row) with the curl in place
+of one derivative: the electron gradient of a primitive is the negated
+centre derivative, so the product of two is the product of the centre
+derivatives, and on the tables, for `m != n`,
+
+    S_mn = 2 alpha [2 gamma T(a+m, c+n) - c_n T(a+m, c-n)]
+           - a_m   [2 gamma T(a-m, c+n) - c_n T(a-m, c-n)]
+    W_k  = S_mn - S_nm,  (k, m, n) cyclic,  T(a', c') = SUM_p E^{a'c'}_p I[p]
+
+Each axis's table is plain, moved on `a`, or moved on `c`, never both, so
+the tables are one index up on both sides `(la + 1, lc + 1)` and `I[p]`
+runs to `|p| <= la + lc + 2`: the plan is the d0 K class
+`(la + 1, lc + 1 | lb, ld)` (`sok_pq_spec`). The issue's pair-distribution
+form (`-eps_kmn d_r,n d_A,m (mn)`) is the same quantity; the per-function
+form was chosen because it reuses `kernel_kx`'s table sums unchanged.
+
+Checked (test/test_kernel_sok.py, interpreted): every K class through
+(dd|dd) against `host_so.so_quartet` -- the s, p classes on a two-atom s, p
+basis, the classes with a d on a two-atom s, p, d basis -- at
+`oracle.tolerance.F64_REL` (1e-12) of a round-off scale (the host's route
+with every term in `|.|`; a class whose `K_k` cancels to round-off, two s
+shells on one line, is held to its terms), measured at most 1.2 eps of
+that scale (6.6e-15 relative) on the fast classes, 2026-12-23; libcint's
+36 recorded witness quartets contracted with the witness density, the
+same bar; the whole `K_k` of the s, p basis against `host_so.so_k`; the
+lane count a reassociation. Classes above `L + 2 = 4` are `slow`. Compiled
+(test/test_emit_sok.py) by nvcc 13.0 (`sm_86`) and hipcc 7.2.4
+(`gfx1200`) at six golden classes and (dd|dd). On no card; not measured.
+The interpreted output (`sok_launch` / `sok_matrix` there) is the
+comparison point for `hsok_` (#823) and `rsok_` (#826).

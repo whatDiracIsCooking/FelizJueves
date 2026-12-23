@@ -20,6 +20,12 @@ CASES = [
     # rsoeri3_, its Rys twin (#824): interpreted against host_so and
     # soeri3_ through (dd|d), compiled by nvcc and hipcc there; no card.
     *ladder("rys", "soeri3", 0, compile=range(7)),
+    # sok_ (#820), the spin-orbit exchange matrix K_k on MMD: interpreted
+    # every K class through (dd|dd) against gradient.host_so (and libcint's
+    # witness quartets), compiled by nvcc and hipcc at the goldens and
+    # (dd|dd); no device test.
+    *ladder("mmd", "sok", 0, compile=(0, 1, 2, 3, 4, 8),
+            interpreted=range(9)),
 ]
 
 # The paths whose change touches this family (sample.py's change weighting):
@@ -30,6 +36,7 @@ PATHS = (
     "src/felizjueves/gradient/kernel_soj.py",
     "src/felizjueves/gradient/kernel_hsoeri3.py",
     "src/felizjueves/gradient/kernel_rsoeri3.py",
+    "src/felizjueves/gradient/kernel_sok.py",
 )
 
 TESTS = {
@@ -41,4 +48,6 @@ TESTS = {
         Classes("hgp", "soeri3"),
     "test/test_emit_rsoeri3.py::test_X_compiles_the_rsoeri3_unit":
         Classes("rys", "soeri3"),
+    "test/test_emit_sok.py::test_X_compiles_the_spin_orbit_exchange_unit":
+        Classes("mmd", "sok", 0),
 }

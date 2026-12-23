@@ -191,6 +191,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "hd2mu": ("hgp", "dipole", 2), "hd2quad": ("hgp", "quadrupole", 2),
     "hkx": ("mmd", "k", 2), "sshkx": ("mmd", "k", 2),
     "kx1": ("mmd", "kx1", 1), "kxc": ("mmd", "kxc", 1),
+    "sok": ("mmd", "sok", 0),  # the spin-orbit exchange matrix (#820)
     "d2metric": ("mmd", "metric", 2), "d2eri3": ("mmd", "eri3", 2),
     "d3eri3": ("mmd", "eri3", 3), "d4eri3": ("mmd", "eri3", 4),
     # the Coulomb and exchange third derivatives (#809)
