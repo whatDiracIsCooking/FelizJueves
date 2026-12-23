@@ -133,22 +133,30 @@ from felizjueves.spec import OPERATOR_OF, Engine, Spec, Target
 
 __all__ = [
     "L_MAX",
+    "NUC",
     "PAIR",
+    "WEIGHT",
+    "Record",
+    "assemble",
     "build_ghv_kernel",
     "ghv_name",
     "ghv_spec",
+    "hgp_record",
     "launch_shape",
     "pair_arrays",
+    "weight_decls",
 ]
 
 L_MAX = 3  # shells through f: the scope this builder is built and checked for
 _AXES = "xyz"
 _TWO_OVER_SQRT_PI = 2.0 / math.sqrt(math.pi)
 _REC = "kr"  # the record loop's variable
-_NUC = "c"  # the nucleus loop's variable
+NUC = "c"  # the nucleus loop's variable
 _BOYS = "boys"
+# A per-record body: `(la, lb, bounds) -> statements` (`assemble`).
+Record = Callable[[int, int, dict[int, tuple[Cart, ...]]], list[Stmt]]
 _LOW, _UP_A, _UP_B = 0, 1, 2  # the three tables (module docstring)
-_WEIGHT = {_LOW: None, _UP_A: "ea2", _UP_B: "eb2"}
+WEIGHT = {_LOW: None, _UP_A: "ea2", _UP_B: "eb2"}
 
 _ATOMIC = (
     "AtomicAdd: every pair on an atom adds into that atom's row of G")
@@ -334,15 +342,13 @@ def _derivatives(la: int, lb: int) -> list[Stmt]:
 # ---------------------------------------------------------------------------
 
 
-def build_ghv_kernel(cls: Spec | tuple[int, int], *,
-                     name: str | None = None) -> Kernel:
-    """The HGP `V` gradient kernel of one class.
-
-    `cls` is a d1 `Target.V` `Spec` on `Engine.HGP`, or `(la, lb)`. See the
-    module docstring.
-    """
-    la, lb = _class(cls)
-    hrrs, bounds = table_dags(_tables(la, lb))
+def hgp_record(la: int, lb: int,
+               bounds: dict[int, tuple[Cart, ...]]) -> list[Stmt]:
+    """The HGP route's per-record body, inside the nucleus loop: the seed,
+    the weights, `WP = C - P`, the Boys function, the point-charge VRR to
+    `la + lb + 1` and the accumulation `acc -= w Z (e|0)` into
+    `acc_name(table, e)` (module docstring). `assemble`'s default `record`;
+    `gradient.kernel_rys_grad` passes the Rys route's in its place."""
     vdag = vrr_dag(boundary_union(bounds), True)
     top = max(n[2] for n in vdag.terms)
 
@@ -352,8 +358,7 @@ def build_ghv_kernel(cls: Spec | tuple[int, int], *,
     vstmts = vrr_body(vdag, fundamental)
     used = factors(vstmts)
 
-    # --- per record, inside the nucleus loop -------------------------------
-    k, c = Var(_REC), Var(_NUC)
+    k, c = Var(_REC), Var(NUC)
     record: list[Stmt] = [Decl("zeta", Scalar.F64,
                                init=Index("zeta_ab", (k,)))]
     if Factor.INV2P.value in used:
@@ -374,12 +379,7 @@ def build_ghv_kernel(cls: Spec | tuple[int, int], *,
             Fn.EXP, _c(Fn.MUL, Var("zeta"), _dot(
                 lambda d: Index(f"pa_{_AXES[d]}", (k,)),
                 lambda d: Index(f"pb_{_AXES[d]}", (k,))))))),
-        Note("the derivative rule's weights 2 alpha, 2 beta: folded in "
-             "before the contraction, the exponents being per primitive"),
-        Decl("ea2", Scalar.F64,
-             init=_c(Fn.MUL, Lit(2.0), Index("ea_bra", (k,)))),
-        Decl("eb2", Scalar.F64,
-             init=_c(Fn.MUL, Lit(2.0), Index("eb_ket", (k,)))),
+        *weight_decls(),
         Note("eq 25's point-charge limit: W -> C, so WP = C - P"),
         *(Decl(Factor.wp(d).value, Scalar.F64, init=_c(
             Fn.SUB, Index("Cnuc", (c, Lit(d))),
@@ -398,10 +398,59 @@ def build_ghv_kernel(cls: Spec | tuple[int, int], *,
     for n, bnd in bounds.items():
         for e in bnd:
             x: Expr = Var(vrr_name((e, ZERO, 0)))
-            if _WEIGHT[n] is not None:
-                x = _c(Fn.MUL, Var(_WEIGHT[n]), x)
+            if WEIGHT[n] is not None:
+                x = _c(Fn.MUL, Var(WEIGHT[n]), x)
             record.append(Assign(Var(acc_name(n, e)), _c(
                 Fn.SUB, Var(acc_name(n, e)), x)))
+    return record
+
+
+def weight_decls() -> list[Stmt]:
+    """The tables' per-record weights `ea2 = 2 alpha`, `eb2 = 2 beta`."""
+    k = Var(_REC)
+    return [
+        Note("the derivative rule's weights 2 alpha, 2 beta: folded in "
+             "before the contraction, the exponents being per primitive"),
+        Decl("ea2", Scalar.F64,
+             init=_c(Fn.MUL, Lit(2.0), Index("ea_bra", (k,)))),
+        Decl("eb2", Scalar.F64,
+             init=_c(Fn.MUL, Lit(2.0), Index("eb_ket", (k,)))),
+    ]
+
+
+def build_ghv_kernel(cls: Spec | tuple[int, int], *,
+                     name: str | None = None) -> Kernel:
+    """The HGP `V` gradient kernel of one class.
+
+    `cls` is a d1 `Target.V` `Spec` on `Engine.HGP`, or `(la, lb)`. See the
+    module docstring.
+    """
+    la, lb = _class(cls)
+    return assemble(la, lb, name=name or ghv_name((la, lb)))
+
+
+def assemble(la: int, lb: int, *, name: str,
+             record: Record = hgp_record,
+             title: str = ("HGP nuclear-attraction gradient, class (la, lb) "
+                           "= ({la}, {lb}): G[X, k] += SUM_mn M_mn "
+                           "dV_mn/dR_Xk, a VRR per primitive pair, the "
+                           "contraction, the HRR on contracted values "
+                           "(gradient/kernel_ghv.py)"),
+             per_record: str = ("the pair's primitive pairs, serially: the "
+                                "VRR per record ([Fock] eq 25 at f = 0) to "
+                                "la + lb + 1")) -> Kernel:
+    """The `V`-gradient kernel of class `(la, lb)` around a per-record body:
+    `record(la, lb, bounds)`, run inside the nucleus loop (`NUC`, the
+    nucleus `c`), fills nucleus `c`'s contracted boundary of each table
+    (`bounds[table]`, into `acc_name(table, e)`, `-Z_C` and `WEIGHT`'s
+    `ea2` / `eb2` folded in); the tables, their HRRs, the derivative terms,
+    the Hellmann-Feynman row, the scatter, the mapping and the parameter
+    block are this module's. `title` is formatted with `la` and `lb`. The
+    HGP route's record is `hgp_record`; the Rys route's is
+    `gradient.kernel_rys_grad`'s, a drop-in for the `ghv_` unit."""
+    hrrs, bounds = table_dags(_tables(la, lb))
+    rec = record(la, lb, bounds)
+    c = Var(NUC)
 
     # --- per nucleus: the tables, the HRRs, the derivative terms -----------
     hstmts: list[Stmt] = []
@@ -419,9 +468,8 @@ def build_ghv_kernel(cls: Spec | tuple[int, int], *,
              "pair's records"),
         *(Decl(acc_name(n, e), Scalar.F64, init=Lit(0.0))
           for n, bnd in bounds.items() for e in bnd),
-        Note("the pair's primitive pairs, serially: the VRR per record "
-             "([Fock] eq 25 at f = 0) to la + lb + 1"),
-        For(_REC, Var("r0"), Var("r1"), Lit(1), tuple(record)),
+        Note(per_record),
+        For(_REC, Var("r0"), Var("r1"), Lit(1), tuple(rec)),
         *hstmts,
         Note("SUM_r w_r dA_k (r) and dB_k: 2 alpha (a+1_k|b) - a_k "
              "(a-1_k|b), 2 beta (a|b+1_k) - b_k (a|b-1_k)"),
@@ -457,16 +505,13 @@ def build_ghv_kernel(cls: Spec | tuple[int, int], *,
     per_pair = (
         *head,
         Note("the nuclei, serially: a contracted table is one nucleus's"),
-        For(_NUC, Lit(0), Var("n_atom"), Lit(1), tuple(nucleus)),
+        For(NUC, Lit(0), Var("n_atom"), Lit(1), tuple(nucleus)),
         Note(_ATOMIC),
         *(AtomicAdd(Index("G", (Var(atom), Lit(d))), Var(f"g{s}{d}"))
           for s, atom in (("A", "aa"), ("B", "ab")) for d in range(3)),
     )
     body: tuple[Stmt, ...] = (
-        Note(f"HGP nuclear-attraction gradient, class (la, lb) = ({la}, "
-             f"{lb}): G[X, k] += SUM_mn M_mn dV_mn/dR_Xk, a VRR per "
-             "primitive pair, the contraction, the HRR on contracted values "
-             "(gradient/kernel_ghv.py)"),
+        Note(title.format(la=la, lb=lb)),
         Note(_ZEROED),
         Note("launch: one thread per contracted shell pair"),
         Decl(PAIR, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _c(
@@ -490,4 +535,4 @@ def build_ghv_kernel(cls: Spec | tuple[int, int], *,
                _f64("Cnuc", (nat, Lit(3))),
                Param("G", Scalar.F64, array=True, intent=Intent.OUT,
                      shape=(nat, Lit(3)))]
-    return Kernel(name or ghv_name((la, lb)), tuple(params), body)
+    return Kernel(name, tuple(params), body)

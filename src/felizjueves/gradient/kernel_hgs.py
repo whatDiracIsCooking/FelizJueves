@@ -79,6 +79,8 @@ A builder: vendor-neutral IR. It imports neither `ao/` nor `gradient.host`
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from felizjueves.gradient.kernel_g1e import ZEROED_G, weights
 from felizjueves.hgp import hrr, vrr
 from felizjueves.hgp.recurrence import hrr_body, hrr_name, vrr_body, vrr_name
@@ -116,11 +118,16 @@ __all__ = [
     "ATOMIC_REASON",
     "L_MAX",
     "PAIR",
+    "WEIGHT",
+    "Record",
+    "assemble",
     "build_hgs_kernel",
     "hgs_name",
+    "hgp_record",
     "hgs_spec",
     "launch_shape",
     "pair_arrays",
+    "weight_decls",
 ]
 
 L_MAX = 3  # through f: gs_'s validated scope
@@ -128,7 +135,10 @@ PAIR = "pair"  # the contracted shell pair: one thread each
 _AXES = "xyz"
 _REC = "kr"  # the record loop's variable, kernel_hgp's
 # Each table's per-record weight: none, 2 alpha, 2 beta (module docstring).
-_WEIGHT = {0: None, 1: "ea2", 2: "eb2"}
+WEIGHT = {0: None, 1: "ea2", 2: "eb2"}
+
+# A per-record body: `(la, lb, bounds) -> statements` (`assemble`).
+Record = Callable[[int, int, dict[int, tuple[Cart, ...]]], list[Stmt]]
 
 ATOMIC_REASON = (
     "AtomicAdd: every shell pair on an atom adds into that atom's row of G")
@@ -249,15 +259,12 @@ def _derivatives(la: int, lb: int) -> list[Stmt]:
     return out
 
 
-def build_hgs_kernel(cls: Spec | tuple[int, int], *,
-                     name: str | None = None) -> Kernel:
-    """The HGP overlap-gradient kernel of one class.
-
-    `cls` is a d1 HGP `Target.S` `Spec`, or `(la, lb)`. See the module
-    docstring.
-    """
-    la, lb = _class(cls)
-    hrrs, bounds = table_dags(_tables(la, lb))
+def hgp_record(la: int, lb: int,
+               bounds: dict[int, tuple[Cart, ...]]) -> list[Stmt]:
+    """The HGP route's per-record body: the seed, the weights, the overlap
+    VRR to `la + lb + 1` and the weighted accumulation into each table's
+    `acc_name(table, e)` (module docstring). `assemble`'s default `record`;
+    `gradient.kernel_rys_grad` passes the Rys route's in its place."""
     vdag = vrr_dag(boundary_union(bounds), False)
     k = Var(_REC)
 
@@ -267,8 +274,8 @@ def build_hgs_kernel(cls: Spec | tuple[int, int], *,
     for n, bnd in bounds.items():
         for e in bnd:
             x: Expr = Var(vrr_name((e, ZERO, 0)))
-            if _WEIGHT[n] is not None:
-                x = _c(Fn.MUL, Var(_WEIGHT[n]), x)
+            if WEIGHT[n] is not None:
+                x = _c(Fn.MUL, Var(WEIGHT[n]), x)
             accumulate.append(Assign(Var(acc_name(n, e)), _c(
                 Fn.ADD, Var(acc_name(n, e)), x)))
 
@@ -288,15 +295,54 @@ def build_hgs_kernel(cls: Spec | tuple[int, int], *,
             Fn.EXP, _c(Fn.MUL, Var("zeta"), _fold([
                 _c(Fn.MUL, Index(f"pa_{a}", (k,)), Index(f"pb_{a}", (k,)))
                 for a in _AXES]))))),
+        *weight_decls(),
+        *vstmts,
+        *accumulate,
+    ]
+    return record
+
+
+def weight_decls() -> list[Stmt]:
+    """The tables' per-record weights `ea2 = 2 alpha`, `eb2 = 2 beta`."""
+    k = Var(_REC)
+    return [
         Note("the tables' weights: 2 alpha (table 1) and 2 beta (table 2), "
              "the derivative rule's, per primitive"),
         Decl("ea2", Scalar.F64,
              init=_c(Fn.MUL, Lit(2.0), Index("ea_bra", (k,)))),
         Decl("eb2", Scalar.F64,
              init=_c(Fn.MUL, Lit(2.0), Index("eb_ket", (k,)))),
-        *vstmts,
-        *accumulate,
     ]
+
+
+def build_hgs_kernel(cls: Spec | tuple[int, int], *,
+                     name: str | None = None) -> Kernel:
+    """The HGP overlap-gradient kernel of one class.
+
+    `cls` is a d1 HGP `Target.S` `Spec`, or `(la, lb)`. See the module
+    docstring.
+    """
+    la, lb = _class(cls)
+    return assemble(la, lb, name=name or hgs_name((la, lb)))
+
+
+def assemble(la: int, lb: int, *, name: str,
+             record: Record = hgp_record,
+             title: str = "HGP gradient of the overlap",
+             source: str = "gradient/kernel_hgs.py",
+             per_record: str = ("the pair's primitive pairs, serially: the "
+                                "VRR per record ([Fock] eq 25 at f = 0, the "
+                                "overlap limit) to la + lb + 1")) -> Kernel:
+    """The overlap-gradient kernel of class `(la, lb)` around a per-record
+    body: `record(la, lb, bounds)` fills each table's contracted boundary
+    (`bounds[table]`, into `acc_name(table, e)`, weighted by `WEIGHT`'s
+    `ea2` / `eb2`); the tables, their HRRs on contracted values, the
+    weights, the derivative terms, the scatter, the mapping and the
+    parameter block are this module's. The HGP route's record is
+    `hgp_record`; the Rys route's is `gradient.kernel_rys_grad`'s, so its
+    unit is a drop-in for the `hgs_` unit of its class."""
+    hrrs, bounds = table_dags(_tables(la, lb))
+    rec = record(la, lb, bounds)
 
     hstmts: list[Stmt] = []
     for n, dag in hrrs.items():
@@ -330,9 +376,8 @@ def build_hgs_kernel(cls: Spec | tuple[int, int], *,
                                      Var(f"g{side}{d}")))
     per_pair = (
         *head,
-        Note("the pair's primitive pairs, serially: the VRR per record "
-             "([Fock] eq 25 at f = 0, the overlap limit) to la + lb + 1"),
-        For(_REC, Var("r0"), Var("r1"), Lit(1), tuple(record)),
+        Note(per_record),
+        For(_REC, Var("r0"), Var("r1"), Lit(1), tuple(rec)),
         *hstmts,
         *weights(la, lb),
         Note("dA_k (a|b) = 2 alpha (a+1_k|b) - a_k (a-1_k|b), dB_k likewise"),
@@ -340,9 +385,9 @@ def build_hgs_kernel(cls: Spec | tuple[int, int], *,
         *scatter,
     )
     body: tuple[Stmt, ...] = (
-        Note(f"HGP gradient of the overlap, class (la, lb) = ({la}, {lb}): "
+        Note(f"{title}, class (la, lb) = ({la}, {lb}): "
              "G[A, k] += SUM_mn M_mn dS_mn/dR_{A,k} "
-             "(gradient/kernel_hgs.py)"),
+             f"({source})"),
         Note(ZEROED_G),
         Note("launch: one thread per contracted shell pair"),
         Decl(PAIR, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _c(
@@ -369,4 +414,4 @@ def build_hgs_kernel(cls: Spec | tuple[int, int], *,
         Param("G", Scalar.F64, array=True, intent=Intent.OUT,
               shape=(nat, Lit(3))),
     ]
-    return Kernel(name or hgs_name((la, lb)), tuple(params), body)
+    return Kernel(name, tuple(params), body)

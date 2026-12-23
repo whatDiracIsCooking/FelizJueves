@@ -389,7 +389,10 @@ def test_k_takes_order_one_in_its_hermite_pairing() -> None:
                                    (Target.DIPOLE, Engine.HGP),
                                    (Target.QUADRUPOLE, Engine.HGP),
                                    (Target.ERI3, Engine.RYS),
-                                   (Target.METRIC, Engine.RYS)}
+                                   (Target.METRIC, Engine.RYS),
+                                   (Target.S, Engine.RYS),
+                                   (Target.T, Engine.RYS),
+                                   (Target.V, Engine.RYS)}
     with pytest.raises(ValueError, match="derivative order 1 on target k.rys"):
         Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.K, engine=Engine.RYS)
 
@@ -398,17 +401,24 @@ def test_order_one_is_refused_on_a_non_native_engine() -> None:
     # S, V and the two moments on HGP are off-native gradients
     # (gradient.kernel_hgs, kernel_ghv, kernel_hgmu, kernel_hgquad), each
     # keyed as its HGP integral's class in the `d` segment alone; on Rys
-    # they are not
+    # S, T and V are too (gradient.kernel_rys_grad), the moments are not
     assert Spec(Operator.OVERLAP, 1, (1, 0), Target.S,
                 engine=Engine.HGP).key() == "overlap/d1/(1,0)/b1/s.hgp/literal"
     d0 = Spec(Operator.NUCLEAR, 0, (1, 0), Target.V, engine=Engine.HGP)
     d1 = Spec(Operator.NUCLEAR, 1, (1, 0), Target.V, engine=Engine.HGP)
     assert d1.key() == d0.key().replace("/d0/", "/d1/")
     assert d1.key() == "nuclear/d1/(1,0)/b1/v.hgp/literal"
-    with pytest.raises(ValueError, match="derivative order 1 on target s.rys"):
-        Spec(Operator.OVERLAP, 1, (1, 0), Target.S, engine=Engine.RYS)
-    with pytest.raises(ValueError, match="derivative order 1 on target v.rys"):
-        Spec(Operator.NUCLEAR, 1, (1, 0), Target.V, engine=Engine.RYS)
+    assert Spec(Operator.OVERLAP, 1, (1, 0), Target.S,
+                engine=Engine.RYS).key() == "overlap/d1/(1,0)/b1/s.rys/literal"
+    assert Spec(Operator.NUCLEAR, 1, (1, 0), Target.V,
+                engine=Engine.RYS).key() == "nuclear/d1/(1,0)/b1/v.rys/literal"
+    with pytest.raises(ValueError, match="derivative order 1 on target "
+                                         "dipole.rys"):
+        Spec(Operator.DIPOLE, 1, (1, 0), Target.DIPOLE, engine=Engine.RYS)
+    with pytest.raises(ValueError, match="derivative order 1 on target "
+                                         "quadrupole.rys"):
+        Spec(Operator.QUADRUPOLE, 1, (1, 0), Target.QUADRUPOLE,
+             engine=Engine.RYS)
     mu = Spec(Operator.DIPOLE, 1, (1, 0), Target.DIPOLE, engine=Engine.HGP)
     assert mu.key() == "dipole/d1/(1,0)/b1/dipole.hgp/literal"
     quad = Spec(Operator.QUADRUPOLE, 1, (1, 0), Target.QUADRUPOLE,
