@@ -36,7 +36,11 @@ through `(dd|dd)` and compiled by nvcc and hipcc through `(dd|pp)`, on no
 card; the kinetic, overlap and nuclear-attraction gradients on HGP
 (`hgt_`, `hgs_`, `ghv_`, through (ff)) are interpreted and compiled, not
 run on a card; the HGP `(mn|P)` gradient `hgeri3` is interpreted and
-compiled only, no card. The uncontracted `(nabla m n|P)` of `xeri3_`
+compiled only, no card. The two DF gradients on Rys quadrature,
+`rgmetric_` and `rgeri3_` (`rys_fock.md`, "The DF gradients on Rys": the
+HGP twins' seams with the Rys rule), are interpreted through L = 8 against
+the host, the MMD and HGP kernels and libcint, and compiled by nvcc and
+hipcc; no card. The uncontracted `(nabla m n|P)` of `xeri3_`
 (#692, "The uncontracted three-center derivative") is interpreted through
 (ff|i) against a host held to libcint, and compiled by nvcc and hipcc; it
 has not run on a card. The uncontracted metric derivative `ipmetric_`
@@ -1910,8 +1914,9 @@ and F runners take `engine="rys"`, and `interpreted_runners` takes
 `coulomb="rys"` and `exchange="hgp" | "rys"` (the HGP K runner,
 `ghk_gradient`, is new with it). The status, the design and the checks are
 `rys_fock.md`'s, "The nuclear gradients on Rys": interpreted against the
-HGP twins, the host and PySCF, emitted (`--grad-rys-l`), not compiled by a
-vendor compiler, not on a card.
+HGP twins, the host and PySCF, emitted (`--grad-rys-l`), compiled by nvcc
+and hipcc through `(dd|dd)` (nvcc short of `grf_2222`, killed for memory
+on a 15 GB box), not on a card.
 
 ## What is not done
 

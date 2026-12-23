@@ -54,8 +54,9 @@ n_roots(L + 1)` (`n_roots_of`). The 2D tables span the boundary's own
 reach on each side -- `max |e|`, `max |f|` -- which for `grf_` is one order
 above the class on BOTH sides (the bra-raised and ket-raised classes): the
 corner `I(la + lb + 1, lc + ld + 1)` no boundary value reads is not spelled
-(`rys.recurrence` spells only the entries a boundary reaches, and only the
-scalars those read), and the rule is sized by the highest VALUE, not by the
+(`rys.recurrence.root_loop` prunes the locals nothing kept reads, and
+`quartet_rule(..., need=loop_reads(loop))` names only the scalars the
+pruned loop reads), and the rule is sized by the highest VALUE, not by the
 span (`rys.recurrence.quartet_rule`'s `n_roots=`).
 
 THE REACH: `n_roots(L + 1) <= rys.roots.N_MAX = 5`, so `L <= 8`: every
@@ -217,16 +218,18 @@ def rys_values(am: AmClass, bnd: Sequence[tuple[Cart, Cart]]
     def value(e: Cart, f: Cart) -> str:
         return vrr_name((e, f, 0))
 
+    loop = rr.root_loop(span, bnd, value, n_roots=n)
+    need = rr.loop_reads(loop)
     body = (
         Note(f"the Rys engine's part: the {len(bnd)} boundary values of this "
              f"primitive quartet, each zeroed, then N = {n} nodes and the 2D "
              f"VRR to (|e|, |f|) <= ({span[0]}, {span[2]}) adding into them "
              "(gradient/kernel_grys.py)"),
         *(Decl(value(e, f), Scalar.F64, init=Lit(0.0)) for e, f in bnd),
-        *rr.quartet_rule(span, _scalar, n_roots=n, boundary=bnd),
-        *rr.root_loop(span, bnd, value, n_roots=n),
+        *rr.quartet_rule(span, _scalar, n_roots=n, need=need),
+        *loop,
     )
-    return rr.scalar_needs(span, boundary=bnd) & _RECORD, body
+    return need & _RECORD, body
 
 
 def rys_k_nest(am: AmClass, bnd: Sequence[tuple[Cart, Cart]]) -> HJ.Nest:

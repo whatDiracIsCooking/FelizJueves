@@ -13,11 +13,11 @@
  },
  "counts": {
   "compile/cuda/measured": 102,
-  "compile/cuda/modelled": 606,
+  "compile/cuda/modelled": 624,
   "compile/hip/measured": 102,
-  "compile/hip/modelled": 606,
-  "gpu/cuda/modelled": 708,
-  "gpu/hip/modelled": 708
+  "compile/hip/modelled": 624,
+  "gpu/cuda/modelled": 726,
+  "gpu/hip/modelled": 726
  },
  "held_out": {
   "compile/cuda": {
@@ -20388,6 +20388,285 @@
   },
   {
    "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 0,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 2.152,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 3.616,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 2.152,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 3.616,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 1,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 2.712,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 4.589,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 2.712,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 4.589,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 2,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 3.417,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 5.824,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 3.417,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 5.824,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 3,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 4.306,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 7.39,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 4.306,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 7.39,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 4,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 5.426,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 9.379,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 5.426,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 9.379,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 5,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 6.837,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 11.901,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 6.837,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 11.901,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 6,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 8.616,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 15.103,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 8.616,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 15.103,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 7,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 10.856,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 19.166,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 10.856,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 19.166,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 1,
+   "L": 8,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 13.68,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 24.322,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 13.68,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 24.322,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
    "quantity": "f",
    "deriv": 0,
    "L": 0,
@@ -22365,6 +22644,285 @@
     },
     "hip": {
      "s": 2.116,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 0,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 2.152,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 3.616,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 2.152,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 3.616,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 1,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 2.712,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 4.589,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 2.712,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 4.589,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 2,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 3.417,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 5.824,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 3.417,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 5.824,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 3,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 4.306,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 7.39,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 4.306,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 7.39,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 4,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 5.426,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 9.379,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 5.426,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 9.379,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 5,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 6.837,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 11.901,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 6.837,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 11.901,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 6,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 8.616,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 15.103,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 8.616,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 15.103,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 7,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 10.856,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 19.166,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 10.856,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 19.166,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "metric",
+   "deriv": 1,
+   "L": 8,
+   "family": "gradients",
+   "compile": {
+    "cuda": {
+     "s": 13.68,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 24.322,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 13.68,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 24.322,
      "basis": "modelled",
      "source": "compile"
     }

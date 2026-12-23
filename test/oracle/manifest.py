@@ -2132,6 +2132,131 @@ def kx_witness(parent: str, where: Path = KX_DIR,
     return KXWitness(path, pv, fx, kx)
 
 
+# --- the spin-orbit witness (#817) -----------------------------------------------
+#
+# libcint's two spin-orbit classes on a gradient fixture's molecule, basis and
+# recorded density (`SO_PARENT`): `int2e_p1vxp1_cart`, `W_k(ab|cd) = ((nabla
+# a x nabla b)_k|cd)`, and `int3c2e_pvxp1_cart`, `W_k(ab|P)`, the Cartesian
+# axis `k` outermost, in libcint's sign. The whole four-index tensor is ~2 MB
+# of JSON, so what is recorded is
+#
+#   <parent>_so    one ORDERED shell quartet per class (la <= lb, lc <= ld;
+#                  the rest follow by the pair symmetries the host is held
+#                  to), each W[3, na, nb, nc, nd] in `converted` shell order;
+#                  and its contractions with the parent's density,
+#                  J_k(mn) = SUM_ls D_ls W_k(mn|ls) and
+#                  K_k(mn) = SUM_ls D_ls W_k(ml|sn), each [3, nao, nao] --
+#                  every quartet of the tensor reaches them.
+#   <parent>_so3c  W_k(mn|P) [3, nao, nao, naux] over an inline aux basis
+#                  (`converted`, our convention, so no PySCF is needed to
+#                  read it) with s, p, d and f on O and s, p on each H.
+#
+# `so_witness()` loads both and holds their inputs to the parent exactly, as
+# `kx_witness` does. `gradient.host_so` is held to it in test_so_host.py.
+
+SO_DIR = Path(__file__).resolve().parent / "spin_orbit"
+SO_PARENT = "h2o_sto3g_d_grad"
+SO_SCHEMA = 1
+SO_SUFFIXES = ("_so", "_so3c")
+
+
+@dataclass(frozen=True)
+class SOWitness:
+    """libcint's spin-orbit integrals on a gradient fixture (#817)."""
+
+    paths: tuple[Path, Path]
+    provenance: dict[str, Any]
+    parent: Fixture
+    quartets: dict[tuple[int, int, int, int], np.ndarray]  # W[3, ...]
+    j: np.ndarray  # [3, nao, nao]
+    k: np.ndarray  # [3, nao, nao]
+    aux: Converted  # the aux basis, our convention
+    eri3: np.ndarray  # [3, nao, nao, naux]
+
+
+def _so_inputs(path: Path, raw: dict[str, Any], parent: str,
+               suffix: str, fx: Fixture) -> dict[str, Any]:
+    if (raw.get("schema") != SO_SCHEMA
+            or raw.get("name") != f"{parent}{suffix}"
+            or raw.get("parent") != parent):
+        raise _fail(path, f"not a schema-{SO_SCHEMA} spin-orbit witness "
+                          f"{parent}{suffix}")
+    pv, ppv = raw["provenance"], fx.provenance
+    want = {"mol": ppv.mol, "basis": ppv.basis, "cart": ppv.cart,
+            "nao": fx.nao, "density_sha256": density_sha256(fx.density)}
+    for k, v in want.items():
+        if pv.get(k) != v:
+            raise _fail(path, f"provenance.{k} is not the parent's "
+                              f"({pv.get(k)!r} against {v!r})")
+    return pv
+
+
+def _so_aux(path: Path, c: Any, n_atoms: int, naux: int) -> Converted:
+    if not isinstance(c, dict) or sorted(c) != ["common_factor", "shells"]:
+        raise _fail(path, "aux must be {common_factor, shells}")
+    common = _floats(path, "aux.common_factor", c["common_factor"])
+    out = []
+    for i, s in enumerate(c["shells"] if isinstance(c["shells"], list)
+                          else []):
+        if not isinstance(s, dict) or sorted(s) != [
+                "atom", "centre", "coefficients", "exponents", "l"]:
+            raise _fail(path, f"aux.shells[{i}] must be {{atom, l, centre, "
+                              "exponents, coefficients}")
+        if not (isinstance(s["atom"], int) and 0 <= s["atom"] < n_atoms
+                and isinstance(s["l"], int) and 0 <= s["l"] < len(common)):
+            raise _fail(path, f"aux.shells[{i}] has a bad atom or l")
+        exps = _floats(path, f"aux.shells[{i}].exponents", s["exponents"])
+        if not exps or min(exps) <= 0:
+            raise _fail(path, f"aux.shells[{i}].exponents must be positive")
+        out.append(ConvertedShell(
+            s["atom"], s["l"],
+            _floats(path, f"aux.shells[{i}].centre", s["centre"], 3), exps,
+            _floats(path, f"aux.shells[{i}].coefficients", s["coefficients"],
+                    len(exps))))
+    if sum((s.l + 1) * (s.l + 2) // 2 for s in out) != naux:
+        raise _fail(path, f"aux shells do not give naux = {naux} AOs")
+    return Converted(common, tuple(out))
+
+
+def so_witness(parent: str = SO_PARENT, where: Path = SO_DIR,
+               fixtures: Path = FIXTURES) -> SOWitness:
+    """Load `parent`'s spin-orbit witness (both files) and hold its inputs
+    to the tracked fixture, exactly; refuse a mismatch by field."""
+    fx = load(fixtures / f"{parent}.json")
+    if fx.converted is None:
+        raise FixtureError(f"{parent}: records no converted basis")
+    p4, p3 = (where / f"{parent}{s}.json" for s in SO_SUFFIXES)
+    r4, r3 = json.loads(p4.read_text()), json.loads(p3.read_text())
+    pv = _so_inputs(p4, r4, parent, SO_SUFFIXES[0], fx)
+    _so_inputs(p3, r3, parent, SO_SUFFIXES[1], fx)
+    nao, shells = fx.nao, fx.converted.shells
+    ncart = [(s.l + 1) * (s.l + 2) // 2 for s in shells]
+
+    def arr(path: Path, where_: str, xs: Any, shape: tuple[int, ...]):
+        a = np.array(_floats(path, where_, xs, int(np.prod(shape))))
+        a = a.reshape(shape)
+        a.setflags(write=False)
+        return a
+
+    quartets = {}
+    for r in r4["quartets"]:
+        q = tuple(r["shells"])
+        if (len(q) != 4 or q in quartets
+                or not all(isinstance(i, int) and 0 <= i < len(shells)
+                           for i in q)):
+            raise _fail(p4, f"bad or duplicate quartet {q}")
+        quartets[q] = arr(p4, f"quartet {q}", r["W"],
+                          (3, *(ncart[i] for i in q)))
+    j = arr(p4, "j", r4["j"], (3, nao, nao))
+    k = arr(p4, "k", r4["k"], (3, nao, nao))
+    naux = r3.get("naux")
+    if not isinstance(naux, int) or naux <= 0:
+        raise _fail(p3, "naux must be a positive int")
+    aux = _so_aux(p3, r3["aux"], len(fx.atoms), naux)
+    eri3 = arr(p3, "eri3", r3["eri3"], (3, nao, nao, naux))
+    return SOWitness((p4, p3), pv, fx, quartets, j, k, aux, eri3)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Load every tracked fixture; one line each. Exit 1 on the first bad one."""
     paths = [Path(p) for p in (argv or [])] or tracked()

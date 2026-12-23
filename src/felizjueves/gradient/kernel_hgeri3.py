@@ -5,6 +5,9 @@
     hgeri3_name(spec | (la, lb, lP))         -> str          hgeri3_{la}{lb}{lP}
     hgeri3_spec(la, lb, lP)                  -> Spec         the class's d1 key
     derivative_tables(spec | (la, lb, lP))   -> the HRR classes it runs
+    boundary(spec | (la, lb, lP))            -> the one VRR's DAG and its
+                                                boundary values per kind
+    three_center_gradient_kernel(cls, values, ...) -> Kernel   the seam
 
 The HGP sibling of `kernel_geri3` (McMurchie & Davidson): the same class,
 keyed with `engine=Engine.HGP` (``coulomb/d1/(la,lb|lP)/b1/eri3.hgp/
@@ -66,6 +69,14 @@ and likewise on `Y` and `C`, the built `X`, `Y` mapped back onto the staged
 
 ROUND-OFF, NOT BITWISE, against `gradient.host_df` (McMurchie & Davidson on
 `reference.pq`) and against `kernel_geri3`: another recurrence.
+
+THE SEAM, `three_center_gradient_kernel`: everything above but the VRR. Its
+`values(dag)` are one aux record's statements, inside the bra loop after
+`aq` and `gam2`, that leave every target of `dag` (`boundary`'s) as the
+local `vrr_name` of it, reading the bra record's locals (`pe`, `P0..2`,
+`PA_*`, `up`) and the record index `ik`. `build_hgeri3_kernel` passes the
+HGP VRR; the Rys twin (`gradient/kernel_rgeri3.py`) the Rys rule and root
+loop.
 
 SCOPE. The builder accepts any class the DAGs accept; correctness is
 tested for s and p shells (`kernel_hgp.HGP_DF_L_MAX = 1`, the d0 HGP DF
@@ -130,8 +141,10 @@ __all__ = [
     "ATOMIC_REASON",
     "ZEROED_G",
     "Table",
+    "boundary",
     "build_hgeri3_kernel",
     "derivative_tables",
+    "three_center_gradient_kernel",
     "hgeri3_name",
     "hgeri3_spec",
 ]
@@ -249,6 +262,13 @@ def _vrr(tables: tuple[Table, ...]
                  for k, v in want.items()}
 
 
+def boundary(cls: Spec | tuple[int, int, int]
+             ) -> tuple[vrr.VrrDag, dict[str, list[tuple[Cart, Cart]]]]:
+    """The one VRR of the class (module docstring, THE VRR) and each
+    accumulator kind's boundary values in its target order."""
+    return _vrr(derivative_tables(cls))
+
+
 def _cell_weights(la: int, lb: int, nP: int) -> list[Stmt]:
     """`w{a}_{b}_{q}` per staged element, from `M` (module docstring)."""
     nA, nB = len(vrr.cartesians(la)), len(vrr.cartesians(lb))
@@ -295,6 +315,41 @@ def build_hgeri3_kernel(cls: Spec | tuple[int, int, int], *,
     `kernel_geri3.build_geri3_kernel`'s. `cls` is a d1 HGP `Target.ERI3`
     `Spec` or `(la, lb, lP)`."""
     la, lb, lP = _class(cls)
+    tables = derivative_tables((la, lb, lP))
+
+    def values(dag: vrr.VrrDag) -> tuple[Stmt, ...]:
+        top = max(n[2] for n in dag.terms if vrr.is_leaf(n))
+        ik = Var(KET)
+        prelude, fundamental = fundamental_prelude(top)
+        body: tuple[Stmt, ...] = (
+            *(Decl(n, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
+                                          Index("A", (ik, Lit(d)))))
+              for d, n in enumerate(PQ_PARAMS)),
+            *_quartet_scalars(Var("pe"), Var("aq"), Index(S_AUX, (ik,))),
+            *prelude,
+            *_without(vrr_body(dag, fundamental), _QC),
+        )
+        return (
+            Note(f"[e0|f0]^(0) by the HGP VRR ([Fock] eqs 25-26), every "
+                 f"boundary value of the {len(tables)} derivative HRRs at "
+                 "once; the aux side's QC terms (exactly zero) dropped with "
+                 "everything only they read"),
+            *_live(body, {vrr_name(n) for n in dag.targets}),
+        )
+
+    return three_center_gradient_kernel(
+        (la, lb, lP), values, name=name or hgeri3_name((la, lb, lP)),
+        engine="the HGP engine", origin="gradient/kernel_hgeri3.py")
+
+
+def three_center_gradient_kernel(
+        cls: tuple[int, int, int],
+        values: Callable[[vrr.VrrDag], tuple[Stmt, ...]], *, name: str,
+        engine: str, origin: str) -> Kernel:
+    """The three-center gradient kernel of class `cls` around one aux
+    record's `values(dag)` (module docstring, THE SEAM); `engine` and
+    `origin` go into the leading note."""
+    la, lb, lP = cls
     swap = la < lb  # built (b a|P): the record's B is the recurrence's X
     xa, xb = ("XPB", "XPA") if swap else ("XPA", "XPB")
     ex, ey = ("eb_ket", "ea_bra") if swap else ("ea_bra", "eb_ket")
@@ -302,36 +357,21 @@ def build_hgeri3_kernel(cls: Spec | tuple[int, int, int], *,
     side = {"X": "B" if swap else "A", "Y": "A" if swap else "B", "C": "C"}
     tables = derivative_tables((la, lb, lP))
     dag, bnd = _vrr(tables)
-    top = max(n[2] for n in dag.terms if vrr.is_leaf(n))
     ib, ik = Var(BRA), Var(KET)
 
-    # --- per aux record: the VRR and the weighted boundary sums -------------
-    prelude, fundamental = fundamental_prelude(top)
-    body: tuple[Stmt, ...] = (
-        *(Decl(n, Scalar.F64, init=_c(Fn.SUB, Var(f"P{d}"),
-                                      Index("A", (ik, Lit(d)))))
-          for d, n in enumerate(PQ_PARAMS)),
-        *_quartet_scalars(Var("pe"), Var("aq"), Index(S_AUX, (ik,))),
-        *prelude,
-        *_without(vrr_body(dag, fundamental), _QC),
-    )
+    # --- per aux record: the values and the weighted boundary sums ----------
     accumulate: list[Stmt] = []
-    for kind, values in bnd.items():
-        for e, f in values:
+    for kind, vals in bnd.items():
+        for e, f in vals:
             v: Expr = Var(vrr_name((e, f, 0)))
             if _WEIGHT[kind] is not None:
                 v = _mul(Var(_WEIGHT[kind]), v)
             accumulate.append(Assign(Var(_acc(kind, e, f)), _c(
                 Fn.ADD, Var(_acc(kind, e, f)), v)))
-    kept = _live(body, {vrr_name(n) for n in dag.targets})
     ket_body: tuple[Stmt, ...] = (
         Decl("aq", Scalar.F64, init=Index("alpha", (ik,))),
         Decl("gam2", Scalar.F64, init=_mul(Lit(2.0), Var("aq"))),
-        Note(f"[e0|f0]^(0) by the HGP VRR ([Fock] eqs 25-26), every "
-             f"boundary value of the {len(tables)} derivative HRRs at once; "
-             "the aux side's QC terms (exactly zero) dropped with everything "
-             "only they read"),
-        *kept,
+        *values(dag),
         Note("the boundary sums, each class contracted with its own "
              "primitive weight (2 xi, 2 eta, 2 gam, or 1)"),
         *accumulate,
@@ -418,7 +458,7 @@ def build_hgeri3_kernel(cls: Spec | tuple[int, int, int], *,
                          ("ob", "off_b"), ("op", "off_p"), ("aa", "atom_a"),
                          ("ab", "atom_b"), ("ap", "atom_p"))),
         *(Decl(_acc(kind, e, f), Scalar.F64, init=Lit(0.0))
-          for kind, values in bnd.items() for e, f in values),
+          for kind, vals in bnd.items() for e, f in vals),
         Note("the bra records of the cell's shell pair, serially; every "
              "boundary sum completes before an HRR reads it"),
         For(BRA, Var("b0"), Var("b1"), Lit(1), bra_body),
@@ -435,16 +475,16 @@ def build_hgeri3_kernel(cls: Spec | tuple[int, int, int], *,
         *scatter,
     )
     kernel_body: tuple[Stmt, ...] = (
-        Note(f"gradient of the three-center DF integral on the HGP engine, "
+        Note(f"gradient of the three-center DF integral on {engine}, "
              f"class (la, lb, lP) = ({la}, {lb}, {lP}): G[A, k] += SUM_mnP "
-             "M_mnP d(mn|P)/dR_{A,k} (gradient/kernel_hgeri3.py)"),
+             f"M_mnP d(mn|P)/dR_{{A,k}} ({origin})"),
         Note(ZEROED_G),
         Note("launch: one thread per (AO shell pair, aux shell) cell"),
         Decl(CELL, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _mul(
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, cell, Var("n_cell")), per_cell),
     )
-    return Kernel(name or hgeri3_name((la, lb, lP)), _params(), kernel_body)
+    return Kernel(name, _params(), kernel_body)
 
 
 def _params() -> tuple[Param, ...]:

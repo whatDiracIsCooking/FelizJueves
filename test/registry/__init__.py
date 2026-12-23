@@ -207,6 +207,10 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "hgd2s": ("hgp", "s", 2), "hgd2t": ("hgp", "t", 2),
     "hgd2v": ("hgp", "v", 2),
     "hmetric": ("hgp", "metric", 0), "heri3": ("hgp", "eri3", 0),
+    # the F12 (Yukawa, Slater) twins (#816): a variant of the case, as the
+    # spherical twins are
+    "hymetric": ("hgp", "metric", 0), "hsmetric": ("hgp", "metric", 0),
+    "hyeri3": ("hgp", "eri3", 0), "hseri3": ("hgp", "eri3", 0),
     "hgeri3": ("hgp", "eri3", 1),
     "hgmetric": ("hgp", "metric", 1),
     "hgd2metric": ("hgp", "metric", 2), "hgd2eri3": ("hgp", "eri3", 2),
@@ -216,6 +220,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "rmu": ("rys", "dipole", 0),
     "rmetric": ("rys", "metric", 0),
     "reri3": ("rys", "eri3", 0),
+    "rgmetric": ("rys", "metric", 1), "rgeri3": ("rys", "eri3", 1),
 }
 _UNIT = re.compile(r"^([a-z][a-z0-9]*?)_(?:o_)?(\d[\d_]*)$")
 

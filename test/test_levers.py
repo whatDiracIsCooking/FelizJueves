@@ -31,6 +31,7 @@ from felizjueves.spec import (
     D1_ONLY_TARGETS,
     NATIVE_ENGINE,
     OPERATOR_OF,
+    SPIN_ORBIT_TARGETS,
     Engine,
     Spec,
     Target,
@@ -38,6 +39,10 @@ from felizjueves.spec import (
 
 PROBE = "probe"
 K_REASON = "the probe's own reason for K"
+
+# #817: the spin-orbit targets are declared and refused on every engine
+# (test_spec_spin_orbit.py), so none is constructible yet.
+BUILT = [t for t in Target if t not in SPIN_ORBIT_TARGETS]
 
 
 def _base_order(target: Target) -> int:
@@ -165,7 +170,7 @@ def test_an_incomplete_or_overlapping_table_is_refused() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("target", [t for t in Target
+@pytest.mark.parametrize("target", [t for t in BUILT
                                     if t not in (Target.J, Target.K)])
 def test_each_illegal_target_refuses_with_its_stated_reason(
         probe, target) -> None:
@@ -184,7 +189,7 @@ def test_a_lever_s_own_reason_beats_the_default(probe_j_only) -> None:
 
 def test_a_name_outside_the_vocabulary_passes_to_its_own_layer() -> None:
     # The plan, lowering and unknown names are judged where they always were.
-    for target in Target:
+    for target in BUILT:
         for lv in (NO_SIEVE, TUNED, *LOWERING, "anything"):
             assert levers.refusal(target, lv) is None
             assert _spec(target, lv).levers == (lv,)

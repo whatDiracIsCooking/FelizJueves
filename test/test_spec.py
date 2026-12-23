@@ -13,17 +13,25 @@ from felizjueves.spec import (
     _PAIR_BATCH_REFUSAL,
     AM_LENGTH,
     D1_ONLY_TARGETS,
+    F12_ENGINES,
+    F12_OPERATORS,
+    F12_TARGETS,
     GRADIENT_OFF_NATIVE,
     GRADIENT_TARGETS,
     HESSIAN_OFF_NATIVE,
     HESSIAN_TARGETS,
     HIGHER_ORDER_TARGETS,
     OPERATOR_OF,
+    SPIN_ORBIT_TARGETS,
     Engine,
     Operator,
     Spec,
     Target,
 )
+
+# #817: the spin-orbit targets are declared and refused on every engine
+# (test_spec_spin_orbit.py), so none is constructible yet.
+BUILT = [t for t in Target if t not in SPIN_ORBIT_TARGETS]
 
 
 def _base_order(target: Target) -> int:
@@ -148,14 +156,15 @@ def test_the_target_enum_is_widened_not_renamed() -> None:
     assert [t.value for t in Target] == [
         "j", "dq", "jab", "k", "s", "t", "v", "f", "schwarz", "sx", "metric",
         "eri3", "pair_bound", "record_bound", "dipole", "quadrupole", "kx1",
-        "kxc", "jx", "eri", "eri_dense"]
+        "kxc", "jx", "eri", "eri_dense", "soj", "sok", "soeri3"]
     assert AM_LENGTH == {
         Target.J: 4, Target.DQ: 2, Target.JAB: 2, Target.K: 4,
         Target.S: 2, Target.T: 2, Target.V: 2, Target.F: 4,
         Target.SCHWARZ: 2, Target.SX: 2, Target.METRIC: 2, Target.ERI3: 3,
         Target.PAIR_BOUND: 2, Target.RECORD_BOUND: 2, Target.DIPOLE: 2,
         Target.QUADRUPOLE: 2, Target.KX1: 4, Target.KXC: 4, Target.JX: 2,
-        Target.ERI: 4, Target.ERI_DENSE: 4,
+        Target.ERI: 4, Target.ERI_DENSE: 4, Target.SOJ: 2, Target.SOK: 4,
+        Target.SOERI3: 3,
     }
 
 
@@ -243,9 +252,11 @@ def _one(target: Target, **kw) -> Spec:
 def test_the_operator_enum_is_widened_not_renamed() -> None:
     # The first widening of a field that had one legal value since the key
     # was designed: COULOMB keeps its place and its value. #518 appends
-    # `dipole` the same way, and the quadrupole appends `quadrupole`.
+    # `dipole` the same way, the quadrupole appends `quadrupole`, and the F12
+    # factor (#816) `yukawa` and `slater`.
     assert [o.value for o in Operator] == [
-        "coulomb", "overlap", "kinetic", "nuclear", "dipole", "quadrupole"]
+        "coulomb", "overlap", "kinetic", "nuclear", "dipole", "quadrupole",
+        "yukawa", "slater"]
     assert (Operator.OVERLAP, Operator.KINETIC, Operator.NUCLEAR,
             Operator.DIPOLE) == ("overlap", "kinetic", "nuclear", "dipole")
 
@@ -265,11 +276,13 @@ def test_operator_of_pins_each_target_to_one_operator() -> None:
         Target.KX1: Operator.COULOMB, Target.KXC: Operator.COULOMB,
         Target.JX: Operator.COULOMB, Target.ERI: Operator.COULOMB,
         Target.ERI_DENSE: Operator.COULOMB,
+        Target.SOJ: Operator.COULOMB, Target.SOK: Operator.COULOMB,
+        Target.SOERI3: Operator.COULOMB,
     }
     assert set(OPERATOR_OF) == set(Target) == set(AM_LENGTH)
 
 
-@pytest.mark.parametrize("target", list(Target))
+@pytest.mark.parametrize("target", BUILT)
 @pytest.mark.parametrize("operator", list(Operator))
 def test_every_target_operator_pairing_is_admitted_or_refused(
     target: Target, operator: Operator
@@ -277,6 +290,15 @@ def test_every_target_operator_pairing_is_admitted_or_refused(
     # Both directions: the pinned pairing is keyed, every other is refused --
     # Spec(COULOMB, 0, (1, 1), S) as much as Spec(OVERLAP, 0, (1, 1), DQ).
     am = (1,) * AM_LENGTH[target]
+    if operator in F12_OPERATORS:
+        # #816: density-fitted only, the default operator stays Coulomb
+        if target in F12_TARGETS:
+            assert Spec(operator, 0, am, target,
+                        engine=Engine.HGP).operator is operator
+        else:
+            with pytest.raises(ValueError, match="density-fitted only"):
+                Spec(operator, 0, am, target)
+        return
     if OPERATOR_OF[target] is operator:
         assert Spec(operator, _base_order(target), am,
                     target).operator is operator
@@ -340,7 +362,7 @@ def test_order_two_is_refused_on_a_non_native_engine() -> None:
                 engine=Engine.HGP).key() == "nuclear/d2/(1,0)/b1/v.hgp/literal"
 
 
-@pytest.mark.parametrize("target", [t for t in Target
+@pytest.mark.parametrize("target", [t for t in BUILT
                                     if t not in GRADIENT_TARGETS])
 def test_order_one_is_refused_outside_the_gradient_targets(
         target: Target) -> None:
@@ -366,6 +388,8 @@ def test_k_takes_order_one_in_its_hermite_pairing() -> None:
                                    (Target.METRIC, Engine.HGP),
                                    (Target.DIPOLE, Engine.HGP),
                                    (Target.QUADRUPOLE, Engine.HGP),
+                                   (Target.ERI3, Engine.RYS),
+                                   (Target.METRIC, Engine.RYS),
                                    (Target.J, Engine.RYS),
                                    (Target.K, Engine.RYS),
                                    (Target.F, Engine.RYS)}
@@ -400,7 +424,7 @@ def test_order_one_is_refused_on_a_non_native_engine() -> None:
         "coulomb/d1/(1,0)/b1/jab/literal"
 
 
-@pytest.mark.parametrize("target", [t for t in Target
+@pytest.mark.parametrize("target", [t for t in BUILT
                                     if t not in HESSIAN_TARGETS])
 def test_order_two_is_refused_outside_the_hessian_targets(
         target: Target) -> None:
@@ -518,6 +542,14 @@ def test_the_df_targets_take_order_one_and_both_on_hgp_too() -> None:
     assert m1.key() == m0.key().replace("/d0/", "/d1/") == \
         "coulomb/d1/(1,2)/b1/metric.hgp/literal"
     assert (Target.METRIC, Engine.HGP) in GRADIENT_OFF_NATIVE
+    # ... and both on Rys too (kernel_rgeri3, kernel_rgmetric)
+    for target, am, slot in ((Target.METRIC, (1, 2), "metric"),
+                             (Target.ERI3, (0, 1, 2), "eri3")):
+        r0 = Spec(Operator.COULOMB, 0, am, target, engine=Engine.RYS)
+        r1 = Spec(Operator.COULOMB, 1, am, target, engine=Engine.RYS)
+        assert r1.key() == r0.key().replace("/d0/", "/d1/")
+        assert f"/{slot}.rys/" in r1.key()
+        assert (target, Engine.RYS) in GRADIENT_OFF_NATIVE
 
 
 def test_eri3_takes_order_two_on_mmd_and_hgp() -> None:
@@ -745,7 +777,7 @@ def test_a_metric_key_never_collides_with_any_other_target_key() -> None:
     metric = {_metric((a, b)).key() for a in ls for b in ls}
     assert len(metric) == 25
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.METRIC:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])
@@ -831,7 +863,7 @@ def test_eri3_refuses_a_malformed_am(am) -> None:
 def test_a_triple_is_refused_by_every_other_target_naming_its_shape() -> None:
     # Both directions: a three-shell am on a pair or quartet target names
     # that target's shape, never "triple".
-    for t in Target:
+    for t in BUILT:
         if t is Target.ERI3:
             continue
         shape = {2: "pair", 4: "quartet"}[AM_LENGTH[t]]
@@ -856,7 +888,7 @@ def test_an_eri3_key_never_collides_with_any_other_target_key() -> None:
     eri3 = {_eri3(am).key() for am in itertools.product(ls, repeat=3)}
     assert len(eri3) == 64
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.ERI3:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])
@@ -908,8 +940,8 @@ def test_the_dipole_key_is_a_dipole_pair_and_round_trips() -> None:
 
 def test_the_dipole_takes_its_own_operator_and_a_pair() -> None:
     for op in Operator:
-        if op is Operator.DIPOLE:
-            continue
+        if op is Operator.DIPOLE or op in F12_OPERATORS:
+            continue  # the F12 refusal is its own (#816, below)
         with pytest.raises(ValueError, match="built from operator dipole"):
             Spec(op, 0, (1, 1), Target.DIPOLE)
     for am in ((2, 1, 0, 0), (2, 1, 0), (2,), (2, -1)):
@@ -969,7 +1001,7 @@ def test_a_dipole_key_never_collides_with_any_other_target_key() -> None:
     dipole = {_dipole((a, b)).key() for a in ls for b in ls}
     assert len(dipole) == 16
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.DIPOLE:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])
@@ -1005,3 +1037,22 @@ def test_jx_is_a_pair_at_order_one_only() -> None:
         Spec(Operator.COULOMB, 1, (2, 1), Target.JX, engine=Engine.HGP)
     with pytest.raises(ValueError, match="never batched"):
         Spec(Operator.COULOMB, 1, (2, 1), Target.JX, n_batches=3)
+
+
+def test_the_f12_operators_are_keyed_on_the_hgp_df_targets_at_d0_only() -> None:
+    # #816: METRIC and ERI3 on HGP at d0; every other target, order and
+    # engine refused with its stated reason
+    assert F12_TARGETS == {Target.METRIC, Target.ERI3}
+    assert F12_ENGINES == {Engine.HGP}
+    for op in F12_OPERATORS:
+        assert Spec(op, 0, (1, 2), Target.METRIC, engine=Engine.HGP).key() == (
+            f"{op}/d0/(1,2)/b1/metric.hgp/literal")
+        assert Spec(op, 0, (0, 1, 2), Target.ERI3,
+                    engine=Engine.HGP).operator is op
+        with pytest.raises(ValueError, match="derivative order 0 only"):
+            Spec(op, 1, (1, 2), Target.METRIC, engine=Engine.HGP)
+        for eng in (Engine.MMD, Engine.RYS):
+            with pytest.raises(ValueError, match="only the HGP engine"):
+                Spec(op, 0, (1, 2), Target.METRIC, engine=eng)
+        with pytest.raises(ValueError, match="density-fitted only"):
+            Spec(op, 0, (1, 1, 1, 1), Target.J, engine=Engine.HGP)

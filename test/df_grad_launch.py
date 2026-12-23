@@ -20,6 +20,9 @@ HGP sibling `gradient.kernel_hgeri3` on the same arrays (it has one form, so
 `lowstack` must stay `None` there).
 `False` either form forced. `run_metric`'s `engine=Engine.HGP` launches
 the HGP twin (`gradient.kernel_hgmetric`) on the same arrays instead.
+`engine=Engine.RYS` on `run_metric` / `run_eri3` launches the Rys twins
+(`gradient.kernel_rgmetric`, `gradient.kernel_rgeri3`, one form each) with
+`rys.roots.roots_weights` injected as the rule.
 Shared by test_kernel_gmetric.py, test_kernel_geri3.py,
 test_kernel_d2metric.py, test_kernel_d2eri3.py and test/grad_df_driver.py
 (which stages the same arrays for the card). `run_d2metric` is the d2
@@ -56,6 +59,8 @@ from felizjueves.gradient.kernel_gmetric import (
 from felizjueves.gradient.kernel_hgeri3 import build_hgeri3_kernel
 from felizjueves.gradient.kernel_hgmetric import build_hgmetric_kernel
 from felizjueves.gradient.kernel_ipmetric import build_ipmetric_kernel
+from felizjueves.gradient.kernel_rgeri3 import build_rgeri3_kernel
+from felizjueves.gradient.kernel_rgmetric import build_rgmetric_kernel
 from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel
 from felizjueves.hessian.kernel_d2eri3 import launch_shape as d2eri3_shape
@@ -65,6 +70,7 @@ from felizjueves.hessian.kernel_dneri3 import launch_shape as dneri3_shape
 from felizjueves.hessian.kernel_hgd2eri3 import build_hgd2eri3_kernel
 from felizjueves.hessian.kernel_hgd2metric import build_hgd2metric_kernel
 from felizjueves.ir.interp import Interpreter, Launch
+from felizjueves.rys.roots import roots_weights
 from felizjueves.spec import Engine
 
 I32 = ("rec0", "rec1", "off_", "atom_")
@@ -121,6 +127,8 @@ def n_spherical(b) -> int:
 def run_metric(aux, nuclei, W, *, boys, classes: Iterable | None = None,
                threads: int = 7, G: np.ndarray | None = None,
                lowstack: bool | None = None, engine: Engine = Engine.MMD):
+    if engine is not Engine.MMD and lowstack is not None:
+        raise ValueError(f"the {engine} gmetric twin has one form")
     want = None if classes is None else set(classes)
     G = np.zeros((len(nuclei), 3)) if G is None else G
     ran = []
@@ -128,11 +136,13 @@ def run_metric(aux, nuclei, W, *, boys, classes: Iterable | None = None,
         if want is not None and (cls.lP, cls.lQ) not in want:
             continue
         grid, block = launch_shape(cls.n_pair, threads)
-        kernel = (build_hgmetric_kernel((cls.lP, cls.lQ))
-                  if engine is Engine.HGP else
-                  build_gmetric_kernel((cls.lP, cls.lQ), lowstack=lowstack))
-        G = Interpreter(kernel,
-                        launch=Launch(grid, block, 1), boys=boys).run(
+        c = (cls.lP, cls.lQ)
+        kernel = (build_hgmetric_kernel(c) if engine is Engine.HGP else
+                  build_rgmetric_kernel(c) if engine is Engine.RYS else
+                  build_gmetric_kernel(c, lowstack=lowstack))
+        G = Interpreter(kernel, launch=Launch(grid, block, 1), boys=boys,
+                        rys=roots_weights if engine is Engine.RYS
+                        else None).run(
             n_pair=cls.n_pair, n_rec=cls.n_rec, n_aux=aux.n_ao,
             n_atom=len(G), M=np.asarray(W, dtype=float), G=G,
             **metric_arrays(cls, aux, nuclei))["G"]
@@ -172,8 +182,10 @@ def run_eri3(basis, aux, nuclei, Gam, *, boys,
     #779); `lanes` the emulated warp width, `threads` a multiple of it.
     `max_dens > 1` builds SEVERAL DENSITIES' kernel and launches it at
     `n_dens = len(Gam)`, `Gam[d]` into `G[d, n_atom, 3]`."""
-    if engine is Engine.HGP and lowstack is not None:
-        raise ValueError("the HGP geri3 sibling has one form")
+    if engine is not Engine.MMD and (lowstack is not None or compact
+                                     or shared or spherical
+                                     or max_dens > 1):
+        raise ValueError(f"the {engine} geri3 sibling has one form")
     want = None if classes is None else set(classes)
     many = max_dens > 1
     if G is None:
@@ -186,6 +198,7 @@ def run_eri3(basis, aux, nuclei, Gam, *, boys,
             continue
         grid, block = launch_shape(cls.n_cell, threads)
         kernel = (build_hgeri3_kernel(c) if engine is Engine.HGP
+                  else build_rgeri3_kernel(c) if engine is Engine.RYS
                   else build_geri3_kernel(c, lowstack=lowstack,
                                           compact=compact, shared=shared,
                                           spherical=spherical,
@@ -197,7 +210,9 @@ def run_eri3(basis, aux, nuclei, Gam, *, boys,
             n_ao, n_aux = n_spherical(basis), n_spherical(aux)
         dens = {"n_dens": len(Gam)} if many else {}
         G = Interpreter(kernel,
-                        launch=Launch(grid, block, lanes), boys=boys).run(
+                        launch=Launch(grid, block, lanes), boys=boys,
+                        rys=roots_weights if engine is Engine.RYS
+                        else None).run(
             n_cell=cls.n_cell, n_bra_rec=cls.n_bra_rec,
             n_aux_rec=cls.n_aux_rec, n_ao=n_ao, n_aux=n_aux,
             n_atom=G.shape[-2], M=np.asarray(Gam, dtype=float), G=G,

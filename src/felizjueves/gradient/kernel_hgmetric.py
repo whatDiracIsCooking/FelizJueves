@@ -4,6 +4,7 @@
     hgmetric_spec(lP, lQ)                  -> Spec     `.../d1/.../metric.hgp/...`
     hgmetric_name(spec | (lP, lQ))         -> str
     hgmetric_dag(spec | (lP, lQ))          -> VrrDag   the bra one up and down
+    metric_gradient_kernel(lP, lQ, values, ...) -> Kernel  the seam (below)
     HGMETRIC_L_MAX                         -> 1: every shell s or p
 
 The HGP twin of `kernel_gmetric`: per aux shell pair `(P, Q)`, staged as the
@@ -49,6 +50,13 @@ factor.
 
 ROUND-OFF, NOT BITWISE, against `host_df` and `kernel_gmetric`: another
 recurrence and another derivative route associate differently.
+
+THE SEAM, `metric_gradient_kernel`: everything above but the per-record
+values. Its `values` are one Q record's statements, inside the bra loop,
+that leave every target of `hgmetric_dag` as the local `vrr_name` of it
+(read: the bra locals `pe`, `A0..2`, `up`, `tp` and the record index `iq`).
+`build_hgmetric_kernel` passes `kernel_hgp.vrr_ket_body`; the Rys twin
+(`gradient/kernel_rgmetric.py`) passes the Rys rule and root loop.
 
 SCOPE. The builder accepts any class, but correctness is tested for every
 class `lP + lQ <= 4` interpreted, and the CLI ladder (`--hgp-grad-metric-l`)
@@ -102,6 +110,7 @@ __all__ = [
     "hgmetric_dag",
     "hgmetric_name",
     "hgmetric_spec",
+    "metric_gradient_kernel",
     "pair_weights",
 ]
 
@@ -242,9 +251,20 @@ def build_hgmetric_kernel(cls: Spec | tuple[int, int], *,
     """The HGP metric gradient kernel of one aux class (module docstring);
     its parameters, launch and `G` contract are `kernel_gmetric`'s."""
     lP, lQ = _class(cls)
+    dag = hgmetric_dag((lP, lQ))
+    return metric_gradient_kernel(
+        lP, lQ, vrr_ket_body(dag, ZERO_PA | ZERO_QC, "A", Var(KET)),
+        name=name or hgmetric_name((lP, lQ)), engine="the HGP engine",
+        origin="gradient/kernel_hgmetric.py")
+
+
+def metric_gradient_kernel(lP: int, lQ: int, values: tuple[Stmt, ...], *,
+                           name: str, engine: str, origin: str) -> Kernel:
+    """The metric gradient kernel of class `(lP, lQ)` around one Q
+    record's `values` (module docstring, THE SEAM); `engine` and `origin`
+    go into the leading note."""
     rowsP, rowsQ = vrr.cartesians(lP), vrr.cartesians(lQ)
     nQ = len(rowsQ)
-    dag = hgmetric_dag((lP, lQ))
 
     def v(e: Cart, f: Cart) -> Var:
         return Var(vrr_name((e, f, 0)))
@@ -265,7 +285,7 @@ def build_hgmetric_kernel(cls: Spec | tuple[int, int], *,
         contract.append(Assign(Var(f"g{k}"), _c(Fn.ADD, Var(f"g{k}"), d)))
 
     ket_body: tuple[Stmt, ...] = (
-        *vrr_ket_body(dag, ZERO_PA | ZERO_QC, "A", Var(KET)),
+        *values,
         Note("g_k += 2 alpha_P SUM_ab w_ab [a+1_k|b] - SUM_ab a_k w_ab "
              "[a-1_k|b]: d(P|Q)/dA_k by the Cartesian rule, per primitive"
              + ("" if _lowered(lP) else " (an s bra: no a - 1_k term)")),
@@ -301,13 +321,13 @@ def build_hgmetric_kernel(cls: Spec | tuple[int, int], *,
         *scatter,
     )
     body: tuple[Stmt, ...] = (
-        Note(f"gradient of the DF metric on the HGP engine, class (lP, lQ) = "
+        Note(f"gradient of the DF metric on {engine}, class (lP, lQ) = "
              f"({lP}, {lQ}): G[A, k] += SUM_PQ W_PQ d(P|Q)/dR_{{A,k}} "
-             "(gradient/kernel_hgmetric.py)"),
+             f"({origin})"),
         Note(ZEROED_G),
         Note("launch: one thread per aux shell pair"),
         Decl(PAIR, Scalar.I32, init=_c(Fn.ADD, Call(Fn.THREAD_X), _mul(
             Call(Fn.BLOCK_X), Call(Fn.BLOCK_DIM_X)))),
         If(_c(Fn.LT, pair, Var("n_pair")), per_pair),
     )
-    return Kernel(name or hgmetric_name((lP, lQ)), _params(), body)
+    return Kernel(name, _params(), body)
