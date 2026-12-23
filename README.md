@@ -73,8 +73,8 @@ class's total angular momentum.
 | Coulomb (`DQ` → raised `[p\|q]` → `gjab`) | **both cards**, through (ff) | `ghj_`: interpreted, not emitted | — |
 | Exchange (`gk`) | **both cards** | `ghk`: interpreted through (dd\|dd), compiled through (dd\|pp) | — |
 | Fused Fock (`gf_`) | — | interpreted through (dd\|dd), held to PySCF; compiled through (pp\|pp) | — |
-| DF metric | **both cards**; uncontracted `ipmetric_`: **both cards**, through (i\|i) | `hgmetric`: compiled | — |
-| `(mn\|P)` | **both cards**; uncontracted `xeri3_`: compiled, through (ff\|i) | `hgeri3`: compiled | — |
+| DF metric | **both cards**; uncontracted `ipmetric_`: **both cards**, through (i\|i) | `hgmetric`: compiled | `rgmetric_`: compiled, `lP + lQ ≤ 8` |
+| `(mn\|P)` | **both cards**; uncontracted `xeri3_`: compiled, through (ff\|i) | `hgeri3`: compiled | `rgeri3_`: compiled, `la + lb + lP ≤ 8` |
 | Dipole, quadrupole (`gmu_`, `gquad_`) | compiled, through (ff) | `hgmu_`, `hgquad_`: compiled, through (ff) | — |
 | Derivative matrices `S^x`, `T^x`, `V^x` (`ips_`, `ipt_`, `ipv_`) | compiled, through (ff) | — | — |
 | CPHF Coulomb derivative `J^X` (`jx`) | compiled, through (ff) | — | — |

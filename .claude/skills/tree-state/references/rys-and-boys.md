@@ -88,6 +88,12 @@ run on a card** (`rys_fock.md`, "The three-center `(mn|P)` on Rys";
 `rys.recurrence`'s rule and root loop (a new `ket_centred=` option, every
 other Rys golden byte-identical). Its 22 units and runner programs are
 compiled by nvcc and hipcc, each carrying `fj_rys<N>`.
+**The DF gradients on Rys too, `rgmetric_` / `rgeri3_`, interpreted
+through L = 8 and compiled by nvcc and hipcc, NOT run on a card**
+(`rys_fock.md`, "The DF gradients on Rys"; `gradients.md` has the
+family's entry): the HGP gradient twins' seams with `rys.recurrence`'s
+rule and root loop, which now prunes the 2D entries no boundary value
+reads (every other Rys golden byte-identical).
 **The device Boys is one template, `fj_boys<M>`** (#301; `emit/_c.py`'s
 `BOYS_DEVICE`, every unit with a fundamental): every order `F_0..F_M` of one
 `T` from one `exp(−T)`, the Kummer series at `M` and the downward recurrence

@@ -389,7 +389,9 @@ def test_k_takes_order_one_in_its_hermite_pairing() -> None:
                                    (Target.ERI3, Engine.HGP),
                                    (Target.METRIC, Engine.HGP),
                                    (Target.DIPOLE, Engine.HGP),
-                                   (Target.QUADRUPOLE, Engine.HGP)}
+                                   (Target.QUADRUPOLE, Engine.HGP),
+                                   (Target.ERI3, Engine.RYS),
+                                   (Target.METRIC, Engine.RYS)}
     with pytest.raises(ValueError, match="derivative order 1 on target k.rys"):
         Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.K, engine=Engine.RYS)
 
@@ -536,6 +538,14 @@ def test_the_df_targets_take_order_one_and_both_on_hgp_too() -> None:
     assert m1.key() == m0.key().replace("/d0/", "/d1/") == \
         "coulomb/d1/(1,2)/b1/metric.hgp/literal"
     assert (Target.METRIC, Engine.HGP) in GRADIENT_OFF_NATIVE
+    # ... and both on Rys too (kernel_rgeri3, kernel_rgmetric)
+    for target, am, slot in ((Target.METRIC, (1, 2), "metric"),
+                             (Target.ERI3, (0, 1, 2), "eri3")):
+        r0 = Spec(Operator.COULOMB, 0, am, target, engine=Engine.RYS)
+        r1 = Spec(Operator.COULOMB, 1, am, target, engine=Engine.RYS)
+        assert r1.key() == r0.key().replace("/d0/", "/d1/")
+        assert f"/{slot}.rys/" in r1.key()
+        assert (target, Engine.RYS) in GRADIENT_OFF_NATIVE
 
 
 def test_eri3_takes_order_two_on_mmd_and_hgp() -> None:

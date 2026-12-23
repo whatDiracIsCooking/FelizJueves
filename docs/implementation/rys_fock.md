@@ -1,4 +1,4 @@
-# Rys quadrature: the fused `F` (`Target.F`), the split `J` and `K` (`Target.J`, `Target.K`) the DF metric (`Target.METRIC`) and the three-center `(mn|P)` (`Target.ERI3`) on `Engine.RYS`
+# Rys quadrature: the fused `F` (`Target.F`), the split `J` and `K` (`Target.J`, `Target.K`) the DF metric (`Target.METRIC`) and the three-center `(mn|P)` (`Target.ERI3`), and their nuclear gradients, on `Engine.RYS`
 
 **Status: implemented and interpreted; emitted for both vendors; NOT
 compiled by nvcc or hipcc and NOT run on either card.** The session that
@@ -25,7 +25,10 @@ same rule and VRR), "The DF metric on Rys", is further along: it is
 though not run on a card either. The fifth, **the three-center `(mn|P)`** (`reri3_` units,
 `kernel_hgp`'s `(mn|P)` skeleton with the same rule and VRR and a
 single-centre ket), "The three-center `(mn|P)` on Rys", is compiled by
-nvcc and hipcc too, and not run on a card.
+nvcc and hipcc too, and not run on a card. **The two DF gradients**
+(`rgmetric_`, `rgeri3_`: the HGP gradient twins' seams with the same rule
+and VRR), "The DF gradients on Rys", are interpreted through `L = 8`,
+compiled by nvcc and hipcc, and not run on a card.
 
 ## What it is
 
@@ -589,3 +592,92 @@ the root loop into the accumulators.
   whole fixture).
 - **Nothing measured**, no `gpu` backend spelling, no screen, nothing above
   `L = 9`, Cartesian only.
+
+## The DF gradients on Rys: `Target.METRIC` and `Target.ERI3` at d1 on `Engine.RYS`
+
+**Status: implemented, interpreted through `L = 8`, emitted for both
+vendors and compiled by nvcc 13.0 (`sm_86`) and hipcc (ROCm 7.2.4,
+`gfx1200`) with #92's warning filter, on the bare ladders and at `L = 8`;
+NOT run on either card.** The session that built them had both device
+compilers and no card. **Nothing is measured or scored.** Cartesian;
+`lP + lQ <= 8` and `la + lb + lP <= 8` (the raised class reaches `L + 1`,
+and the rule stops at `N = 5`).
+
+The analytic nuclear gradients of the two DF integrals,
+
+    G[A, k] += SUM_PQ W_PQ d(P|Q)/dR_{A,k}          (rgmetric_{lP}{lQ})
+    G[A, k] += SUM_mnP Gam_mnP d(mn|P)/dR_{A,k}     (rgeri3_{la}{lb}{lP})
+
+keyed ``coulomb/d1/(lP,lQ)/b1/metric.rys/literal`` and
+``coulomb/d1/(la,lb|lP)/b1/eri3.rys/literal`` (`spec.GRADIENT_OFF_NATIVE`
+gains `(METRIC, RYS)` and `(ERI3, RYS)`). They are the HGP gradient twins
+`hgmetric_` / `hgeri3_` (`hgp_df.md`, `gradient.md`) with ONE thing
+replaced, how a record pair's raised and lowered boundary values are
+formed, through a seam each HGP builder now exposes:
+`kernel_hgmetric.metric_gradient_kernel(lP, lQ, values, ...)` and
+`kernel_hgeri3.three_center_gradient_kernel(cls, values, ...)`. Every
+`hgmetric_` / `hgeri3_` golden is byte-identical through the seams. So the
+Cartesian rule on every centre (`2 alpha [a + 1_k] - a_k [a - 1_k]`, the
+primitive `2 alpha` applied inside the record loops), the derivative HRRs
+of `(mn|P)` on primitive-weighted contracted sums, the weights from `W` /
+`Gam`, the parameters, the launch (one thread per aux shell pair / per
+cell) and the `G` contract (`AtomicAdd`, zeroed by the caller; `SUM_A G =
+0` a check, every centre differentiated) are the HGP twins', and an
+`rgmetric_` / `rgeri3_` unit is a drop-in for the `gmetric_` / `hgmetric_`
+(`geri3_` / `hgeri3_`) unit of its class. `test/df_grad_launch.py`'s
+`run_metric` / `run_eri3` take `engine=Engine.RYS`.
+
+**The values.** Per record pair: zeroed locals, one per target of the HGP
+twin's VRR (its `vrr_name`), then `quartet_rule`'s scalars and the rule,
+then `root_loop` over the rectangle `(E 0 | F 0)` that spans every target
+(`E`, `F` the highest `|e|`, `|f|`), adding each target's product. The
+metric's sides are both single-centre (`single_centre=True`), the `(mn|P)`
+aux side alone (`ket_centred=True`), as for `rmetric_` / `reri3_`.
+Three changes to `rys/recurrence.py`, every existing Rys golden
+byte-identical:
+
+- `quartet_rule(..., bra=, ket=)` names the records' locals (the HGP twins
+  read `pe`, `A`/`P`, `up` and `aq`); `n_roots=` sizes the rule by the
+  integrand, `N = (L + 1) // 2 + 1`, not by the rectangle, whose corner
+  `E + F` can exceed `L + 1` (`uX`'s `|e|` and `uC`'s `|f|` are not
+  reached together); `need=` takes what the built loop reads
+  (`loop_reads`), so a scalar no product steps through (`inv2pq` for
+  (ss|s)) is not declared.
+- `root_loop` prunes the 2D entries and coefficients nothing kept reads (a
+  backward pass from the boundary's sums): the rectangle has corners no
+  target reaches, and an unread local is #92's warning. A boundary that
+  fills its rectangle -- every d0 Rys kernel -- loses nothing.
+
+### How it is checked
+
+- **Interpreted** (`test_kernel_rgmetric.py`, `test_kernel_rgeri3.py`,
+  `rys=roots_weights` injected), on the MMD tests' systems:
+  - against `gradient.host_df` (held to central differences of the
+    libcint-held `(P|Q)` / `(mn|P)`), every class to `L = 8`: within 16 eps
+    of the split-centre scale at `L <= 4` (worst 5.41 eps (d|d), 9.74 eps
+    (pd|p)), and within 128 / 64 eps above it (worst 62.9 eps at (f|g), 22.0
+    at (gg|s)). The high-`L` loss is the 2D recurrence's round-off where
+    `2 alpha [a + 1]` and `a [a - 1]` cancel, not the rule's: (f|g) with
+    40-digit nodes injected is still 28 eps.
+  - against the MMD and HGP kernels, every class `L <= 4`, within 32 eps.
+  - against libcint, the aux-i DF gradient witness
+    (`oracle.manifest.df_gradient`): the metric through (g|g), (f|h), (d|i),
+    worst 1.68e-14 of max; the `(mn|P)` at the HGP twin's eight s/p/d
+    classes and the top, (df|f), (pp|i), (sf|h), worst 6.01e-15 of max.
+  - Structure: one `Rys` of `N(L + 1)` nodes and no `Boys`, the twins'
+    parameters, 6 / 9 `AtomicAdd`s into `G`, a class past the rule refused.
+- **Emitted** (`test_emit_rys_grad_df.py`): `--rys-grad-metric-l [LMAX]`
+  (bare 4) and `--rys-grad-eri3-l [LMAX]` (bare 2), `0..8`, above is a 2,
+  never in the bare default nor in `KERNEL_GEN_CMD`. 16 goldens per
+  backend (`test/golden/{cuda,hip}/{rgmetric,rgeri3}_*`).
+- **Compiled:** each of the 16 golden units and the four `L = 8` tops
+  (`rgmetric_44`, `rgmetric_26`, `rgeri3_233`, `rgeri3_044`), alone, by
+  nvcc and hipcc, with the kernel tier's flags and no warning located in
+  generated text (`rgeri3_233` the slowest, ~80 s each).
+
+### What is not done
+
+- **The card runs**: no device test is written; `test/grad_df_driver.py`'s
+  staging serves the MMD kernels, and an `engine=` on it is the next step.
+- **Nothing measured**; no low-stack, shared or spherical form; one
+  density; no Rys twin of the d2 kernels (`hgd2metric_` / `hgd2eri3_`).
