@@ -277,6 +277,24 @@ per backend (`test_emit_hgp_df.py`); **compiled and run on the RTX 3080
 only** (`test_hgp_df_device.py`, 8 passed: worst 6.06 eps of the tower twin
 against the host, 2.1e-14 of max against libcint, runs bit-identical); the
 RX 9060 XT is not run (no open issue tracks it; #431 closed on the card's detection fix, not the run). Nothing measured.
+**Both HGP twins also take the F12 operators** (#816; `hgp_df.md`, "The F12
+operators"): `Operator.YUKAWA` (`exp(-g r)/r`, `hymetric_` / `hyeri3_`) and
+`Operator.SLATER` (`exp(-g r)`, `hsmetric_` / `hseri3_`), keyed on
+`metric.hgp` / `eri3.hgp` at d0 only, `g` a runtime `double` after the
+integer counts; `spec.py` refuses them on every other target, order and
+engine, each with its reason (the MMD and Rys twins are #815 / #814). Only
+the fundamental changes (`hgp.recurrence.f12_prelude`): `G_m(T, U)` from
+`rys/yukawa.py`'s fp64 route (`ir.Yukawa`, `fj_yukawa<M>` /
+`fj_yukawa_slater<M>` in the unit), held to a 40-digit decimal truth
+(`rys/yukawa_exact.py`) at 2e-13 relative over T in [0, 1e6], U in
+[1e-6, 300] (`test_yukawa.py`, worst 1.1e-13). The host is the MMD route
+on `reference.pq` with the fundamental swapped (`operator_pq`), held to the
+Coulomb host at g = 0, to -d/dg of the Yukawa host (Slater) and to the
+s-shell closed forms; the kernels are interpreted against it at g = 0.9 and
+1.8 (`test_kernel_hgp_f12.py`: worst 7.75 eps of the F12 tower twin Yukawa,
+54.3 Slater, bars 16 / 128), every Coulomb HGP DF IR hash unchanged. 18
+goldens per backend, each nvcc- and hipcc-compiled with no warning
+(`test_emit_hgp_df.py`); **no card ran them**. No libcint oracle.
 `(mn|P)`'s HGP twin has a d1 sibling, `hgeri3_` (`gradient/kernel_hgeri3.py`;
 `gradients.md`), interpreted and compiled only, and both twins have d2
 siblings, `hgd2metric_` / `hgd2eri3_` (`hessian/kernel_hgd2metric.py`,

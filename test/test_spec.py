@@ -13,6 +13,9 @@ from felizjueves.spec import (
     _PAIR_BATCH_REFUSAL,
     AM_LENGTH,
     D1_ONLY_TARGETS,
+    F12_ENGINES,
+    F12_OPERATORS,
+    F12_TARGETS,
     GRADIENT_OFF_NATIVE,
     GRADIENT_TARGETS,
     HESSIAN_OFF_NATIVE,
@@ -243,9 +246,11 @@ def _one(target: Target, **kw) -> Spec:
 def test_the_operator_enum_is_widened_not_renamed() -> None:
     # The first widening of a field that had one legal value since the key
     # was designed: COULOMB keeps its place and its value. #518 appends
-    # `dipole` the same way, and the quadrupole appends `quadrupole`.
+    # `dipole` the same way, the quadrupole appends `quadrupole`, and the F12
+    # factor (#816) `yukawa` and `slater`.
     assert [o.value for o in Operator] == [
-        "coulomb", "overlap", "kinetic", "nuclear", "dipole", "quadrupole"]
+        "coulomb", "overlap", "kinetic", "nuclear", "dipole", "quadrupole",
+        "yukawa", "slater"]
     assert (Operator.OVERLAP, Operator.KINETIC, Operator.NUCLEAR,
             Operator.DIPOLE) == ("overlap", "kinetic", "nuclear", "dipole")
 
@@ -277,6 +282,15 @@ def test_every_target_operator_pairing_is_admitted_or_refused(
     # Both directions: the pinned pairing is keyed, every other is refused --
     # Spec(COULOMB, 0, (1, 1), S) as much as Spec(OVERLAP, 0, (1, 1), DQ).
     am = (1,) * AM_LENGTH[target]
+    if operator in F12_OPERATORS:
+        # #816: density-fitted only, the default operator stays Coulomb
+        if target in F12_TARGETS:
+            assert Spec(operator, 0, am, target,
+                        engine=Engine.HGP).operator is operator
+        else:
+            with pytest.raises(ValueError, match="density-fitted only"):
+                Spec(operator, 0, am, target)
+        return
     if OPERATOR_OF[target] is operator:
         assert Spec(operator, _base_order(target), am,
                     target).operator is operator
@@ -902,8 +916,8 @@ def test_the_dipole_key_is_a_dipole_pair_and_round_trips() -> None:
 
 def test_the_dipole_takes_its_own_operator_and_a_pair() -> None:
     for op in Operator:
-        if op is Operator.DIPOLE:
-            continue
+        if op is Operator.DIPOLE or op in F12_OPERATORS:
+            continue  # the F12 refusal is its own (#816, below)
         with pytest.raises(ValueError, match="built from operator dipole"):
             Spec(op, 0, (1, 1), Target.DIPOLE)
     for am in ((2, 1, 0, 0), (2, 1, 0), (2,), (2, -1)):
@@ -999,3 +1013,22 @@ def test_jx_is_a_pair_at_order_one_only() -> None:
         Spec(Operator.COULOMB, 1, (2, 1), Target.JX, engine=Engine.HGP)
     with pytest.raises(ValueError, match="never batched"):
         Spec(Operator.COULOMB, 1, (2, 1), Target.JX, n_batches=3)
+
+
+def test_the_f12_operators_are_keyed_on_the_hgp_df_targets_at_d0_only() -> None:
+    # #816: METRIC and ERI3 on HGP at d0; every other target, order and
+    # engine refused with its stated reason
+    assert F12_TARGETS == {Target.METRIC, Target.ERI3}
+    assert F12_ENGINES == {Engine.HGP}
+    for op in F12_OPERATORS:
+        assert Spec(op, 0, (1, 2), Target.METRIC, engine=Engine.HGP).key() == (
+            f"{op}/d0/(1,2)/b1/metric.hgp/literal")
+        assert Spec(op, 0, (0, 1, 2), Target.ERI3,
+                    engine=Engine.HGP).operator is op
+        with pytest.raises(ValueError, match="derivative order 0 only"):
+            Spec(op, 1, (1, 2), Target.METRIC, engine=Engine.HGP)
+        for eng in (Engine.MMD, Engine.RYS):
+            with pytest.raises(ValueError, match="only the HGP engine"):
+                Spec(op, 0, (1, 2), Target.METRIC, engine=eng)
+        with pytest.raises(ValueError, match="density-fitted only"):
+            Spec(op, 0, (1, 1, 1, 1), Target.J, engine=Engine.HGP)

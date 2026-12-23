@@ -129,7 +129,8 @@
    "emit.hip",
    "ir",
    "performance.device",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa"
   ],
   "emit.__main__": [
    "emit",
@@ -218,7 +219,8 @@
    "emit.hip",
    "ir",
    "performance.device",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa"
   ],
   "emit.cuda": [
    "emit",
@@ -228,7 +230,8 @@
    "emit.hip",
    "ir",
    "performance.device",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa"
   ],
   "emit.gpu": [
    "emit",
@@ -238,7 +241,8 @@
    "emit.hip",
    "ir",
    "performance.device",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa"
   ],
   "emit.hip": [
    "emit",
@@ -248,7 +252,8 @@
    "emit.gpu",
    "ir",
    "performance.device",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa"
   ],
   "engine": [
    "ao.shell",
@@ -378,6 +383,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "eri.density_fit.kernel_rmetric": [
@@ -394,6 +401,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "eri.density_fit.metric": [
@@ -564,6 +573,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "eri.fock.launch_f": [
@@ -1173,6 +1184,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "eri.hjk.kernel_rk": [
@@ -1191,6 +1204,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "eri.hjk.launch_hjk": [
@@ -3009,6 +3024,8 @@
    "rys.exact",
    "rys.recurrence",
    "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact",
    "spec"
   ],
   "one_electron.kernel_s": [
@@ -3668,15 +3685,18 @@
   ],
   "reference": [
    "reference.boys",
-   "reference.pq"
+   "reference.pq",
+   "rys.yukawa_exact"
   ],
   "reference.boys": [
    "reference",
-   "reference.pq"
+   "reference.pq",
+   "rys.yukawa_exact"
   ],
   "reference.pq": [
    "reference",
-   "reference.boys"
+   "reference.boys",
+   "rys.yukawa_exact"
   ],
   "rys": [
    "hgp.recurrence",
@@ -3684,7 +3704,9 @@
    "ir",
    "rys.exact",
    "rys.recurrence",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact"
   ],
   "rys.exact": [
    "hgp.recurrence",
@@ -3692,7 +3714,9 @@
    "ir",
    "rys",
    "rys.recurrence",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact"
   ],
   "rys.recurrence": [
    "hgp.recurrence",
@@ -3700,7 +3724,9 @@
    "ir",
    "rys",
    "rys.exact",
-   "rys.roots"
+   "rys.roots",
+   "rys.yukawa",
+   "rys.yukawa_exact"
   ],
   "rys.roots": [
    "hgp.recurrence",
@@ -3708,7 +3734,29 @@
    "ir",
    "rys",
    "rys.exact",
-   "rys.recurrence"
+   "rys.recurrence",
+   "rys.yukawa",
+   "rys.yukawa_exact"
+  ],
+  "rys.yukawa": [
+   "hgp.recurrence",
+   "hgp.vrr",
+   "ir",
+   "rys",
+   "rys.exact",
+   "rys.recurrence",
+   "rys.roots",
+   "rys.yukawa_exact"
+  ],
+  "rys.yukawa_exact": [
+   "hgp.recurrence",
+   "hgp.vrr",
+   "ir",
+   "rys",
+   "rys.exact",
+   "rys.recurrence",
+   "rys.roots",
+   "rys.yukawa"
   ],
   "spec": [
    "levers"

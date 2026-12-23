@@ -4707,6 +4707,25 @@ RULES["emit"] = Rule(RULES["emit"].why + ", and the Rys rule's device text "
                      RULES["emit"].may | frozenset(("rys.roots",)),
                      RULES["emit"].must_not)
 EDGES["emit._c"] = EDGES["emit._c"] | frozenset(("rys.roots",))
+# The F12 fundamental G_m(T, U) (#816): `rys.yukawa` is its fp64 route and
+# device text, `rys.yukawa_exact` its decimal ground truth, beside
+# `rys.roots` / `rys.exact`. The writers read the device text, as they read
+# the Rys rule's; the reference's F12 fundamental reads the decimal truth,
+# exactly (`=`), and nothing else of `rys/`, as `rys.exact` is the rule's.
+EDGES |= {"rys.yukawa": frozenset(), "rys.yukawa_exact": frozenset()}
+RULES["emit"] = Rule(RULES["emit"].why + ", and the F12 fundamental's "
+                     "(`rys.yukawa.device_text`, #816)",
+                     RULES["emit"].may | frozenset(("=rys.yukawa",)),
+                     RULES["emit"].must_not)
+EDGES["emit._c"] = EDGES["emit._c"] | frozenset(("rys.yukawa",))
+RULES["reference"] = Rule(RULES["reference"].why + ", and the F12 "
+                          "fundamental's decimal ground truth "
+                          "(`rys.yukawa_exact`, #816), which shares no "
+                          "arithmetic with the fp64 route it checks",
+                          RULES["reference"].may
+                          | frozenset(("=rys.yukawa_exact",)),
+                          RULES["reference"].must_not)
+EDGES["reference.pq"] = EDGES["reference.pq"] | frozenset(("rys.yukawa_exact",))
 RULES["driver"] = Rule(RULES["driver"].why + ", and the fused F on Rys "
                        "through `kernel_frys`, by its entry point only",
                        RULES["driver"].may

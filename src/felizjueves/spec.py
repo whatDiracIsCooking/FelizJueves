@@ -477,6 +477,10 @@ class Operator(StrEnum):
     DIPOLE = "dipole"  # q (r - C): mu_ab = <a|q (r - C)|b>, e = 1
     # The second-moment (quadrupole) operator: e = 2, six components.
     QUADRUPOLE = "quadrupole"  # q (r - C)(r - C): <a|q (r-C)_d (r-C)_e|b>
+    # The F12 correlation-factor operators (#816), density-fitted only:
+    # `METRIC` and `ERI3` at derivative order 0 (`F12_OPERATORS` below).
+    YUKAWA = "yukawa"  # exp(-g r12) / r12, g a runtime argument
+    SLATER = "slater"  # exp(-g r12)
 
 
 class Target(StrEnum):
@@ -605,6 +609,31 @@ OPERATOR_OF: dict[Target, Operator] = {
     Target.JX: Operator.COULOMB, Target.ERI: Operator.COULOMB,
     Target.ERI_DENSE: Operator.COULOMB,
 }
+
+# THE F12 OPERATORS (#816). `OPERATOR_OF` stays each target's one DEFAULT
+# operator; the density-fitting targets `METRIC` and `ERI3` also take the
+# Yukawa `exp(-g r12)/r12` and the Slater `exp(-g r12)` -- the two-electron
+# integrals over the correlation factor a DF-MP2-F12 energy needs. `g` is a
+# runtime kernel argument, not a key field; the operator is already the key's
+# first segment, so every Coulomb key is byte-identical. Each refusal below
+# says why.
+F12_OPERATORS = (Operator.YUKAWA, Operator.SLATER)
+F12_TARGETS = frozenset((Target.METRIC, Target.ERI3))
+# The engines whose METRIC / ERI3 builders take an F12 operator. HGP's twins
+# land with #816; MMD's and Rys's are the sibling issues #815 and #814, and
+# until they land their builders spell the Coulomb fundamental only, so a key
+# that reached them would build the wrong operator.
+F12_ENGINES = frozenset((Engine.HGP,))
+_F12_TARGET_REFUSAL = (
+    "the F12 operators are density-fitted only (#816): the two- and "
+    "three-center METRIC and ERI3; the four-center, one-electron and "
+    "bound targets are Coulomb's or their own operator's")
+_F12_ORDER_REFUSAL = (
+    "an F12 integral is built at derivative order 0 only (#816); its "
+    "gradient is a later issue")
+_F12_ENGINE_REFUSAL = (
+    "only the HGP engine builds the F12 fundamental G_m(T, U) so far (#816); "
+    "the MMD and Rys twins are #815 and #814")
 
 
 # Each target's NATIVE engine (#401): the one its key does not spell. `F` is
@@ -952,13 +981,26 @@ class Spec:
             raise ValueError(f"operator {self.operator!r} is not an Operator")
         if not isinstance(self.target, Target):
             raise ValueError(f"target {self.target!r} is not a Target")
-        if self.operator is not OPERATOR_OF[self.target]:
+        if self.engine is None:
+            object.__setattr__(self, "engine", NATIVE_ENGINE[self.target])
+        if self.operator in F12_OPERATORS:
+            if self.target not in F12_TARGETS:
+                raise ValueError(
+                    f"operator {self.operator} on target {self.target}: "
+                    f"{_F12_TARGET_REFUSAL}")
+            if self.derivative_order != 0:
+                raise ValueError(
+                    f"operator {self.operator} at derivative order "
+                    f"{self.derivative_order!r}: {_F12_ORDER_REFUSAL}")
+            if self.engine not in F12_ENGINES:
+                raise ValueError(
+                    f"operator {self.operator} on engine {self.engine}: "
+                    f"{_F12_ENGINE_REFUSAL}")
+        elif self.operator is not OPERATOR_OF[self.target]:
             raise ValueError(
                 f"target {self.target} is built from operator "
                 f"{OPERATOR_OF[self.target]}, not {self.operator}"
             )
-        if self.engine is None:
-            object.__setattr__(self, "engine", NATIVE_ENGINE[self.target])
         if not isinstance(self.engine, Engine):
             raise ValueError(f"engine {self.engine!r} is not an Engine")
         why = _ENGINE_REFUSAL.get((self.target, self.engine))

@@ -1,20 +1,23 @@
 """The HGP DF kernels emitted for both vendors: golden texts for the metric's
-three and the three-center's six s/p classes and the metric gradient's three
-(`hgmetric_*`, d1), the `--hgp-metric-l` / `--hgp-eri3-l` /
-`--hgp-grad-metric-l` ladders, and a compile of each through nvcc (sm_86) and
-hipcc (gfx1200).
+three and the three-center's six s/p classes, each for the Coulomb operator
+and #816's Yukawa (`hymetric_*`, `hyeri3_*`) and Slater (`hsmetric_*`,
+`hseri3_*`) factors, and the metric gradient's three (`hgmetric_*`, d1),
+the `--hgp-metric-l` / `--hgp-eri3-l` / `--hgp-grad-metric-l` ladders, and
+a compile of each through nvcc (sm_86) and hipcc (gfx1200).
 
 THE LADDERS. `python -m felizjueves.emit --hgp-metric-l [LMAX]` writes
 `hmetric_{lP}{lQ}` (`kernel_hgp.build_hmetric_kernel`) for every `lP <= lQ <=
 LMAX`, and `--hgp-eri3-l [LMAX]` writes `heri3_{la}{lb}{lP}`
-(`kernel_hgp.build_heri3_kernel`) for every `la <= lb <= LMAX`, `lP <= LMAX`.
+(`kernel_hgp.build_heri3_kernel`) for every `la <= lb <= LMAX`, `lP <= LMAX`;
+each beside its Yukawa and Slater twins (`hy*`, `hs*`, #816).
 LMAX bounds each SHELL and is accepted 0..`HGP_DF_L_MAX` = 1 only (bare: 1);
 neither is in the bare default nor in KERNEL_GEN_CMD.
 `--hgp-grad-metric-l [LMAX]` writes `hgmetric_{lP}{lQ}`
 (`gradient.kernel_hgmetric.build_hgmetric_kernel`) for every `lP <= lQ <=
 LMAX`, LMAX 0..`HGMETRIC_L_MAX` = 1 (bare: 1), placed as the other two.
 
-THE GOLDENS are `test/golden/{cuda,hip}/{hmetric,heri3,hgmetric}_*.{cu,hip}`.
+THE GOLDENS are `test/golden/{cuda,hip}/h{,y,s}{metric,eri3}_*.{cu,hip}` and
+`hgmetric_*`.
 Regenerate (and review the diff) with
 
     PYTHONPATH=src uv run python test/test_emit_hgp_df.py --write
@@ -37,21 +40,33 @@ from felizjueves.eri.density_fit.kernel_hgp import (
     HGP_DF_L_MAX,
     build_heri3_kernel,
     build_hmetric_kernel,
+    heri3_spec,
+    hmetric_spec,
 )
 from felizjueves.gradient.kernel_hgmetric import (
     HGMETRIC_L_MAX,
     build_hgmetric_kernel,
 )
 from felizjueves.ir import Raw, walk
+from felizjueves.spec import Operator
 
 GOLDEN, BACKEND = tem.GOLDEN, tem.BACKEND
 METRIC = [(0, 0), (0, 1), (1, 1)]
 ERI3 = [(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1), (1, 1, 0), (1, 1, 1)]
+F12 = {"y": Operator.YUKAWA, "s": Operator.SLATER}  # #816's operators
 UNITS = ([("hmetric", c) for c in METRIC] + [("heri3", c) for c in ERI3]
-         + [("hgmetric", c) for c in METRIC])
+         + [("hgmetric", c) for c in METRIC]
+         + [(f"h{x}metric", c) for x in F12 for c in METRIC]
+         + [(f"h{x}eri3", c) for x in F12 for c in ERI3])
 BUILD = {"hmetric": build_hmetric_kernel, "heri3": build_heri3_kernel,
          "hgmetric": build_hgmetric_kernel}
-D0 = [u for u in UNITS if u[0] != "hgmetric"]  # the nine d0 units
+for _x, _op in F12.items():
+    BUILD[f"h{_x}metric"] = (
+        lambda c, op=_op: build_hmetric_kernel(hmetric_spec(*c, op)))
+    BUILD[f"h{_x}eri3"] = (
+        lambda c, op=_op: build_heri3_kernel(heri3_spec(*c, op)))
+# the 27 d0 units: nine classes, each for Coulomb, Yukawa and Slater
+D0 = [u for u in UNITS if u[0] != "hgmetric"]
 
 
 def _name(unit) -> str:
@@ -124,7 +139,7 @@ def test_the_hgp_df_golden_is_unchanged(unit, backend: str) -> None:
     assert _text(unit, backend) == path.read_text()
 
 
-def test_the_golden_set_is_exactly_the_twelve_units() -> None:
+def test_the_golden_set_is_exactly_the_thirty_units() -> None:
     for backend, (_, _, ext) in BACKEND.items():
         files = {p.stem for kind in BUILD
                  for p in (GOLDEN / backend).glob(f"{kind}_*.{ext}")}
@@ -132,7 +147,8 @@ def test_the_golden_set_is_exactly_the_twelve_units() -> None:
 
 
 @pytest.mark.parametrize("unit", [("hmetric", (1, 1)), ("heri3", (1, 1, 1)),
-                                  ("hgmetric", (1, 1))], ids=_name)
+                                  ("hgmetric", (1, 1)), ("hsmetric", (1, 1)),
+                                  ("hyeri3", (1, 1, 1))], ids=_name)
 def test_the_vendors_differ_only_in_the_prologue(unit) -> None:
     c, h = _text(unit, "cuda"), _text(unit, "hip")
     assert c.split("\n")[2:] == h.split("\n")[3:]
@@ -148,13 +164,17 @@ def test_the_store_is_plain_and_the_signature_is_the_mmd_kernels() -> None:
         sig = mmd[mmd.index("metric_11("):mmd.index(")")]
         hgp = _text(("hmetric", (1, 1)), backend)
         assert hgp[hgp.index("hmetric_11(") + 1:hgp.index(")")] == sig
+        # an F12 twin's: the same, `double g` after the integer counts (#816)
+        f12 = _text(("hymetric", (1, 1)), backend)
+        got = f12[f12.index("hymetric_11(") + 12:f12.index(")")]
+        assert got.replace("    double g,\n", "") == sig[len("metric_11("):], got
 
 
 # --- the CLI path --------------------------------------------------------------
 
 
 @pytest.mark.parametrize("backend", sorted(BACKEND))
-def test_both_flags_bare_write_the_nine_golden_units(backend, tmp_path) -> None:
+def test_both_flags_bare_write_the_27_golden_units(backend, tmp_path) -> None:
     _, _, ext = BACKEND[backend]
     assert _run(tmp_path, backend, "--pair-l", "0", "--hgp-metric-l",
                 "--hgp-eri3-l") == 0
@@ -169,10 +189,12 @@ def test_each_flag_adds_its_units_beside_the_ladder_flags(tmp_path) -> None:
     assert _run(tmp_path, "cuda", "--L", "0", "--hgp-metric-l", "0",
                 "--metric-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.cu", "hmetric_00.cu",
+                                "hymetric_00.cu", "hsmetric_00.cu",
                                 "metric_00.cu"}
     out = tmp_path / "e"
     assert _run(out, "hip", "--L", "0", "--hgp-eri3-l", "0") == 0
-    assert _names(out) == {"pq_L0_p0_q0.hip", "heri3_000.hip"}
+    assert _names(out) == {"pq_L0_p0_q0.hip", "heri3_000.hip",
+                           "hyeri3_000.hip", "hseri3_000.hip"}
     g = tmp_path / "g"
     assert _run(g, "cuda", "--L", "0", "--hgp-grad-metric-l") == 0
     assert _names(g) == {"pq_L0_p0_q0.cu"} | {
