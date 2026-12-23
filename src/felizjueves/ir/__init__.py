@@ -9,6 +9,7 @@ dataclass over tuples, so a `Kernel` is hashable and two of them compare with
     Const(name, type, values)     -- a read-only table, `__constant__` (#748)
     Stmt = Decl | Assign | For | If | Break | WarpReduce | LaneBroadcast
          | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys | Yukawa
+         | RysF12
     Expr = Weighted | Index | Call | Lit | Var
     Fragment(name, binds, body)   -- spliced into a kernel by Inline(fragment, bindings)
 
@@ -81,7 +82,8 @@ PRECISION HYGIENE (#338). Every expression has a type (`expr_type`), and a
 - `SQRT` and `EXP` keep their argument's float type (an I32 argument is F64,
   as before). `Boys` is fp64 only: its `T` may not be F32 and its `dst` must
   be an F64 array -- there is no fp32 Boys function. `Rys` likewise: an
-  F64 `T` into two F64 arrays; `Yukawa` an F64 `T` and `U` into one.
+  F64 `T` into two F64 arrays (`RysF12` with an F64 `U` too); `Yukawa` an
+  F64 `T` and `U` into one.
 - A store (`Assign`, a `Decl`'s init, `AtomicAdd`, `WarpReduce`) of F32 into
   F64, of F64 into F32, or of F32 into I32 is refused; an I32 into either
   float type converts. `For` bounds may not be F32.
@@ -871,6 +873,42 @@ class Yukawa:
                              f"{self.slater!r}")
 
 
+RYS_F12_OPERATORS = ("yukawa", "slater")
+
+
+@dataclass(frozen=True)
+class RysF12:
+    """`nodes[i], weights[i]`: the `n`-point F12 Rys rule (#814) at `(t, u)`
+    -- the nodes and weights of `(1/2) x^(-1/2) exp(-T x - U (1 - x) / x) dx`
+    on `[0, 1]` for `op = "yukawa"`, the same times `(1 - x) / x` for
+    `"slater"` (`felizjueves.rys.roots.roots_weights_f12`). `Rys`'s sibling,
+    not a widening of it, so a Coulomb kernel's IR is unchanged: the same
+    arrays and checks, plus the per-pair `u` (fp64) and the operator, a
+    string fixed at build. Its semantics are INJECTED into the interpreter
+    (`rys_f12=`); the writers call `fj_rys_yukawa<n>` / `fj_rys_slater<n>`.
+    """
+
+    nodes: str
+    weights: str
+    n: int
+    t: Expr
+    u: Expr
+    op: str
+
+    def __post_init__(self) -> None:
+        _ident(self.nodes, "RysF12 nodes")
+        _ident(self.weights, "RysF12 weights")
+        if self.nodes == self.weights:
+            raise ValueError("RysF12 nodes and weights must be two arrays")
+        if type(self.n) is not int or self.n < 1:
+            raise ValueError(f"RysF12 n must be an int >= 1, not {self.n!r}")
+        if self.op not in RYS_F12_OPERATORS:
+            raise ValueError(f"RysF12 op {self.op!r} not in "
+                             f"{RYS_F12_OPERATORS}")
+        _expr(self.t, "RysF12 t")
+        _expr(self.u, "RysF12 u")
+
+
 # ---------------------------------------------------------------------------
 # Fragments: a device-code block with a checked binding contract
 # ---------------------------------------------------------------------------
@@ -947,8 +985,10 @@ def _free_uses(body: tuple[Stmt, ...]) -> tuple[dict[str, str], set[str], set[st
             elif isinstance(s, Boys):
                 read(s.t)
                 use(s.dst, "array")
-            elif isinstance(s, Rys):
+            elif isinstance(s, (Rys, RysF12)):
                 read(s.t)
+                if isinstance(s, RysF12):
+                    read(s.u)
                 use(s.nodes, "array")
                 use(s.weights, "array")
             elif isinstance(s, Yukawa):
@@ -1079,9 +1119,11 @@ class Inline:
 
 
 Stmt = (Decl | Assign | For | If | Break | WarpReduce | LaneBroadcast
-        | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys | Yukawa)
+        | AtomicAdd | Note | Raw | Inline | Barrier | Boys | Rys | Yukawa
+        | RysF12)
 STMT_TYPES = (Decl, Assign, For, If, Break, WarpReduce, LaneBroadcast,
-              AtomicAdd, Note, Raw, Inline, Barrier, Boys, Rys, Yukawa)
+              AtomicAdd, Note, Raw, Inline, Barrier, Boys, Rys, Yukawa,
+              RysF12)
 
 
 # ---------------------------------------------------------------------------
@@ -1166,7 +1208,7 @@ def _exprs_of(s: Stmt) -> tuple[Expr | None, ...]:
         return tuple(e for _, e in s.bindings)
     if isinstance(s, (Boys, Rys)):
         return (s.t,)
-    if isinstance(s, Yukawa):
+    if isinstance(s, (Yukawa, RysF12)):
         return (s.t, s.u)
     return ()
 
@@ -1387,8 +1429,9 @@ def _check_types(params: tuple[Param, ...], body: tuple[Stmt, ...],
             if dst is not None and dst is not Scalar.F64:
                 raise PrecisionError(f"Yukawa into {s.dst!r}: an {dst.name} "
                                      "array, not F64")
-        elif isinstance(s, Rys):
-            if ty(s.t) is Scalar.F32:
+        elif isinstance(s, (Rys, RysF12)):
+            if ty(s.t) is Scalar.F32 or (isinstance(s, RysF12)
+                                         and ty(s.u) is Scalar.F32):
                 raise PrecisionError(f"Rys into {s.nodes!r}: fp64 only, there "
                                      "is no fp32 rule; TO_F64 its T")
             for a in (s.nodes, s.weights):
@@ -1548,7 +1591,7 @@ class Kernel:
                     f"Yukawa into {s.dst!r} needs a LOCAL F64 array Decl'd "
                     f"with the one extent {s.extent}")
         for s in stmts:
-            if not isinstance(s, Rys):
+            if not isinstance(s, (Rys, RysF12)):
                 continue
             for a in (s.nodes, s.weights):
                 d = arrays.get(a)

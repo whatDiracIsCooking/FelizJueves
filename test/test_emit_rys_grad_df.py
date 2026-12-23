@@ -162,8 +162,11 @@ def test_they_add_their_units_beside_the_d0_rys_ladders(tmp_path) -> None:
     assert _run(tmp_path, "hip", "--L", "0", "--rys-metric-l", "0",
                 "--rys-eri3-l", "0", "--rys-grad-metric-l", "0",
                 "--rys-grad-eri3-l", "0") == 0
+    # the d0 ladders write each class's F12 twins too (#814)
     assert _names(tmp_path) == {"pq_L0_p0_q0.hip", "rmetric_00.hip",
-                                "reri3_000.hip", "rgmetric_00.hip",
+                                "rymetric_00.hip", "rsmetric_00.hip",
+                                "reri3_000.hip", "ryeri3_000.hip",
+                                "rseri3_000.hip", "rgmetric_00.hip",
                                 "rgeri3_000.hip"}
 
 

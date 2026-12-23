@@ -42,7 +42,10 @@ from felizjueves.eri.density_fit.kernel_metric import (
     launch_shape,
     metric_spec,
 )
-from felizjueves.eri.density_fit.kernel_rmetric import build_rmetric_kernel
+from felizjueves.eri.density_fit.kernel_rmetric import (
+    build_rmetric_kernel,
+    rmetric_spec,
+)
 from felizjueves.eri.density_fit.metric import MetricClass, metric_classes
 from felizjueves.ir import Kernel
 from felizjueves.ir.interp import Interpreter, Launch
@@ -53,6 +56,10 @@ Boys = Callable[[int, float], float]
 # operator (#816; the pins pass `rys.yukawa.moments`).
 YukawaRule = Callable[[int, float, float, bool], Sequence[float]]
 RysRule = Callable[[int, float], tuple[tuple[float, ...], tuple[float, ...]]]
+# `(op, n, T, U) -> (nodes, weights)`, the F12 Rys rule injected for an F12
+# operator on Rys (#814; the pins pass `rys.roots.roots_weights_f12`).
+RysF12Rule = Callable[[str, int, float, float],
+                      tuple[tuple[float, ...], tuple[float, ...]]]
 
 
 @cache
@@ -68,10 +75,8 @@ def metric_kernel(lP: int, lQ: int, engine: Engine = Engine.MMD,
         if engine is Engine.MMD:  # #815, either form
             return build_metric_kernel(metric_spec(lP, lQ, operator),
                                        lowstack=lowstack)
-        if engine is not Engine.HGP:
-            raise ValueError(f"operator {operator} on engine {engine}: only "
-                             "the HGP (#816) and MMD (#815) twins take an "
-                             "F12 operator")
+        if engine is Engine.RYS:  # #814
+            return build_rmetric_kernel(rmetric_spec(lP, lQ, operator))
         return build_hmetric_kernel(hmetric_spec(lP, lQ, operator))
     if engine is Engine.HGP:
         return build_hmetric_kernel((lP, lQ))
@@ -93,7 +98,8 @@ def launch_class(cls: MetricClass, M: np.ndarray, *, boys: Boys,
                  lowstack: bool | None = None,
                  rys: RysRule | None = None,
                  operator: Operator = Operator.COULOMB, g: float = 0.0,
-                 yukawa: YukawaRule | None = None) -> np.ndarray:
+                 yukawa: YukawaRule | None = None,
+                 rys_f12: RysF12Rule | None = None) -> np.ndarray:
     """One interpreted launch of `cls`'s kernel over every staged pair,
     writing into (a copy of) `M`, which is returned. `rys` is the Rys rule
     `(n, T) -> (nodes, weights)`, which `Engine.RYS` needs."""
@@ -102,7 +108,8 @@ def launch_class(cls: MetricClass, M: np.ndarray, *, boys: Boys,
     extra = {} if operator is Operator.COULOMB else {"g": float(g)}
     return Interpreter(metric_kernel(cls.lP, cls.lQ, engine, lowstack, operator),
                        launch=Launch(grid, block, 1), boys=boys,
-                       rys=rys, yukawa=yukawa).run(**extra,
+                       rys=rys, yukawa=yukawa,
+                       rys_f12=rys_f12).run(**extra,
         n_pair=cls.n_pair, n_rec=cls.n_rec, n_aux=n, **{OUT: M},
         **_arrays(cls))[OUT]
 
@@ -122,7 +129,8 @@ def metric_matrix_kernel(aux: Basis, *, boys: Boys,
                          rys: RysRule | None = None,
                          operator: Operator = Operator.COULOMB,
                          g: float = 0.0,
-                         yukawa: YukawaRule | None = None) -> Run:
+                         yukawa: YukawaRule | None = None,
+                         rys_f12: RysF12Rule | None = None) -> Run:
     """`(P|Q)` over `aux` from the interpreted kernels of `classes` (every
     class of `aux` when None); the elements of any other class are 0.0."""
     want = None if classes is None else set(classes)
@@ -132,6 +140,7 @@ def metric_matrix_kernel(aux: Basis, *, boys: Boys,
         if want is None or (cls.lP, cls.lQ) in want:
             M = launch_class(cls, M, boys=boys, threads=threads,
                              engine=engine, lowstack=lowstack, rys=rys,
-                             operator=operator, g=g, yukawa=yukawa)
+                             operator=operator, g=g, yukawa=yukawa,
+                             rys_f12=rys_f12)
             ran.append((cls.lP, cls.lQ))
     return Run(M, tuple(ran))

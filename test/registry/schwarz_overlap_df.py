@@ -28,8 +28,9 @@ CASES = [
     # never run on a card.
     *ladder("rys", "metric", 0, compile=range(10)),
     # The Rys (mn|P): units compiled through L = 4, programs and gpu tests
-    # through L = 6 (the whole fixture); on no card yet.
-    *ladder("rys", "eri3", 0, compile=range(7), gpu=range(7)),
+    # through L = 6 (the whole fixture); on no card yet. Its F12 twins (#814)
+    # compile every unit through L = 9, the ladder's top.
+    *ladder("rys", "eri3", 0, compile=range(10), gpu=range(7)),
 ]
 
 # Schwarz's L is 2 (la + lb) (tiers.py): through la + lb = 2.
@@ -141,4 +142,8 @@ TESTS = {
     "test/test_reri3_device.py::test_X_rys_eri3_matches_the_host_and_libcint":
         _RYS_ERI3,
     "test/test_reri3_device.py::test_X_rys_eri3_programs_compile": _RYS_ERI3,
+    # The F12 twins of both (#814): every unit of both ladders, its kind read
+    # from the id (`rymetric_12`, `rseri3_112`).
+    "test/test_emit_rys_f12.py::test_X_compiles_the_f12_unit":
+        Classes("rys", "metric"),
 }

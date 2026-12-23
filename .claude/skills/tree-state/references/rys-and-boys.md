@@ -94,6 +94,15 @@ through L = 8 and compiled by nvcc and hipcc, NOT run on a card**
 family's entry): the HGP gradient twins' seams with `rys.recurrence`'s
 rule and root loop, which now prunes the 2D entries no boundary value
 reads (every other Rys golden byte-identical).
+**The F12 rules: Yukawa and Slater, interpreted and compiled, no card**
+(#814; `rys_fock.md`, "The F12 twins"; the kernels' entry is in
+`schwarz-overlap-df.md`): `rys.roots.roots_weights_f12(op, n, T, U)` and
+its device text `fj_rys_yukawa<N>` / `fj_rys_slater<N>` (bitwise the host
+under g++), held to `rys.exact.roots_weights_exact_f12` (40 digits) every
+`N` in 1..5 over `T` in `[0, 1e6]`, `U` in `[1e-6, 300]`: nodes 3.4e-15,
+weights `1.1e-14 kappa`. Yukawa at `U = 0` is `fj_rys<N>`; Slater there is
+NaN. Spelled by a new statement `ir.RysF12`, so `ir.Rys` and every Coulomb
+golden are unchanged.
 **The device Boys is one template, `fj_boys<M>`** (#301; `emit/_c.py`'s
 `BOYS_DEVICE`, every unit with a fundamental): every order `F_0..F_M` of one
 `T` from one `exp(−T)`, the Kummer series at `M` and the downward recurrence
