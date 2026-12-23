@@ -6184,6 +6184,33 @@ RULES["driver"] = Rule(RULES["driver"].why + ", and the spin-orbit "
 EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
     ("gradient.kernel_soeri3",))
 
+# ---------------------------------------------------------------------------
+# The spin-orbit Coulomb matrix on MMD (#819): `gradient.kernel_soj` (SOJ at
+# d0) on `kernel_g1e`'s record head and block-row nest and `e_fragment`'s
+# rolled sums, checked against `gradient.host_so` in the interpreter. The
+# generator CLI writes the ladder (`--soj-l`).
+# ---------------------------------------------------------------------------
+
+_SOJ_WITNESS = ("`gradient.host_so` is the witness the kernel is "
+                "interpreted against and `ao` the layer it reads: importing "
+                "either shares ancestry with it (#20)")
+RULES["soj_builder"] = _rule(
+    "kernel_soj.py: the spin-orbit Coulomb matrix J_k -- key -> IR, "
+    "`kernel_g1e`'s record head and block-row nest, `e_fragment`'s rolled "
+    "sums with the Hermite shift",
+    ("spec", "=ir", "plan", "mmd.e_fragment", "gradient.kernel_g1e"),
+    ao=_SOJ_WITNESS, **{"gradient.host_so": _SOJ_WITNESS,
+                        "gradient.host": _SOJ_WITNESS},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_soj"] = "soj_builder"
+EDGES["gradient.kernel_soj"] = frozenset(
+    ("gradient.kernel_g1e", "ir", "mmd.e_fragment", "plan.targets", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the spin-orbit Coulomb "
+                       "matrix ladder through `kernel_soj`",
+                       RULES["driver"].may | {"gradient.kernel_soj"},
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_soj"}
+
 if __name__ == "__main__":
     import sys
 

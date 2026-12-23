@@ -803,7 +803,6 @@ _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
 # `gradient.host_so`.
 SPIN_ORBIT_TARGETS = frozenset((Target.SOJ, Target.SOK, Target.SOERI3))
 SPIN_ORBIT_ISSUES: dict[tuple[Target, Engine], tuple[int, str]] = {
-    (Target.SOJ, Engine.MMD): (819, "soj_"),
     (Target.SOK, Engine.MMD): (820, "sok_"),
     (Target.SOERI3, Engine.HGP): (821, "hsoeri3_"),
     (Target.SOJ, Engine.HGP): (822, "hsoj_"),
