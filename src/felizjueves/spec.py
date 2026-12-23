@@ -340,7 +340,11 @@ route's point-charge VRR, per nucleus, its Hellmann-Feynman row by
 translational invariance). And
 `ERI3` on `Engine.HGP`, ``coulomb/d1/(0,1|2)/b1/eri3.hgp/literal``
 (`gradient.kernel_hgeri3`: the three-center DF gradient, the Cartesian rule
-on all three centres by `kernel_hgp`'s VRR and the bra HRR).
+on all three centres by `kernel_hgp`'s VRR and the bra HRR). And `ERI3`
+and `METRIC` on `Engine.RYS`, ``coulomb/d1/(0,1|2)/b1/eri3.rys/literal``
+and ``coulomb/d1/(1,2)/b1/metric.rys/literal`` (`gradient.kernel_rgeri3`,
+`gradient.kernel_rgmetric`: the HGP twins with the Rys rule and its 2D
+VRR forming the raised and lowered values).
 `DIPOLE` and `QUADRUPOLE` at d1 are the moments' nuclear gradients,
 `G[c, A, k] += SUM_mn M_mn dMU^c_mn/dR_{A,k}` per component about a fixed
 origin (`gradient.kernel_gmu`, `gmu_` / `gquad_`), `am` the pair:
@@ -935,7 +939,10 @@ _D1_ONLY_REFUSAL = (
 # `METRIC` on HGP, the DF metric's (`gradient.kernel_hgmetric`), and
 # `DIPOLE` on HGP, the dipole's about a fixed origin on `hmu_`'s route
 # (`gradient.kernel_hgmu`), and `QUADRUPOLE` on HGP, the raw second
-# moments' on `hquad_`'s (`gradient.kernel_hgquad`).
+# moments' on `hquad_`'s (`gradient.kernel_hgquad`); and `ERI3` and
+# `METRIC` on Rys, the same two DF gradients with the Rys rule and its 2D
+# VRR in place of the HGP VRR (`gradient.kernel_rgeri3`,
+# `gradient.kernel_rgmetric`).
 # MMD `J` at d1 stays refused: its gradient is `JAB`'s, through the J chain.
 GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.K, Engine.HGP),
@@ -945,13 +952,16 @@ GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.ERI3, Engine.HGP),
                                  (Target.METRIC, Engine.HGP),
                                  (Target.DIPOLE, Engine.HGP),
-                                 (Target.QUADRUPOLE, Engine.HGP)))
+                                 (Target.QUADRUPOLE, Engine.HGP),
+                                 (Target.ERI3, Engine.RYS),
+                                 (Target.METRIC, Engine.RYS)))
 
 _GRADIENT_REFUSAL = (
     "a first derivative is built for S, T, V, DIPOLE, QUADRUPOLE, JAB, JX, "
     "K, KX1, KXC, METRIC, ERI3, ERI and DQ on "
     "the MMD engine, and for F, J, K, T, S, V, ERI3, METRIC, DIPOLE and "
-    "QUADRUPOLE on the HGP engine "
+    "QUADRUPOLE on the HGP engine, and for ERI3 and METRIC on the Rys "
+    "engine "
     "(felizjueves.gradient, "
     "felizjueves.hessian); this target's gradient is a follow-up"
 )

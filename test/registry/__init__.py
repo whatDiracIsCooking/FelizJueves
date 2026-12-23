@@ -219,6 +219,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "rmu": ("rys", "dipole", 0),
     "rmetric": ("rys", "metric", 0),
     "reri3": ("rys", "eri3", 0),
+    "rgmetric": ("rys", "metric", 1), "rgeri3": ("rys", "eri3", 1),
 }
 _UNIT = re.compile(r"^([a-z][a-z0-9]*?)_(?:o_)?(\d[\d_]*)$")
 
