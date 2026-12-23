@@ -149,6 +149,26 @@ argument, not the key's, since both layouts run the same block. Like
 `total_am` indexes no [JEngine] row, and it is unbatched by decision
 (`_ERI_BATCH_REFUSAL`).
 
+A SPIN-ORBIT CLASS IS DECLARED BEFORE IT IS BUILT (#817, milestone 22).
+The Breit-Pauli two-electron spin-orbit integral `W_k(ab|cd) = ((nabla a x
+nabla b)_k|cd)` -- real, antisymmetric in `a, b`, symmetric in `c, d`,
+libcint's `int2e_p1vxp1` in libcint's sign, three components, the axis `k`
+outermost -- is contracted three ways, one target per shape:
+`Target.SOJ`, the Coulomb matrix `J_k(mn) = SUM_ls D_ls W_k(mn|ls)`, a PAIR
+class `(la, lb)` (the output pair, as `JX`'s); `Target.SOK`, the exchange
+matrix `K_k(mn) = SUM_ls D_ls W_k(ml|sn)`, a quartet in K's Hermite pairing
+`(la, lc, lb, ld)` (the kernel writes `K_k`, the caller forms `K_k -
+K_k^T`); and `Target.SOERI3`, the three-center `W_k(mn|P) = ((nabla m x
+nabla n)_k|P)`, libcint's `int3c2e_pvxp1`, a TRIPLE `(la, lb, lP)`. Their
+operator is `COULOMB` and their order 0: the gradients act on electron
+coordinates, not on nuclei. Every one is refused on EVERY engine
+(`SPIN_ORBIT_ISSUES`), each message naming the issue that builds that
+(target, engine) kernel and lifts that one refusal -- #818..#820 on MMD,
+#821..#823 on HGP, #824..#826 on Rys -- so no spin-orbit key exists yet and
+every pre-existing key is byte-identical. The host reference all nine are
+held to is `gradient.host_so`, itself held to libcint
+(`oracle.manifest.so_witness`).
+
 A CROSS-OVERLAP CLASS IS AN ORDERED PAIR ACROSS TWO BASES. `Target.SX` is
 the rectangular overlap `S_{B1,B2}[m, n] = <m|n>` with `m` an AO of one
 basis and `n` of another (the same molecule in two basis sets, or two
@@ -563,6 +583,17 @@ class Target(StrEnum):
     # class of every ordering (eri/full_eri/kernel_dense, module docstring
     # "A DENSE-ERI CLASS").
     ERI_DENSE = "eri_dense"
+    # The Breit-Pauli two-electron spin-orbit integral, W_k(ab|cd) =
+    # ((nabla a x nabla b)_k|cd) (#817; module docstring "A SPIN-ORBIT
+    # CLASS"), contracted three ways, each DECLARED and refused on every
+    # engine until its kernel issue lifts the refusal (`SPIN_ORBIT_ISSUES`):
+    # the Coulomb matrix J_k(mn) = SUM_ls D_ls W_k(mn|ls), a PAIR class
+    # (la, lb); the exchange matrix K_k(mn) = SUM_ls D_ls W_k(ml|sn), K's
+    # Hermite pairing (la, lc, lb, ld); the three-center W_k(mn|P), a
+    # TRIPLE (la, lb, lP).
+    SOJ = "soj"
+    SOK = "sok"
+    SOERI3 = "soeri3"
 
 
 class Engine(StrEnum):
@@ -588,7 +619,7 @@ AM_LENGTH: dict[Target, int] = {
     Target.SX: 2, Target.METRIC: 2, Target.ERI3: 3, Target.PAIR_BOUND: 2,
     Target.RECORD_BOUND: 2, Target.DIPOLE: 2, Target.QUADRUPOLE: 2,
     Target.KX1: 4, Target.KXC: 4, Target.JX: 2, Target.ERI: 4,
-    Target.ERI_DENSE: 4,
+    Target.ERI_DENSE: 4, Target.SOJ: 2, Target.SOK: 4, Target.SOERI3: 3,
 }
 
 
@@ -608,6 +639,10 @@ OPERATOR_OF: dict[Target, Operator] = {
     Target.KX1: Operator.COULOMB, Target.KXC: Operator.COULOMB,
     Target.JX: Operator.COULOMB, Target.ERI: Operator.COULOMB,
     Target.ERI_DENSE: Operator.COULOMB,
+    # #817: the spin-orbit integrals are Coulomb integrals of gradients of
+    # the functions (electron coordinates, not nuclear: derivative order 0)
+    Target.SOJ: Operator.COULOMB, Target.SOK: Operator.COULOMB,
+    Target.SOERI3: Operator.COULOMB,
 }
 
 # THE F12 OPERATORS (#816). `OPERATOR_OF` stays each target's one DEFAULT
@@ -719,6 +754,36 @@ _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
         "the fused F is built on HGP only ([Fock] §3.2); a fused MMD F is "
         "#326, not yet built"
     ),
+}
+
+
+# The spin-orbit targets (#817, module docstring "A SPIN-ORBIT CLASS"):
+# declared, and refused on EVERY engine, each (target, engine) naming the
+# issue that builds its kernel and lifts that one refusal -- delete its
+# entry here when it lands. The host reference all nine are held to is
+# `gradient.host_so`.
+SPIN_ORBIT_TARGETS = frozenset((Target.SOJ, Target.SOK, Target.SOERI3))
+SPIN_ORBIT_ISSUES: dict[tuple[Target, Engine], tuple[int, str]] = {
+    (Target.SOERI3, Engine.MMD): (818, "soeri3_"),
+    (Target.SOJ, Engine.MMD): (819, "soj_"),
+    (Target.SOK, Engine.MMD): (820, "sok_"),
+    (Target.SOERI3, Engine.HGP): (821, "hsoeri3_"),
+    (Target.SOJ, Engine.HGP): (822, "hsoj_"),
+    (Target.SOK, Engine.HGP): (823, "hsok_"),
+    (Target.SOERI3, Engine.RYS): (824, "rsoeri3_"),
+    (Target.SOJ, Engine.RYS): (825, "rsoj_"),
+    (Target.SOK, Engine.RYS): (826, "rsok_"),
+}
+_SO_WHAT = {
+    Target.SOJ: "spin-orbit Coulomb matrix J_k",
+    Target.SOK: "spin-orbit exchange matrix K_k",
+    Target.SOERI3: "three-center spin-orbit tensor W_k(mn|P)",
+}
+_ENGINE_REFUSAL |= {
+    (t, e): (f"the {_SO_WHAT[t]} on {e} is declared, not built: its kernel "
+             f"{prefix} is #{n} (gradient.host_so is the host reference it "
+             "is held to)")
+    for (t, e), (n, prefix) in SPIN_ORBIT_ISSUES.items()
 }
 
 

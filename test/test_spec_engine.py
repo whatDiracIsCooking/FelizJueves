@@ -22,6 +22,7 @@ from felizjueves.spec import (
     D1_ONLY_TARGETS,
     NATIVE_ENGINE,
     OPERATOR_OF,
+    SPIN_ORBIT_TARGETS,
     Engine,
     Spec,
     Target,
@@ -56,6 +57,10 @@ LEGAL_OFF_NATIVE = {(Target.J, Engine.HGP), (Target.K, Engine.HGP),
                     # eri/density_fit/kernel_reri3.py: (mn|P) by Rys
                     (Target.ERI3, Engine.RYS)}
 
+# #817: the spin-orbit targets are declared and refused on every engine
+# (test_spec_spin_orbit.py), so none is constructible yet.
+BUILT = [t for t in Target if t not in SPIN_ORBIT_TARGETS]
+
 
 def _base_order(target: Target) -> int:
     """The lowest derivative order `target` is keyed at: 1 for a d1-only
@@ -84,7 +89,7 @@ def test_the_native_engine_is_hgp_for_f_and_mmd_for_every_other_target(
     assert [e.value for e in Engine] == ["mmd", "hgp", "rys"]
 
 
-@pytest.mark.parametrize("target", list(Target))
+@pytest.mark.parametrize("target", BUILT)
 def test_engine_none_resolves_to_the_native_one(target) -> None:
     spec = _spec(target)
     assert spec.engine is NATIVE_ENGINE[target]

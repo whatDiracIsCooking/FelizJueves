@@ -1952,6 +1952,15 @@
    "mmd.hermite",
    "one_electron.potential"
   ],
+  "gradient.host_so": [
+   "ao",
+   "ao.bse",
+   "ao.density",
+   "ao.pairs",
+   "ao.shell",
+   "eri.density_fit.eri3",
+   "eri.eri"
+  ],
   "gradient.host_xsxeri": [
    "ao",
    "ao.bse",
@@ -1970,6 +1979,7 @@
    "gradient.host",
    "gradient.host_df",
    "gradient.host_gather",
+   "gradient.host_so",
    "gradient.host_xsxeri",
    "gradient.kernel_g1e",
    "gradient.kernel_geri3",

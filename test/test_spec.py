@@ -22,11 +22,16 @@ from felizjueves.spec import (
     HESSIAN_TARGETS,
     HIGHER_ORDER_TARGETS,
     OPERATOR_OF,
+    SPIN_ORBIT_TARGETS,
     Engine,
     Operator,
     Spec,
     Target,
 )
+
+# #817: the spin-orbit targets are declared and refused on every engine
+# (test_spec_spin_orbit.py), so none is constructible yet.
+BUILT = [t for t in Target if t not in SPIN_ORBIT_TARGETS]
 
 
 def _base_order(target: Target) -> int:
@@ -151,14 +156,15 @@ def test_the_target_enum_is_widened_not_renamed() -> None:
     assert [t.value for t in Target] == [
         "j", "dq", "jab", "k", "s", "t", "v", "f", "schwarz", "sx", "metric",
         "eri3", "pair_bound", "record_bound", "dipole", "quadrupole", "kx1",
-        "kxc", "jx", "eri", "eri_dense"]
+        "kxc", "jx", "eri", "eri_dense", "soj", "sok", "soeri3"]
     assert AM_LENGTH == {
         Target.J: 4, Target.DQ: 2, Target.JAB: 2, Target.K: 4,
         Target.S: 2, Target.T: 2, Target.V: 2, Target.F: 4,
         Target.SCHWARZ: 2, Target.SX: 2, Target.METRIC: 2, Target.ERI3: 3,
         Target.PAIR_BOUND: 2, Target.RECORD_BOUND: 2, Target.DIPOLE: 2,
         Target.QUADRUPOLE: 2, Target.KX1: 4, Target.KXC: 4, Target.JX: 2,
-        Target.ERI: 4, Target.ERI_DENSE: 4,
+        Target.ERI: 4, Target.ERI_DENSE: 4, Target.SOJ: 2, Target.SOK: 4,
+        Target.SOERI3: 3,
     }
 
 
@@ -270,11 +276,13 @@ def test_operator_of_pins_each_target_to_one_operator() -> None:
         Target.KX1: Operator.COULOMB, Target.KXC: Operator.COULOMB,
         Target.JX: Operator.COULOMB, Target.ERI: Operator.COULOMB,
         Target.ERI_DENSE: Operator.COULOMB,
+        Target.SOJ: Operator.COULOMB, Target.SOK: Operator.COULOMB,
+        Target.SOERI3: Operator.COULOMB,
     }
     assert set(OPERATOR_OF) == set(Target) == set(AM_LENGTH)
 
 
-@pytest.mark.parametrize("target", list(Target))
+@pytest.mark.parametrize("target", BUILT)
 @pytest.mark.parametrize("operator", list(Operator))
 def test_every_target_operator_pairing_is_admitted_or_refused(
     target: Target, operator: Operator
@@ -354,7 +362,7 @@ def test_order_two_is_refused_on_a_non_native_engine() -> None:
                 engine=Engine.HGP).key() == "nuclear/d2/(1,0)/b1/v.hgp/literal"
 
 
-@pytest.mark.parametrize("target", [t for t in Target
+@pytest.mark.parametrize("target", [t for t in BUILT
                                     if t not in GRADIENT_TARGETS])
 def test_order_one_is_refused_outside_the_gradient_targets(
         target: Target) -> None:
@@ -408,7 +416,7 @@ def test_order_one_is_refused_on_a_non_native_engine() -> None:
         "coulomb/d1/(1,0)/b1/jab/literal"
 
 
-@pytest.mark.parametrize("target", [t for t in Target
+@pytest.mark.parametrize("target", [t for t in BUILT
                                     if t not in HESSIAN_TARGETS])
 def test_order_two_is_refused_outside_the_hessian_targets(
         target: Target) -> None:
@@ -753,7 +761,7 @@ def test_a_metric_key_never_collides_with_any_other_target_key() -> None:
     metric = {_metric((a, b)).key() for a in ls for b in ls}
     assert len(metric) == 25
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.METRIC:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])
@@ -839,7 +847,7 @@ def test_eri3_refuses_a_malformed_am(am) -> None:
 def test_a_triple_is_refused_by_every_other_target_naming_its_shape() -> None:
     # Both directions: a three-shell am on a pair or quartet target names
     # that target's shape, never "triple".
-    for t in Target:
+    for t in BUILT:
         if t is Target.ERI3:
             continue
         shape = {2: "pair", 4: "quartet"}[AM_LENGTH[t]]
@@ -864,7 +872,7 @@ def test_an_eri3_key_never_collides_with_any_other_target_key() -> None:
     eri3 = {_eri3(am).key() for am in itertools.product(ls, repeat=3)}
     assert len(eri3) == 64
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.ERI3:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])
@@ -977,7 +985,7 @@ def test_a_dipole_key_never_collides_with_any_other_target_key() -> None:
     dipole = {_dipole((a, b)).key() for a in ls for b in ls}
     assert len(dipole) == 16
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.DIPOLE:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])

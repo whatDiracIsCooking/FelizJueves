@@ -21,11 +21,16 @@ from felizjueves.spec import (
     AM_LENGTH,
     D1_ONLY_TARGETS,
     OPERATOR_OF,
+    SPIN_ORBIT_TARGETS,
     Operator,
     Spec,
     Target,
     is_batch_count,
 )
+
+# #817: the spin-orbit targets are declared and refused on every engine
+# (test_spec_spin_orbit.py), so none is constructible yet.
+BUILT = [t for t in Target if t not in SPIN_ORBIT_TARGETS]
 
 
 def _base_order(target: Target) -> int:
@@ -114,7 +119,7 @@ def test_an_f_key_never_collides_with_any_other_target_key() -> None:
     f = {_f(am).key() for am in quartets}
     assert len(f) == len(quartets)
     others = set()
-    for t in Target:
+    for t in BUILT:
         if t is Target.F:
             continue
         shapes = itertools.product(ls, repeat=AM_LENGTH[t])

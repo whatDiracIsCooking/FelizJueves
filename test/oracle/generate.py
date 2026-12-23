@@ -60,6 +60,12 @@ atom A -- so `grad.rhf.get_hcore` and `get_ovlp` are the integrals NEGATED,
 `grad_elec` split by term. `manifest.check_gradient` recomputes every term
 from the stored arrays and runs on every written file.
 
+`--spin-orbit` (the same way) is the spin-orbit witness instead (#817,
+`so_build`): libcint's `int2e_p1vxp1_cart` and `int3c2e_pvxp1_cart` on
+`manifest.SO_PARENT`'s molecule, basis and recorded density -- one ordered
+quartet per class, `J_k` and `K_k`, and `W_k(mn|P)` over an inline aux
+basis -- written to `spin_orbit/` and loaded by `manifest.so_witness`.
+
 `--numeric` (with `--regenerate` or `--check`, and optionally entry names)
 is the numerical golden store instead (#655, `oracle.numeric`): each npy
 entry's array over a `data/` basis file, written to `test/golden/numeric/`
@@ -76,6 +82,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import itertools
 import re
 import socket
 import sys
@@ -2706,6 +2713,195 @@ def kx_main(regenerate: bool) -> int:
     return status
 
 
+# ---------------------------------------------------------------------------
+# #817: the spin-orbit witness (manifest.so_witness)
+# ---------------------------------------------------------------------------
+
+SO_COMMAND = ("PYTHONPATH=test uv run --group oracle python -m "
+              "oracle.generate --spin-orbit")
+
+# The inline aux basis of `<parent>_so3c`: s, p, d and f on O and s, p on
+# each H, one primitive a shell (exponents none of the AO basis's), so
+# every `W_k(mn|P)` class through (dd|f) occurs, the aux shell on the bra's
+# centre and off it. 28 Cartesian aux AOs: 3 x 13 x 13 x 28 values fit the
+# 512 KB hook.
+SO_AUX = {"O": [[0, [1.3, 1.0]], [1, [0.9, 1.0]], [2, [0.7, 1.0]],
+                [3, [0.6, 1.0]]],
+          "H": [[0, [0.5, 1.0]], [1, [0.4, 1.0]]]}
+
+
+def _so_quartets(ls: Sequence[int], atoms: Sequence[int]
+                 ) -> list[tuple[int, int, int, int]]:
+    """One ordered shell quartet per class `(la, lb, lc, ld)`, `la <= lb`,
+    `lc <= ld`: at each position the first shell of its `l`, the s shells
+    taken in turn from a list that starts off the first atom, so an s
+    position puts the quartet on as many centres as the basis allows."""
+    by_l: dict[int, list[int]] = {}
+    for i, lv in enumerate(ls):
+        by_l.setdefault(lv, []).append(i)
+    off = [i for i in by_l.get(0, []) if atoms[i] != atoms[0]]
+    on = [i for i in by_l.get(0, []) if atoms[i] == atoms[0]]
+    s = [i for pair in itertools.zip_longest(off, on) for i in pair
+         if i is not None]
+    lvs = sorted(by_l)
+    out = []
+    for la in lvs:
+        for lb in lvs:
+            if lb < la:
+                continue
+            for lc in lvs:
+                for ld in lvs:
+                    if ld < lc:
+                        continue
+                    q = [s[p % len(s)] if lv == 0 else by_l[lv][0]
+                         for p, lv in enumerate((la, lb, lc, ld))]
+                    out.append(tuple(q))
+    return out
+
+
+def so_build(parent: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The spin-orbit witness of gradient fixture `parent`
+    (manifest.so_witness), computed now: libcint's `int2e_p1vxp1_cart`
+    (`W_k(ab|cd) = ((nabla a x nabla b)_k|cd)`, comp 3) over the whole
+    basis, recorded as one ordered quartet per class and as its two
+    contractions with the parent's recorded density `D` (symmetric,
+    asserted), `J_k(mn) = SUM_ls D_ls W_k(mn|ls)` and `K_k(mn) = SUM_ls
+    D_ls W_k(ml|sn)`; and `int3c2e_pvxp1_cart` (`W_k(ab|P)`) against
+    `SO_AUX` through `df.incore.aux_e2`. Before anything is written,
+    libcint's own pair symmetries are asserted (antisymmetric in a, b;
+    symmetric in c, d) and `W_k` is held to the cross product of
+    `int2e_ipvip1_cart` / `int3c2e_ipvip1_cart`, `(nabla a nabla b|.)`, to
+    1e-12 of its largest element: the sign the issue names."""
+    import pyscf
+    from pyscf import df, gto
+
+    from .basis import converted_record
+    from .manifest import SO_SCHEMA, SO_SUFFIXES, density_sha256
+
+    case = CASES[parent]
+    mol = _mole(case)
+    D = _tracked_density(parent)
+    if D is None:
+        raise ValueError(f"{parent} is not tracked")
+    if not np.array_equal(D, D.T):
+        raise ValueError(f"{parent}'s density is not symmetric")
+    nao = int(mol.nao_nr())
+    W = mol.intor("int2e_p1vxp1_cart", comp=3)
+    if W.shape != (3, nao, nao, nao, nao):
+        raise ValueError(f"unexpected shape {W.shape}")
+    X = mol.intor("int2e_ipvip1_cart", comp=9).reshape(3, 3, *W.shape[1:])
+    auxmol = gto.M(atom=mol.atom, unit=mol.unit, basis=SO_AUX, cart=True,
+                   verbose=0)
+    W3 = np.ascontiguousarray(df.incore.aux_e2(
+        mol, auxmol, intor="int3c2e_pvxp1_cart", comp=3, aosym="s1"))
+    naux = int(auxmol.nao_nr())
+    if W3.shape != (3, nao, nao, naux):
+        raise ValueError(f"unexpected shape {W3.shape}")
+    X3 = df.incore.aux_e2(mol, auxmol, intor="int3c2e_ipvip1_cart", comp=9,
+                          aosym="s1").reshape(3, 3, *W3.shape[1:])
+    for what, w, x in (("int2e", W, X), ("int3c2e", W3, X3)):
+        cross = np.array([x[1, 2] - x[2, 1], x[2, 0] - x[0, 2],
+                          x[0, 1] - x[1, 0]])
+        tol = 1e-12 * float(np.abs(w).max())
+        if float(np.abs(w - cross).max()) > tol:
+            raise ValueError(f"{what}: W_k is not eps_kmn (d_m a d_n b|.)")
+        if float(np.abs(w + w.transpose(0, 2, 1, *range(3, w.ndim))
+                        ).max()) > tol:
+            raise ValueError(f"{what}: W_k is not antisymmetric in a, b")
+    if (float(np.abs(W - W.transpose(0, 1, 2, 4, 3)).max())
+            > 1e-12 * float(np.abs(W).max())):
+        raise ValueError("int2e: W_k is not symmetric in c, d")
+    conv = converted_record(mol)
+    loc = [0]
+    for s in conv["shells"]:
+        loc.append(loc[-1] + (s["l"] + 1) * (s["l"] + 2) // 2)
+    if loc[-1] != nao:
+        raise ValueError(f"converted shells give {loc[-1]} AOs, not {nao}")
+    ls = [s["l"] for s in conv["shells"]]
+    atoms = [s["atom"] for s in conv["shells"]]
+    quartets = []
+    for q in _so_quartets(ls, atoms):
+        a, b, c, d = (slice(loc[i], loc[i + 1]) for i in q)
+        quartets.append({"shells": list(q),
+                         "W": [float(x) for x in W[:, a, b, c, d].ravel()]})
+    J = np.einsum("xmnls,ls->xmn", W, D)
+    K = np.einsum("xmlsn,ls->xmn", W, D)
+
+    def common(suffix: str, what: str) -> dict[str, Any]:
+        return {
+            "schema": SO_SCHEMA,
+            "name": f"{parent}{suffix}",
+            "description": what,
+            "provenance": {
+                "pyscf": pyscf.__version__,
+                "libcint": _libcint_version(),
+                "numpy": np.__version__,
+                "date": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d"),
+                "host": _host(),
+                "command": SO_COMMAND,
+                "mol": {"atom": case.atom, "unit": case.unit,
+                        "charge": case.charge, "spin": case.spin},
+                "basis": _basis_name(case),
+                "cart": case.cart,
+                "nao": nao,
+                "density_sha256": density_sha256(D),
+            },
+            "parent": parent,
+        }
+
+    four = common(SO_SUFFIXES[0], (
+        f"#817: libcint's int2e_p1vxp1_cart, W_k(ab|cd) = ((nabla a x nabla "
+        f"b)_k|cd), on {parent}'s molecule and basis: one ordered shell "
+        "quartet per class (la <= lb, lc <= ld; converted shell order), and "
+        "its contractions with the recorded density, J_k(mn) = SUM_ls D_ls "
+        "W_k(mn|ls) and K_k(mn) = SUM_ls D_ls W_k(ml|sn), the axis k "
+        "outermost (oracle.generate.so_build)."))
+    four.update({
+        "quartets": quartets,
+        "j": [float(x) for x in J.ravel()],
+        "k": [float(x) for x in K.ravel()],
+    })
+    three = common(SO_SUFFIXES[1], (
+        f"#817: libcint's int3c2e_pvxp1_cart, W_k(ab|P) = ((nabla a x nabla "
+        f"b)_k|P), a and b AOs of {parent}, P of an inline aux basis (s, p, "
+        "d, f on O; s, p on each H; recorded in our convention), the axis k "
+        "outermost (oracle.generate.so_build)."))
+    three.update({
+        "naux": naux,
+        "aux": converted_record(auxmol),
+        "eri3": [float(x) for x in W3.ravel()],
+    })
+    return four, three
+
+
+def so_main(regenerate: bool) -> int:
+    """`--spin-orbit`: rewrite the witness of `manifest.SO_PARENT`, or
+    (`--check`) compare."""
+    import json
+
+    from .manifest import SO_DIR, SO_PARENT, SO_SUFFIXES, so_witness
+
+    status = 0
+    fresh = so_build(SO_PARENT)
+    for suffix, obj in zip(SO_SUFFIXES, fresh, strict=True):
+        path = SO_DIR / f"{SO_PARENT}{suffix}.json"
+        if regenerate:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(dumps(obj))
+            print(f"wrote {path}")
+            continue
+        tracked = json.loads(path.read_text())
+        if comparable(obj) == comparable(tracked):
+            print(f"{path.stem}: matches the tracked witness")
+        else:
+            print(f"{path}: PySCF now computes it differently from the "
+                  "tracked witness; news about PySCF until proven otherwise")
+            status = 1
+    if regenerate:
+        so_witness(SO_PARENT)
+    return status
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m oracle.generate",
                                  description=__doc__.split("\n\n")[0])
@@ -2731,6 +2927,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--kx", action="store_true",
                     help="the exchange derivative matrix witnesses (#689, "
                          "manifest.kx_witness) instead of the fixtures")
+    ap.add_argument("--spin-orbit", action="store_true",
+                    help="the spin-orbit witness (#817, "
+                         "manifest.so_witness) instead of the fixtures")
     ap.add_argument("--numeric", action="store_true",
                     help="the numerical golden store (#655, "
                          "oracle.numeric): the named npy entries, default "
@@ -2739,6 +2938,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.numeric and (args.df_gradient or args.quadrupole
                          or args.k_gradient or args.j_gradient):
         ap.error("--numeric takes no other witness")
+    if args.spin_orbit and (args.names or args.numeric or args.kx
+                            or args.df_gradient or args.quadrupole
+                            or args.k_gradient or args.j_gradient):
+        ap.error("--spin-orbit takes no case names and no other witness")
     if args.kx and (args.names or args.numeric or args.df_gradient
                     or args.quadrupole or args.k_gradient
                     or args.j_gradient):
@@ -2785,6 +2988,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return j_gradient_main(args.regenerate)
     if args.kx:
         return kx_main(args.regenerate)
+    if args.spin_orbit:
+        return so_main(args.regenerate)
 
     status = 0
     for name in args.names or list(CASES):
