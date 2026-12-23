@@ -390,6 +390,9 @@ def test_k_takes_order_one_in_its_hermite_pairing() -> None:
                                    (Target.QUADRUPOLE, Engine.HGP),
                                    (Target.ERI3, Engine.RYS),
                                    (Target.METRIC, Engine.RYS),
+                                   (Target.S, Engine.RYS),
+                                   (Target.T, Engine.RYS),
+                                   (Target.V, Engine.RYS),
                                    (Target.J, Engine.RYS),
                                    (Target.K, Engine.RYS),
                                    (Target.F, Engine.RYS)}
@@ -404,17 +407,24 @@ def test_order_one_is_refused_on_a_non_native_engine() -> None:
     # S, V and the two moments on HGP are off-native gradients
     # (gradient.kernel_hgs, kernel_ghv, kernel_hgmu, kernel_hgquad), each
     # keyed as its HGP integral's class in the `d` segment alone; on Rys
-    # they are not
+    # S, T and V are too (gradient.kernel_rys_grad), the moments are not
     assert Spec(Operator.OVERLAP, 1, (1, 0), Target.S,
                 engine=Engine.HGP).key() == "overlap/d1/(1,0)/b1/s.hgp/literal"
     d0 = Spec(Operator.NUCLEAR, 0, (1, 0), Target.V, engine=Engine.HGP)
     d1 = Spec(Operator.NUCLEAR, 1, (1, 0), Target.V, engine=Engine.HGP)
     assert d1.key() == d0.key().replace("/d0/", "/d1/")
     assert d1.key() == "nuclear/d1/(1,0)/b1/v.hgp/literal"
-    with pytest.raises(ValueError, match="derivative order 1 on target s.rys"):
-        Spec(Operator.OVERLAP, 1, (1, 0), Target.S, engine=Engine.RYS)
-    with pytest.raises(ValueError, match="derivative order 1 on target v.rys"):
-        Spec(Operator.NUCLEAR, 1, (1, 0), Target.V, engine=Engine.RYS)
+    assert Spec(Operator.OVERLAP, 1, (1, 0), Target.S,
+                engine=Engine.RYS).key() == "overlap/d1/(1,0)/b1/s.rys/literal"
+    assert Spec(Operator.NUCLEAR, 1, (1, 0), Target.V,
+                engine=Engine.RYS).key() == "nuclear/d1/(1,0)/b1/v.rys/literal"
+    with pytest.raises(ValueError, match="derivative order 1 on target "
+                                         "dipole.rys"):
+        Spec(Operator.DIPOLE, 1, (1, 0), Target.DIPOLE, engine=Engine.RYS)
+    with pytest.raises(ValueError, match="derivative order 1 on target "
+                                         "quadrupole.rys"):
+        Spec(Operator.QUADRUPOLE, 1, (1, 0), Target.QUADRUPOLE,
+             engine=Engine.RYS)
     mu = Spec(Operator.DIPOLE, 1, (1, 0), Target.DIPOLE, engine=Engine.HGP)
     assert mu.key() == "dipole/d1/(1,0)/b1/dipole.hgp/literal"
     quad = Spec(Operator.QUADRUPOLE, 1, (1, 0), Target.QUADRUPOLE,
@@ -1040,10 +1050,10 @@ def test_jx_is_a_pair_at_order_one_only() -> None:
 
 
 def test_the_f12_operators_are_keyed_on_the_hgp_df_targets_at_d0_only() -> None:
-    # #816: METRIC and ERI3 on HGP at d0; every other target, order and
-    # engine refused with its stated reason
+    # #816: METRIC and ERI3 on HGP at d0 (and on MMD since #815, below);
+    # every other target, order and engine refused with its stated reason
     assert F12_TARGETS == {Target.METRIC, Target.ERI3}
-    assert F12_ENGINES == {Engine.HGP}
+    assert F12_ENGINES == {Engine.HGP, Engine.MMD}
     for op in F12_OPERATORS:
         assert Spec(op, 0, (1, 2), Target.METRIC, engine=Engine.HGP).key() == (
             f"{op}/d0/(1,2)/b1/metric.hgp/literal")
@@ -1051,8 +1061,14 @@ def test_the_f12_operators_are_keyed_on_the_hgp_df_targets_at_d0_only() -> None:
                     engine=Engine.HGP).operator is op
         with pytest.raises(ValueError, match="derivative order 0 only"):
             Spec(op, 1, (1, 2), Target.METRIC, engine=Engine.HGP)
-        for eng in (Engine.MMD, Engine.RYS):
-            with pytest.raises(ValueError, match="only the HGP engine"):
-                Spec(op, 0, (1, 2), Target.METRIC, engine=eng)
+        with pytest.raises(ValueError, match="the Rys twins are #814"):
+            Spec(op, 0, (1, 2), Target.METRIC, engine=Engine.RYS)
+        # #815: MMD, the native engine, so its keys spell none
+        assert Spec(op, 0, (1, 2), Target.METRIC).key() == (
+            f"{op}/d0/(1,2)/b1/metric/literal")
+        assert Spec(op, 0, (1, 2, 3), Target.ERI3).key() == (
+            f"{op}/d0/(1,2|3)/b1/eri3/literal")
+        with pytest.raises(ValueError, match="derivative order 0 only"):
+            Spec(op, 1, (1, 2, 3), Target.ERI3)
         with pytest.raises(ValueError, match="density-fitted only"):
             Spec(op, 0, (1, 1, 1, 1), Target.J, engine=Engine.HGP)

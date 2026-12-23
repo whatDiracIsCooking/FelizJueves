@@ -259,6 +259,21 @@ kernel below `tau32`, the FP64 one above; no kernel change.
 screened zeros) and `test_eri3_dynamic_device.py` (CUDA, a GH200). At
 112,896 cells on a chain, 0.25-0.38x of the full FP64 time, max deviation
 5e-15; at 4,352 cells 1.9x slower (one wave: latency-bound).
+**Both DF targets also take the F12 operators on MMD, interpreted and
+compiled, no card** (#815; `docs/implementation/f12.md`): Yukawa and Slater
+twins `metric_{lP}{lQ}_{op}` and, in every d0 mode, `eri3_` / `peri3_` /
+`speri3_` / `ssperi3_{la}{lb}{lP}_{op}`, keyed on `metric` / `eri3` at d0,
+one `double g` after the Coulomb parameters. Only the fundamental changes
+(`mmd.recurrence.f12_prelude`, on #816's `ir.Yukawa` and `operator_pq`
+host); every Coulomb metric / `(mn|P)` kernel is byte-identical (141
+kernels, IR and both texts). Interpreted against the host at g = 0.9 and 1.8,
+every class at L <= 4 (`test_kernel_f12.py`). Worst 15.02 eps of the F12
+tower twin for Yukawa against a bar of 16, and 125.62 for Slater against
+128, both at (sf|p). The low-stack forms, Yukawa(0) against the Coulomb
+kernels, and the packed and spherical modes against the square contracted
+on the host are also checked. The reach, 616 units (metric through (i|i),
+`(mn|P)` through (ff|i), four modes, both operators), is nvcc- and
+hipcc-compiled with no warning (`test_emit_f12.py`). **No card ran them.**
 **Both DF targets also have an HGP twin, for s and p shells, interpreted
 only** (`docs/implementation/hgp_df.md` is the one place with the detail):
 `eri/density_fit/kernel_hgp.py`'s `build_hmetric_kernel` (`hmetric_{lP}{lQ}`)
@@ -282,7 +297,7 @@ operators"): `Operator.YUKAWA` (`exp(-g r)/r`, `hymetric_` / `hyeri3_`) and
 `Operator.SLATER` (`exp(-g r)`, `hsmetric_` / `hseri3_`), keyed on
 `metric.hgp` / `eri3.hgp` at d0 only, `g` a runtime `double` after the
 integer counts; `spec.py` refuses them on every other target, order and
-engine, each with its reason (the MMD and Rys twins are #815 / #814). Only
+engine, each with its reason (the MMD twins landed with #815, below; Rys's is #814). Only
 the fundamental changes (`hgp.recurrence.f12_prelude`): `G_m(T, U)` from
 `rys/yukawa.py`'s fp64 route (`ir.Yukawa`, `fj_yukawa<M>` /
 `fj_yukawa_slater<M>` in the unit), held to a 40-digit decimal truth

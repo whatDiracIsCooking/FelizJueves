@@ -604,6 +604,19 @@ for CUDA, `.hip` for HIP):
   a 2). It ADDS units beside the J ladders and is NEVER in the no-flag
   default nor in KERNEL_GEN_CMD.
 
+- the Rys one-electron gradient ladder, `--rys-grad-l [LMAX]`: for every
+  pair class `(la, lb)`, `la <= lb <= LMAX` (1 when the flag is given bare),
+  `kernel_rys_grad.build_rys_grad_kernel` for `Target.S`, `T` and `V` at
+  derivative order 1 on `Engine.RYS` (`rgs_{la}{lb}`, `rgt_`, `rgv_`): the
+  Rys factorisation per primitive pair (the nodeless 1D recurrences, and for
+  `V` per nucleus the Rys rule `fj_rys<N>` of the raised boundary, carried in
+  the unit) into the HGP twins' weighted contracted tables, their HRRs, the
+  contraction with `M` into `G` -- a drop-in for the `hgs_` / `hgt_` /
+  `ghv_` unit of the same class. Accepted 0..`RYS_GRAD_L_MAX` = 3 ONLY
+  (built and checked through (ff), interpreted; above it is a 2). It ADDS
+  units beside the J ladders and is NEVER in the no-flag default nor in
+  KERNEL_GEN_CMD.
+
 - the HGP one-electron gradient ladder, `--hgp-grad-l [LMAX]`: for every
   pair class `(la, lb)`, `la <= lb <= LMAX` (1 when the flag is given bare),
   `kernel_hgt.build_hgt_kernel`, `Target.T` at derivative order 1 on
@@ -864,7 +877,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from felizjueves.emit import cuda, hip
-from felizjueves.eri.density_fit.kernel_eri3 import build_eri3_kernel
+from felizjueves.eri.density_fit.kernel_eri3 import build_eri3_kernel, eri3_spec
 from felizjueves.eri.density_fit.kernel_hgp import (
     HGP_DF_L_MAX,
     build_heri3_kernel,
@@ -872,7 +885,10 @@ from felizjueves.eri.density_fit.kernel_hgp import (
     heri3_spec,
     hmetric_spec,
 )
-from felizjueves.eri.density_fit.kernel_metric import build_metric_kernel
+from felizjueves.eri.density_fit.kernel_metric import (
+    build_metric_kernel,
+    metric_spec,
+)
 from felizjueves.eri.density_fit.kernel_reri3 import (
     RYS_ERI3_L_MAX,
     build_reri3_kernel,
@@ -926,6 +942,8 @@ from felizjueves.gradient.kernel_rgmetric import (
     RYS_GRAD_METRIC_L_MAX,
     build_rgmetric_kernel,
 )
+from felizjueves.gradient.kernel_rys_grad import TARGETS as RYS_GRAD_TARGETS
+from felizjueves.gradient.kernel_rys_grad import build_rys_grad_kernel
 from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel
 from felizjueves.hessian.kernel_d2dq import build_d2dq_kernel
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel
@@ -1068,6 +1086,8 @@ DEFAULT_RYS_ONE_E_L = 3  # `--rys-one-e-l` given bare: (ss) through (ff), 40
 RYS_ONE_E_L_MAX = 3  # kernel_rys.L_MAX: built and checked through (ff)
 DEFAULT_RYS_QUAD_L = 2  # `--rys-quad-l` given bare: (ss) through (dd), 6 units
 RYS_QUAD_L_MAX = 3  # kernel_rys.L_MAX: built and checked through (ff)
+DEFAULT_RYS_GRAD_L = 1  # `--rys-grad-l` given bare: rgs_ rgt_ rgv_ (ss)-(pp)
+RYS_GRAD_L_MAX = 3  # kernel_rys_grad.L_MAX: interpreted through (ff)
 # `--hgp-grad-l` given bare: hgt_, hgs_, ghv_, hgmu_, hgquad_ (ss) (sp) (pp)
 DEFAULT_HGP_GRAD_L = 1
 # kernel_hgt.L_MAX = kernel_hgs.L_MAX = kernel_ghv.L_MAX = kernel_hgmu.L_MAX
@@ -1253,11 +1273,17 @@ def metric_classes(lmax: int) -> list[tuple[int, int]]:
             for lq in range(lp, lmax - lp + 1)]
 
 
+F12_CHOICES = tuple(str(op) for op in F12_OPERATORS)  # `--f12`'s, #815
+
+
 def generate_metric(backend: str, arch: Arch, out: Path,
-                    lmax: int) -> list[Path]:
+                    lmax: int, operators: Sequence[str] = ()) -> list[Path]:
     """Emit the metric unit of every aux class through total `lmax` into
-    `out`; return the paths."""
+    `out`, and with `operators` (`--f12`, #815) each F12 operator's twin
+    of every class (`metric_{lP}{lQ}_{operator}`); return the paths."""
     kernels = [build_metric_kernel(c) for c in metric_classes(lmax)]
+    kernels += [build_metric_kernel(metric_spec(*c, Operator(op)))
+                for op in operators for c in metric_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -1297,11 +1323,21 @@ def generate_dense_eri(backend: str, arch: Arch, out: Path,
     return [_write(backend, arch, out, k) for k in kernels]
 
 
+ERI3_F12_MODES = (  # every d0 mode of `(mn|P)` an F12 operator takes (#815)
+    {}, {"packed": True}, {"packed": True, "spherical_aux": True},
+    {"packed": True, "spherical_aux": True, "spherical_bra": True})
+
+
 def generate_eri3(backend: str, arch: Arch, out: Path,
-                  lmax: int) -> list[Path]:
+                  lmax: int, operators: Sequence[str] = ()) -> list[Path]:
     """Emit the three-center unit of every class through total `lmax` into
-    `out`; return the paths."""
+    `out`, and with `operators` (`--f12`, #815) each F12 operator's twins
+    of every class in every d0 mode (`eri3_`, `peri3_`, `speri3_`,
+    `ssperi3_`, each name ending `_{operator}`); return the paths."""
     kernels = [build_eri3_kernel(c) for c in eri3_classes(lmax)]
+    kernels += [build_eri3_kernel(eri3_spec(*c, Operator(op)), **mode)
+                for op in operators for mode in ERI3_F12_MODES
+                for c in eri3_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -2260,6 +2296,38 @@ def generate_hgp_grad(backend: str, arch: Arch, out: Path,
 
 
 # ---------------------------------------------------------------------------
+# The Rys one-electron gradient ladder (gradient.kernel_rys_grad)
+# ---------------------------------------------------------------------------
+
+
+def rys_grad_classes(lmax: int) -> list[tuple[int, int]]:
+    """Every pair class `(la, lb)`, `la <= lb <= lmax`, over
+    `0..RYS_GRAD_L_MAX` (the Rys gradients are built through f)."""
+    if type(lmax) is not int or not 0 <= lmax <= RYS_GRAD_L_MAX:
+        raise ValueError(f"--rys-grad-l {lmax!r} is outside "
+                         f"0..{RYS_GRAD_L_MAX}: the Rys one-electron "
+                         "gradient kernels are built for shells through f "
+                         "only")
+    return pair_classes(lmax)
+
+
+def rys_grad_kernels(lmax: int) -> list[Kernel]:
+    """`rgs_`, `rgt_`, `rgv_{la}{lb}` for every class through `lmax`,
+    class-major."""
+    return [build_rys_grad_kernel((t, la, lb))
+            for la, lb in rys_grad_classes(lmax) for t in RYS_GRAD_TARGETS]
+
+
+def generate_rys_grad(backend: str, arch: Arch, out: Path,
+                      lmax: int) -> list[Path]:
+    """Emit the Rys `S`, `T`, `V` gradient units of every pair class through
+    `lmax` into `out`; return the paths."""
+    kernels = rys_grad_kernels(lmax)
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+# ---------------------------------------------------------------------------
 # The HGP moment-Hessian ladder (hessian.kernel_hd2mu)
 # ---------------------------------------------------------------------------
 
@@ -2676,6 +2744,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.hgp_mu_l is not None
             or args.rys_one_e_l is not None
             or args.rys_quad_l is not None
+            or args.rys_grad_l is not None
             or args.hgp_grad_l is not None
             or args.hgp_hess_mu_l is not None
             or args.hgp_hess_l is not None
@@ -2702,6 +2771,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
               "--d3-jab-l / --d3-k-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
+              "--rys-grad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l / "
               "--class / "
               "--shell-ls / "
@@ -2774,6 +2844,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_METRIC_L, default=None, metavar="LMAX")
     ap.add_argument("--eri3-l", dest="eri3_l", type=int, nargs="?",
                     const=DEFAULT_ERI3_L, default=None, metavar="LMAX")
+    ap.add_argument("--f12", dest="f12", nargs="*", choices=F12_CHOICES,
+                    default=None, metavar="OP",
+                    help="beside each --metric-l / --eri3-l class, also "
+                    "emit its F12 twins (#815): OP among yukawa slater, "
+                    "both when bare; (mn|P) in every d0 mode (eri3_, "
+                    "peri3_, speri3_, ssperi3_)")
     ap.add_argument("--hgp-metric-l", dest="hgp_metric_l", type=int,
                     nargs="?", const=DEFAULT_HGP_DF_L, default=None,
                     metavar="LMAX")
@@ -2904,6 +2980,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_RYS_ONE_E_L, default=None, metavar="LMAX")
     ap.add_argument("--rys-quad-l", dest="rys_quad_l", type=int, nargs="?",
                     const=DEFAULT_RYS_QUAD_L, default=None, metavar="LMAX")
+    ap.add_argument("--rys-grad-l", dest="rys_grad_l", type=int, nargs="?",
+                    const=DEFAULT_RYS_GRAD_L, default=None, metavar="LMAX")
     ap.add_argument("--hgp-grad-l", dest="hgp_grad_l", type=int, nargs="?",
                     const=DEFAULT_HGP_GRAD_L, default=None, metavar="LMAX")
     ap.add_argument("--hgp-hess-mu-l", dest="hgp_hess_mu_l", type=int,
@@ -2998,7 +3076,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                  or args.hgp_one_e_l is not None
                  or args.hgp_mu_l is not None
                  or args.rys_one_e_l is not None
-            or args.rys_quad_l is not None or _hgp_df(args)
+            or args.rys_quad_l is not None
+            or args.rys_grad_l is not None or _hgp_df(args)
                  or args.hgp_grad_l is not None
                  or args.hgp_hess_mu_l is not None
                  or args.hgp_hess_l is not None
@@ -3025,6 +3104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
               "--d3-jab-l / --d3-k-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
+              "--rys-grad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l / "
               "--class / "
               "--shell-ls and "
@@ -3078,7 +3158,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                      or args.hgp_one_e_l is not None
                      or args.hgp_mu_l is not None
                  or args.rys_one_e_l is not None
-            or args.rys_quad_l is not None or _hgp_df(args)
+            or args.rys_quad_l is not None
+            or args.rys_grad_l is not None or _hgp_df(args)
                  or args.hgp_grad_l is not None
                  or args.hgp_hess_mu_l is not None
                  or args.hgp_hess_l is not None
@@ -3102,6 +3183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
               "--d3-jab-l / --d3-k-l / "
               "--hgp-one-e-l / --hgp-mu-l / --rys-one-e-l / --rys-quad-l / "
+              "--rys-grad-l / "
               "--hgp-grad-l / --hgp-hess-mu-l / --hgp-hess-l (and a lever "
               "flag) and "
               "--class / --shell-ls are separate paths; give one",
@@ -3144,6 +3226,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.eri3_l is not None and args.eri3_l < 0:
         print(f"emit: --eri3-l {args.eri3_l} is negative; LMAX is the "
               "class's total L, any value >= 0", file=sys.stderr)
+        return 2
+    if (args.f12 is not None and args.metric_l is None
+            and args.eri3_l is None):
+        print("emit: --f12 adds the F12 operators' twins to --metric-l and "
+              "--eri3-l; give one of them", file=sys.stderr)
         return 2
     for flag, v in (("--hgp-metric-l", args.hgp_metric_l),
                     ("--hgp-eri3-l", args.hgp_eri3_l),
@@ -3428,6 +3515,12 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"0..{RYS_QUAD_L_MAX}: the Rys quadrupole kernels are built "
               "for shells through f only", file=sys.stderr)
         return 2
+    if (args.rys_grad_l is not None
+            and not 0 <= args.rys_grad_l <= RYS_GRAD_L_MAX):
+        print(f"emit: --rys-grad-l {args.rys_grad_l} is outside "
+              f"0..{RYS_GRAD_L_MAX}: the Rys one-electron gradient kernels "
+              "are built for shells through f only", file=sys.stderr)
+        return 2
     if (args.hgp_grad_l is not None
             and not 0 <= args.hgp_grad_l <= HGP_GRAD_L_MAX):
         print(f"emit: --hgp-grad-l {args.hgp_grad_l} is outside "
@@ -3483,11 +3576,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                                       args.dense_eri_l)
     if args.sx_l is not None:  # beside the J chain, never by default
         written += generate_sx(args.backend, arch, args.out, args.sx_l)
+    f12 = tuple(args.f12 or F12_CHOICES) if args.f12 is not None else ()
     if args.metric_l is not None:  # beside the J chain, never by default
         written += generate_metric(args.backend, arch, args.out,
-                                   args.metric_l)
+                                   args.metric_l, f12)
     if args.eri3_l is not None:  # beside the J chain, never by default
-        written += generate_eri3(args.backend, arch, args.out, args.eri3_l)
+        written += generate_eri3(args.backend, arch, args.out, args.eri3_l,
+                                 f12)
     if (args.hgp_metric_l is not None or args.hgp_eri3_l is not None
             or args.hgp_grad_eri3_l is not None
             or args.hgp_grad_metric_l is not None
@@ -3616,6 +3711,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.rys_quad_l is not None:  # beside the J chain, never by default
         written += generate_rys_quad(args.backend, arch, args.out,
                                      args.rys_quad_l)
+    if args.rys_grad_l is not None:  # beside the J chain, never by default
+        written += generate_rys_grad(args.backend, arch, args.out,
+                                     args.rys_grad_l)
     if args.hgp_grad_l is not None:  # beside the J chain, never by default
         written += generate_hgp_grad(args.backend, arch, args.out,
                                      args.hgp_grad_l)

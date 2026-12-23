@@ -722,6 +722,36 @@ unrolled form, a reading, not a measured row). **`test_ghv_device.py`
 and 6-31G) has run on neither card.** Nothing measured; registry
 `hgp/v/d1` L 0..6 compile, L 0..2 `gpu`, no card, its cost modelled.
 
+**The one-electron gradients on Rys are generated, interpreted and
+compiled, not run on a card** (`gradient.md`, "The one-electron gradients
+on Rys"): `(S, RYS)`, `(T, RYS)`, `(V, RYS)` in `spec.GRADIENT_OFF_NATIVE`
+(`overlap/d1/(la,lb)/b1/s.rys/literal`, `t.rys`, `v.rys`), built by
+`gradient/kernel_rys_grad.py` (`rgs_`, `rgt_`, `rgv_{la}{lb}`, through f,
+`L_MAX = 3`): `one_electron.kernel_rys`'s factorisation per primitive pair
+-- the nodeless 1D overlap tables for `S` / `T`, per nucleus the
+`N = (la + lb + 1)//2 + 1` point Rys rule (`fj_rys<N>`) and
+`rys.recurrence.root_loop`'s point-charge bra recurrence for `V` -- into
+the HGP twins' weighted contracted tables, through the skeleton
+`kernel_hgs` / `kernel_hgt` / `kernel_ghv` now expose as
+`assemble(la, lb, record=...)` (every `hgs_` / `hgt_` / `ghv_` IR
+identical before and after), so an `rg*_` unit is a drop-in for its twin:
+the same parameters, staging (`host.pair_records`), launch and `G`, the IR
+outside the record loop equal (tested). Interpreted
+(`test_kernel_rys_grad.py`): every ordered class (ss)-(ff) on HF/cc-pVTZ
+against the host (worst 41.4 eps of the split-centre scale, `T` at (sd);
+gate 64 eps, the twins') and against the HGP twin (worst 17.4 eps); the
+whole `overlap` / `kinetic` / `potential` terms of H₂O/STO-3G, 6-31G and
+`h2o_sto3g_d_grad` against PySCF (worst 7.8e-14 absolute, gate `1e-10`);
+`V` on the synthetic basis with a bare nucleus (9.1e-16 of `max|G|`).
+Ladder `--rys-grad-l [LMAX]` (1 bare, 0..3), never in the bare default nor
+`KERNEL_GEN_CMD`; 9 goldens per backend plus 21 digests
+(`test_emit_rys_grad.py`). **Compiled by nvcc and hipcc**: all 30 units
+(ss)-(ff) warning-free under nvcc 13.0 (`sm_86`) and hipcc 7.2.4
+(`gfx1200`), 2026-12-23, a device-less cloud container (at (ff) 5,152 /
+11,288 / 6,192 B of `sm_86` stack, the twins' within 100 B -- a reading).
+No device test, not in `gradient.rhf`'s runners, nothing measured;
+registry `rys`/`s`, `t`, `v`/d1 L 0..6 compile only, cost modelled.
+
 **The fused Fock gradient on HGP is generated, interpreted and compiled, not run on a card**
 (`gradient.md`, "The fused Fock gradient on HGP"): `Target.F` joined
 `spec.GRADIENT_TARGETS`, on its native HGP engine

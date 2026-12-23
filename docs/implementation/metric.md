@@ -13,6 +13,8 @@ host reference and the kernel were built against, and the one place that
 says what is generated, what the aux record carries, what the oracle is,
 where it ran and what is not done.
 
+- **The F12 operators** (#815): Yukawa and Slater twins of every class,
+  d0, MMD, every d0 mode, interpreted and compiled, no card -- `f12.md`.
 - **Generated:** `Target.METRIC` (`spec.py`, #410), one kernel per aux class
   `(lP, lQ)` (`kernel_metric.py`, #414), emitted by
   `python -m felizjueves.emit --metric-l [LMAX]` as `metric_{lP}{lQ}` (#415).

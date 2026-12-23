@@ -323,7 +323,7 @@ beside the lever `rinv`, `V`'s per-nucleus operator term as a matrix
 (``nuclear/d1/(2,1)/b1/v/rinv``). `DQ` at d1 is the ket
 pre-contraction differentiated on each of the ket's two centres
 (`hessian.kernel_hdq`), which only the Hessian reads. Unbatched, for each
-target's d0 reason. FOURTEEN OFF-NATIVE PAIRS ARE LEGAL AT d1
+target's d0 reason. SEVENTEEN OFF-NATIVE PAIRS ARE LEGAL AT d1
 (`GRADIENT_OFF_NATIVE`): `J` on `Engine.HGP`, the Coulomb energy's bra
 derivative over every ordered quartet of the class on the Head-Gordon-Pople
 recurrence (`gradient.kernel_ghj`), `am` the d0 HGP J class `(la, lb | lc,
@@ -354,6 +354,10 @@ origin (`gradient.kernel_gmu`, `gmu_` / `gquad_`), `am` the pair:
 ``dipole/d1/(2,1)/b1/dipole.hgp/literal``, and so is the quadrupole
 (`gradient.kernel_hgquad`, `hgquad_`, `hquad_`'s route over the same three
 tables), ``quadrupole/d1/(2,1)/b1/quadrupole.hgp/literal``.
+`S`, `T` and `V` at d1 are built on `Engine.RYS` too
+(`GRADIENT_OFF_NATIVE`: `gradient.kernel_rys_grad`, `rgs_` / `rgt_` /
+`rgv_`, the Rys factorisation per primitive pair into the HGP twins'
+weighted contracted tables), ``nuclear/d1/(1,0)/b1/v.rys/literal``.
 `F` at d1 is the fused Fock build's two-electron energy
 gradient, `dE_J - 1/2 dE_K`, its `am` the AO order as at d0, on F's
 native HGP engine (`gradient.kernel_gf`):
@@ -665,10 +669,10 @@ OPERATOR_OF: dict[Target, Operator] = {
 F12_OPERATORS = (Operator.YUKAWA, Operator.SLATER)
 F12_TARGETS = frozenset((Target.METRIC, Target.ERI3))
 # The engines whose METRIC / ERI3 builders take an F12 operator. HGP's twins
-# land with #816; MMD's and Rys's are the sibling issues #815 and #814, and
-# until they land their builders spell the Coulomb fundamental only, so a key
-# that reached them would build the wrong operator.
-F12_ENGINES = frozenset((Engine.HGP,))
+# landed with #816 and MMD's with #815 (every d0 mode of `(mn|P)`); Rys's
+# are #814, and until they land its builders spell the Coulomb fundamental
+# only, so a key that reached them would build the wrong operator.
+F12_ENGINES = frozenset((Engine.HGP, Engine.MMD))
 _F12_TARGET_REFUSAL = (
     "the F12 operators are density-fitted only (#816): the two- and "
     "three-center METRIC and ERI3; the four-center, one-electron and "
@@ -677,8 +681,8 @@ _F12_ORDER_REFUSAL = (
     "an F12 integral is built at derivative order 0 only (#816); its "
     "gradient is a later issue")
 _F12_ENGINE_REFUSAL = (
-    "only the HGP engine builds the F12 fundamental G_m(T, U) so far (#816); "
-    "the MMD and Rys twins are #815 and #814")
+    "only the HGP (#816) and MMD (#815) engines build the F12 fundamental "
+    "G_m(T, U) so far; the Rys twins are #814")
 
 
 # Each target's NATIVE engine (#401): the one its key does not spell. `F` is
@@ -948,9 +952,11 @@ _D1_ONLY_REFUSAL = (
 # moments' on `hquad_`'s (`gradient.kernel_hgquad`); and `ERI3` and
 # `METRIC` on Rys, the same two DF gradients with the Rys rule and its 2D
 # VRR in place of the HGP VRR (`gradient.kernel_rgeri3`,
-# `gradient.kernel_rgmetric`); and `J`, `K` and `F` on Rys, the HGP J, K and
-# fused F gradients with the primitive quartet's VRR replaced by the Rys
-# rule and 2D VRR (`gradient.kernel_grys`).
+# `gradient.kernel_rgmetric`); and `S`, `T` and `V` on Rys, the
+# one-electron gradients by the Rys factorisation on the HGP twins'
+# skeletons (`gradient.kernel_rys_grad`, `rgs_` / `rgt_` / `rgv_`); and `J`,
+# `K` and `F` on Rys, the HGP J, K and fused F gradients with the primitive
+# quartet's VRR replaced by the Rys rule and 2D VRR (`gradient.kernel_grys`).
 # MMD `J` at d1 stays refused: its gradient is `JAB`'s, through the J chain.
 GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.K, Engine.HGP),
@@ -963,6 +969,9 @@ GRADIENT_OFF_NATIVE = frozenset(((Target.J, Engine.HGP),
                                  (Target.QUADRUPOLE, Engine.HGP),
                                  (Target.ERI3, Engine.RYS),
                                  (Target.METRIC, Engine.RYS),
+                                 (Target.S, Engine.RYS),
+                                 (Target.T, Engine.RYS),
+                                 (Target.V, Engine.RYS),
                                  (Target.J, Engine.RYS),
                                  (Target.K, Engine.RYS),
                                  (Target.F, Engine.RYS)))
@@ -971,8 +980,8 @@ _GRADIENT_REFUSAL = (
     "a first derivative is built for S, T, V, DIPOLE, QUADRUPOLE, JAB, JX, "
     "K, KX1, KXC, METRIC, ERI3, ERI and DQ on "
     "the MMD engine, and for F, J, K, T, S, V, ERI3, METRIC, DIPOLE and "
-    "QUADRUPOLE on the HGP engine, and for F, J, K, ERI3 and METRIC on the "
-    "Rys engine "
+    "QUADRUPOLE on the HGP engine, and for F, J, K, ERI3, METRIC, S, T and "
+    "V on the Rys engine "
     "(felizjueves.gradient, "
     "felizjueves.hessian); this target's gradient is a follow-up"
 )
