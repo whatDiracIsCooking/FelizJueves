@@ -839,7 +839,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from felizjueves.emit import cuda, hip
-from felizjueves.eri.density_fit.kernel_eri3 import build_eri3_kernel
+from felizjueves.eri.density_fit.kernel_eri3 import build_eri3_kernel, eri3_spec
 from felizjueves.eri.density_fit.kernel_hgp import (
     HGP_DF_L_MAX,
     build_heri3_kernel,
@@ -847,7 +847,10 @@ from felizjueves.eri.density_fit.kernel_hgp import (
     heri3_spec,
     hmetric_spec,
 )
-from felizjueves.eri.density_fit.kernel_metric import build_metric_kernel
+from felizjueves.eri.density_fit.kernel_metric import (
+    build_metric_kernel,
+    metric_spec,
+)
 from felizjueves.eri.density_fit.kernel_reri3 import (
     RYS_ERI3_L_MAX,
     build_reri3_kernel,
@@ -1215,11 +1218,17 @@ def metric_classes(lmax: int) -> list[tuple[int, int]]:
             for lq in range(lp, lmax - lp + 1)]
 
 
+F12_CHOICES = tuple(str(op) for op in F12_OPERATORS)  # `--f12`'s, #815
+
+
 def generate_metric(backend: str, arch: Arch, out: Path,
-                    lmax: int) -> list[Path]:
+                    lmax: int, operators: Sequence[str] = ()) -> list[Path]:
     """Emit the metric unit of every aux class through total `lmax` into
-    `out`; return the paths."""
+    `out`, and with `operators` (`--f12`, #815) each F12 operator's twin
+    of every class (`metric_{lP}{lQ}_{operator}`); return the paths."""
     kernels = [build_metric_kernel(c) for c in metric_classes(lmax)]
+    kernels += [build_metric_kernel(metric_spec(*c, Operator(op)))
+                for op in operators for c in metric_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -1259,11 +1268,21 @@ def generate_dense_eri(backend: str, arch: Arch, out: Path,
     return [_write(backend, arch, out, k) for k in kernels]
 
 
+ERI3_F12_MODES = (  # every d0 mode of `(mn|P)` an F12 operator takes (#815)
+    {}, {"packed": True}, {"packed": True, "spherical_aux": True},
+    {"packed": True, "spherical_aux": True, "spherical_bra": True})
+
+
 def generate_eri3(backend: str, arch: Arch, out: Path,
-                  lmax: int) -> list[Path]:
+                  lmax: int, operators: Sequence[str] = ()) -> list[Path]:
     """Emit the three-center unit of every class through total `lmax` into
-    `out`; return the paths."""
+    `out`, and with `operators` (`--f12`, #815) each F12 operator's twins
+    of every class in every d0 mode (`eri3_`, `peri3_`, `speri3_`,
+    `ssperi3_`, each name ending `_{operator}`); return the paths."""
     kernels = [build_eri3_kernel(c) for c in eri3_classes(lmax)]
+    kernels += [build_eri3_kernel(eri3_spec(*c, Operator(op)), **mode)
+                for op in operators for mode in ERI3_F12_MODES
+                for c in eri3_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -2666,6 +2685,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_METRIC_L, default=None, metavar="LMAX")
     ap.add_argument("--eri3-l", dest="eri3_l", type=int, nargs="?",
                     const=DEFAULT_ERI3_L, default=None, metavar="LMAX")
+    ap.add_argument("--f12", dest="f12", nargs="*", choices=F12_CHOICES,
+                    default=None, metavar="OP",
+                    help="beside each --metric-l / --eri3-l class, also "
+                    "emit its F12 twins (#815): OP among yukawa slater, "
+                    "both when bare; (mn|P) in every d0 mode (eri3_, "
+                    "peri3_, speri3_, ssperi3_)")
     ap.add_argument("--hgp-metric-l", dest="hgp_metric_l", type=int,
                     nargs="?", const=DEFAULT_HGP_DF_L, default=None,
                     metavar="LMAX")
@@ -3023,6 +3048,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"emit: --eri3-l {args.eri3_l} is negative; LMAX is the "
               "class's total L, any value >= 0", file=sys.stderr)
         return 2
+    if (args.f12 is not None and args.metric_l is None
+            and args.eri3_l is None):
+        print("emit: --f12 adds the F12 operators' twins to --metric-l and "
+              "--eri3-l; give one of them", file=sys.stderr)
+        return 2
     for flag, v in (("--hgp-metric-l", args.hgp_metric_l),
                     ("--hgp-eri3-l", args.hgp_eri3_l),
                     ("--hgp-grad-eri3-l", args.hgp_grad_eri3_l),
@@ -3346,11 +3376,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                                       args.dense_eri_l)
     if args.sx_l is not None:  # beside the J chain, never by default
         written += generate_sx(args.backend, arch, args.out, args.sx_l)
+    f12 = tuple(args.f12 or F12_CHOICES) if args.f12 is not None else ()
     if args.metric_l is not None:  # beside the J chain, never by default
         written += generate_metric(args.backend, arch, args.out,
-                                   args.metric_l)
+                                   args.metric_l, f12)
     if args.eri3_l is not None:  # beside the J chain, never by default
-        written += generate_eri3(args.backend, arch, args.out, args.eri3_l)
+        written += generate_eri3(args.backend, arch, args.out, args.eri3_l,
+                                 f12)
     if (args.hgp_metric_l is not None or args.hgp_eri3_l is not None
             or args.hgp_grad_eri3_l is not None
             or args.hgp_grad_metric_l is not None

@@ -15,6 +15,8 @@ reference and the kernel were built against, and the one place that says
 what is generated, what the oracle is, where it ran and what is not done.
 It is `metric.md`'s shape with one more index.
 
+- **The F12 operators** (#815): Yukawa and Slater twins of every class,
+  d0, MMD, every d0 mode, interpreted and compiled, no card -- `f12.md`.
 - **Generated:** `Target.ERI3` (`spec.py`, #441), one kernel per class
   `(la, lb, lP)` (`kernel_eri3.py`, #444), emitted by
   `python -m felizjueves.emit --eri3-l [LMAX]` as `eri3_{la}{lb}{lP}`
