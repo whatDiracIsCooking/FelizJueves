@@ -128,13 +128,16 @@ for CUDA, `.hip` for HIP):
   `kernel_hgp.build_heri3_kernel` for every class `la <= lb <= LMAX`, `lP <=
   LMAX` (`heri3_{la}{lb}{lP}`): `(P|Q)` and `(mn|P)` by the HGP VRR (and
   bra HRR) instead of the MMD tower, the same parameters, launch and output
-  as `metric_*` / `eri3_*`. LMAX bounds each SHELL here, and is accepted
-  0..`HGP_DF_L_MAX` = 1 ONLY (bare: 1, so 3 and 6 units): correctness is
-  tested for s and p shells, and above is a 2. They ADD units beside the J
-  ladders and are NEVER in the no-flag default nor in KERNEL_GEN_CMD. Every
-  name starts `hmetric_` or `heri3_`, so none collides with another
-  ladder's. `--hgp-grad-eri3-l [LMAX]` is the d1 sibling on the same
-  ladder: `kernel_hgeri3.build_hgeri3_kernel` (`hgeri3_{la}{lb}{lP}`,
+  as `metric_*` / `eri3_*`. Each class is written for all three operators
+  (#816): the Coulomb unit, and its Yukawa and Slater twins `hymetric_` /
+  `hsmetric_` and `hyeri3_` / `hseri3_` (one more parameter, `g`). LMAX
+  bounds each SHELL here, and is accepted 0..`HGP_DF_L_MAX` = 1 ONLY (bare:
+  1, so 9 and 18 units): correctness is tested for s and p shells, and above
+  is a 2. They ADD units beside the J ladders and are NEVER in the no-flag
+  default nor in KERNEL_GEN_CMD. Every name starts `h[ys]metric_` or
+  `h[ys]eri3_`, so none collides with another ladder's.
+  `--hgp-grad-eri3-l [LMAX]` is the d1 sibling on the same ladder:
+  `kernel_hgeri3.build_hgeri3_kernel` (`hgeri3_{la}{lb}{lP}`,
   `SUM_mnP Gam_mnP d(mn|P)/dR`, the HGP twin of `geri3_`) for every `la <=
   lb <= LMAX`, `lP <= LMAX`, the same bound (0..1, bare 1: 6 units), the
   same rules, and every name starts `hgeri3_`. `--hgp-grad-metric-l [LMAX]`
@@ -853,6 +856,8 @@ from felizjueves.eri.density_fit.kernel_hgp import (
     HGP_DF_L_MAX,
     build_heri3_kernel,
     build_hmetric_kernel,
+    heri3_spec,
+    hmetric_spec,
 )
 from felizjueves.eri.density_fit.kernel_metric import build_metric_kernel
 from felizjueves.eri.density_fit.kernel_reri3 import (
@@ -949,7 +954,7 @@ from felizjueves.one_electron.kernel_sx import build_sx_kernel
 from felizjueves.one_electron.kernel_t import build_t_kernel, t_name
 from felizjueves.one_electron.kernel_v import build_v_kernel, v_name
 from felizjueves.performance.device import Arch, Vendor, by_name, from_env
-from felizjueves.spec import Engine, Operator, Spec, Target
+from felizjueves.spec import F12_OPERATORS, Engine, Operator, Spec, Target
 
 BACKENDS = {
     "cuda": (Vendor.NVIDIA, cuda.emit, "cu"),
@@ -1356,10 +1361,13 @@ def generate_hgp_df(backend: str, arch: Arch, out: Path,
     three-center units through `eri3_l`, their d1 siblings through
     `grad_eri3_l` and `grad_metric_l` and their d2 siblings through
     `hess_eri3_l` and `hess_metric_l` (each None: none) into `out`."""
-    kernels = [*(build_hmetric_kernel(c) for c in (
-        hgp_metric_classes(metric_l) if metric_l is not None else ())),
-               *(build_heri3_kernel(c) for c in (
-        hgp_eri3_classes(eri3_l) if eri3_l is not None else ())),
+    ops = (Operator.COULOMB, *F12_OPERATORS)  # #816: every class, each one
+    kernels = [*(build_hmetric_kernel(hmetric_spec(*c, op)) for op in ops
+                 for c in (hgp_metric_classes(metric_l)
+                           if metric_l is not None else ())),
+               *(build_heri3_kernel(heri3_spec(*c, op)) for op in ops
+                 for c in (hgp_eri3_classes(eri3_l)
+                           if eri3_l is not None else ())),
                *(build_hgeri3_kernel(c) for c in (
         hgp_grad_eri3_classes(grad_eri3_l) if grad_eri3_l is not None
         else ())),

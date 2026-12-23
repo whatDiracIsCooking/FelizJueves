@@ -170,6 +170,7 @@ def test_they_add_their_units_beside_the_d0_and_d1_hgp_ladders(
                 "--hgp-grad-metric-l", "0", "--hgp-hess-eri3-l", "0",
                 "--hgp-hess-metric-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.hip", "heri3_000.hip",
+                                "hyeri3_000.hip", "hseri3_000.hip",
                                 "hgmetric_00.hip", "hgd2eri3_000.hip",
                                 "hgd2metric_00.hip"}
 

@@ -92,6 +92,21 @@ this derivation it lacks `(2/sqrt(pi)) theta` at every `m` and carries a
 transcribed from eq 14; the test shows eq 14's fails on `(ss|ss)` and, with
 its normalisation repaired, still fails one VRR step up.
 
+THE F12 FUNDAMENTALS (#816, `f12_prelude`). Obara-Saika holds for any
+radial operator given its auxiliary function ([63], Ahlrichs 2006): the
+VRR, HRR and ETR read `[00|00]^(m)` only. With
+`U = g^2 / (4 theta^2)` and `G_m(T, U)` (`ir.Yukawa`, `rys.yukawa`):
+
+    exp(-g r)/r   [00|00]^(m) = S G_m(T, U)
+    exp(-g r)     [00|00]^(m) = S (g / (2 theta^2)) (G_(m-1) - G_m)
+
+([61]), `S` the Coulomb seed scale
+unchanged. The Slater seed reads `ir.Yukawa`'s DIFFERENCES (`slater=True`):
+slot 0 is `sqrt(U) (G_-1 - G_0)`, so the `m = 0` seed is `(S / theta)` times
+it (`sqrt(U) = g / (2 theta)`), finite at `g = 0`; slot `m` is `G_(m-1) -
+G_m`, times `S (g / (2 theta^2))`. A Coulomb kernel never calls it: its
+`Boys` and text are unchanged.
+
 fp64 throughout (ir.Scalar). No import from `plan/`, `reference/` or `emit/`
 (test/test_layering.py, rule "hgp.recurrence").
 """
@@ -122,8 +137,9 @@ from felizjueves.ir import (
     Term,
     Var,
     Weighted,
+    Yukawa,
 )
-from felizjueves.spec import Spec, Target
+from felizjueves.spec import Operator, Spec, Target
 
 OUT = "out"
 BOUNDARY = "boundary"
@@ -333,6 +349,60 @@ def fundamental_prelude(top: int) -> tuple[tuple[Stmt, ...], Fundamental]:
         return _mul(Var("S"), Index(BOYS_ARRAY, (Lit(m),)))
 
     return stmts, fundamental
+
+
+# The local array the F12 prelude's `Yukawa` fills: `gm[0] = sqrt(U) G_-1`,
+# `gm[m + 1] = G_m(T, U)` (#816).
+YUKAWA_ARRAY = "gm"
+
+
+def f12_prelude(top: int, operator: Operator, g: Expr
+                ) -> tuple[tuple[Stmt, ...], Fundamental]:
+    """`fundamental_prelude`'s twin for the Yukawa or Slater operator, `g`
+    the operator's exponent (module docstring, "THE F12 FUNDAMENTALS"):
+    `T`, `S`, `U = (g g / 4) / theta^2`, every `G_m` to `top` (slot 0 the
+    scaled `G_-1`), and the `Fundamental`."""
+    if operator not in (Operator.YUKAWA, Operator.SLATER):
+        raise ValueError(f"f12_prelude builds the Yukawa or Slater "
+                         f"fundamental, not {operator}")
+    pqx, pqy, pqz = (Var(n) for n in PQ_PARAMS)
+    theta = Var(THETA)
+    t2 = _mul(theta, theta)
+    stmts: list[Stmt] = [
+        Note(f"[00|00]^(m) of the {operator} operator (#816): "
+             + ("S G_m(T, U)" if operator is Operator.YUKAWA else
+                "S (g / (2 theta^2)) (G_(m-1) - G_m)")
+             + ", U = g^2 / (4 theta^2); "
+             + ("G_m by fj_yukawa, gm[0] = sqrt(U) G_-1" if operator is
+                Operator.YUKAWA else "the differences by fj_yukawa_slater, "
+                "gm[0] = sqrt(U) (G_-1 - G_0)")),
+        Decl("T", Scalar.F64, init=_mul(t2, _add(
+            _add(_mul(pqx, pqx), _mul(pqy, pqy)), _mul(pqz, pqz)))),
+        Decl("S", Scalar.F64, init=_mul(Var(PAIR), _mul(
+            Lit(_TWO_OVER_SQRT_PI), theta))),
+        Decl("U", Scalar.F64, init=Call(Fn.DIV, (
+            _mul(Lit(0.25), _mul(g, g)), t2))),
+    ]
+    slater = operator is Operator.SLATER
+    fill = Yukawa(YUKAWA_ARRAY, top, Var("T"), Var("U"), slater=slater)
+    stmts += [Decl(YUKAWA_ARRAY, Scalar.F64, shape=(Lit(fill.extent),)),
+              fill]
+    gm = [Index(YUKAWA_ARRAY, (Lit(i),)) for i in range(fill.extent)]
+    if operator is Operator.SLATER:
+        stmts += [
+            Decl("Sg", Scalar.F64, init=_mul(Var("S"), Call(Fn.DIV, (
+                _mul(Lit(0.5), g), t2)))),
+            Decl("S0", Scalar.F64, init=Call(Fn.DIV, (Var("S"), theta))),
+        ]
+
+    def fundamental(m: int) -> Expr:
+        if not 0 <= m <= top:
+            raise ValueError(f"G order {m} above the prelude's top {top}")
+        if operator is Operator.YUKAWA:
+            return _mul(Var("S"), gm[m + 1])
+        return _mul(Var("S0") if m == 0 else Var("Sg"), gm[m])
+
+    return tuple(stmts), fundamental
 
 
 def hgp_class(spec: Spec) -> AmClass:

@@ -70,7 +70,8 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
                                  "schwarz", "sx", "metric", "eri3",
                                  "pair_bound", "record_bound", "dipole",
                                  "quadrupole", "kx1", "kxc", "jx", "eri",
-                                 "eri_dense", "octopole")
+                                 "eri_dense", "soj", "sok", "soeri3",
+                                 "octopole")
 
 # THE ENGINE SLOTS (#401). A target built on a recurrence other than its
 # native one keys as `<target>.<engine>` (`spec.Spec.target_slot`), and the
@@ -205,6 +206,13 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "it is one thread per ordered shell quartet, one batch, by decision, "
         "and a dense-ERI lever is a follow-up nobody has declared"
     ),
+    # #817: declared, refused on every engine by `spec` until each kernel
+    # issue (#818..#826) lands, so nothing yet keys on these slots
+    **{slot: (
+        "the spin-orbit kernels are declared, not built (#817): no option "
+        "surface exists yet, and a lever on one is a follow-up of its "
+        "kernel issue"
+    ) for slot in ("soj", "sok", "soeri3")},
     "j.hgp": (
         "no kernel-body lever is admitted on an HGP Target.J unless its "
         "entry says so: the MMD J levers act on the [p|q] tower and the F "

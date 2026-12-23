@@ -77,6 +77,12 @@ order and constants) when the kernel holds one, and spells the statement
 `fj_rys<n>(T, nodes, weights);`. `emit/gpu.py` does not carry it yet and
 refuses a kernel with one (`CWriter.RYS` is None there).
 
+A `Yukawa` statement too (#816): the writer emits `fj_yukawa<M>`, its
+`erfcx` and its Gauss-Laguerre tables (`felizjueves.rys.yukawa.device_text`)
+when the kernel holds one, and spells the statement `fj_yukawa<top>(T, U,
+dst);`. A kernel without one carries none of it, so every Coulomb unit's
+text is unchanged. `emit/gpu.py` refuses it (`CWriter.YUKAWA` is None).
+
 Names starting `fj_` are the writer's own and are refused in a kernel.
 """
 
@@ -117,6 +123,7 @@ from felizjueves.ir import (
     Var,
     WarpReduce,
     Weighted,
+    Yukawa,
     _exprs_of,
     _subexprs,
     expr_type,
@@ -124,6 +131,7 @@ from felizjueves.ir import (
 )
 from felizjueves.performance.device import Arch
 from felizjueves.rys.roots import device_text
+from felizjueves.rys.yukawa import device_text as yukawa_text
 
 INDENT = "    "
 NOTE_WIDTH = 76
@@ -239,6 +247,10 @@ class CWriter:
     # carry the routine (`emit/gpu.py`), which refuses the statement.
     RYS: str | None = "fj_rys"
 
+    # The name a `Yukawa` statement calls; None where the backend does not
+    # carry the routine (`emit/gpu.py`), which refuses the statement.
+    YUKAWA: str | None = "fj_yukawa"
+
     def __init__(self, arch: Arch) -> None:
         if not isinstance(arch, Arch):
             raise TypeError(f"emit takes a device.Arch, not {arch!r}")
@@ -283,6 +295,8 @@ class CWriter:
             head += "\n" + boys
         if has_rys(k):
             head += "\n" + self.spell_int(device_text(prefix=self.RYS))
+        if has_yukawa(k) and self.YUKAWA is not None:
+            head += "\n" + self.spell_int(yukawa_text(prefix=self.YUKAWA))
         records = _records(k)
         if records:
             head += "\n" + "".join(record_struct(r, self.ctype(r.scalar))
@@ -409,6 +423,18 @@ class CWriter:
                                 f"local arrays, or no {self.RYS}")
             self._emit(depth, f"{self.RYS}<{s.n}>({self.expr(s.t)}, "
                        f"{s.nodes}, {s.weights});")
+        elif isinstance(s, Yukawa):
+            if self.YUKAWA is None:
+                raise EmitError(f"Yukawa into {s.dst!r}: this backend does "
+                                "not carry the device G_m routine")
+            if (self._type(s.t) is not Scalar.F64
+                    or self._type(s.u) is not Scalar.F64
+                    or self._lookup(s.dst) is None):
+                raise EmitError(f"Yukawa into {s.dst!r}: an F64 T and U and "
+                                f"a local array, or no {self.YUKAWA}")
+            fn = self.YUKAWA + ("_slater" if s.slater else "")
+            self._emit(depth, f"{fn}<{s.top}>({self.expr(s.t)}, "
+                       f"{self.expr(s.u)}, {s.dst});")
         elif isinstance(s, Inline):
             self.inline(s, depth)
         elif isinstance(s, Raw):
@@ -679,6 +705,11 @@ def kernel_names(k: Kernel) -> list[str]:
 def has_rys(k: Kernel) -> bool:
     """Whether `k` holds a `Rys` statement, so its unit needs the rule."""
     return any(isinstance(s, Rys) for s in walk(k.body))
+
+
+def has_yukawa(k: Kernel) -> bool:
+    """Whether `k` holds a `Yukawa` statement, so its unit needs `fj_yukawa`."""
+    return any(isinstance(s, Yukawa) for s in walk(k.body))
 
 
 def has_boys(k: Kernel) -> bool:

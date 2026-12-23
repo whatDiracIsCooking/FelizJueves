@@ -1,7 +1,8 @@
 # The DF integrals `(P|Q)` and `(mn|P)` on the Head-Gordon–Pople recurrence
 
 **Status: implemented for s and p shells, interpreted and emitted;
-compiled and run on the RTX 3080 only.** This is the derived note for the two
+compiled and run on the RTX 3080 only. The F12 (Yukawa, Slater) twins
+(#816): interpreted, emitted and compiled by nvcc and hipcc; no card.** This is the derived note for the two
 density-fitting targets of milestones 15 and 16, the metric `(P|Q)`
 (`metric.md`) and the three-center `(mn|P)` (`three_center.md`), built a
 second way: on the HGP VRR (`[Fock]` eqs 25–26) and HRR (eq 28) of
@@ -30,6 +31,48 @@ and what is not done.
 - **Correctness is tested for s and p shells only:** (s|s), (s|p), (p|p) and
   the six `(mn|P)` classes `la ≤ lb ≤ 1`, `lP ≤ 1`. The builders accept any
   class the DAGs accept.
+
+**The F12 operators (#816).** Both twins also build `(P|Q)` and `(mn|P)`
+over the Yukawa `exp(-g r)/r` (`Operator.YUKAWA`, `hymetric_` / `hyeri3_`)
+and Slater `exp(-g r)` (`Operator.SLATER`, `hsmetric_` / `hseri3_`)
+correlation factors, at derivative order 0 and on HGP only; `spec.py`
+refuses an F12 operator on every other target, order and engine with its
+reason. The Obara–Saika recurrences hold for any operator given its
+fundamental ([63]), so only `[00|00]^(m)` changes
+(`hgp.recurrence.f12_prelude`): with `U = g^2 / (4 theta^2)`,
+
+    Yukawa   [00|00]^(m) = S G_m(T, U)
+    Slater   [00|00]^(m) = S (g / (2 theta^2)) (G_(m-1) - G_m)
+
+([61]), `G_m(T, U) = INT_0^1 t^(2m) exp(-T t^2 - U (1 - t^2) / t^2) dt`.
+`g` is a runtime `double` parameter after the integer counts; every other
+parameter, the launch and the output are the Coulomb kernel's.
+
+- **`G_m`** is `ir.Yukawa`, spelled `fj_yukawa<M>` (or, for the Slater seed,
+  `fj_yukawa_slater<M>`, which forms the differences without cancellation)
+  from `rys/yukawa.py`: three fixed-count branches -- closed forms in
+  `erfcx` and the upward recurrence when `T` is large ([62]), a tridiagonal
+  boundary-value solve of the recurrence when `U < 3`, a 96-point
+  Gauss–Laguerre rule otherwise. fp64 only. It is held to the 40-digit
+  decimal route `rys/yukawa_exact.py` at `2e-13` relative over `T in [0,
+  1e6]`, `U in [1e-6, 300]`, `m in -1..top` (`test_yukawa.py`; worst at
+  writing 1.1e-13, the `exp` exponent's conditioning at `T ~ 3e4`).
+- **The host** is the MMD route on `reference.pq` with the fundamental
+  swapped (`reference.pq.operator_pq`, its `G_m` from the decimal route),
+  held to the Coulomb host at `g = 0` (Yukawa, bitwise), to `-d/dg` of the
+  Yukawa host by a fourth-order central difference (Slater) and to the
+  s-shell closed forms in `erfc`. No libcint oracle: libcint has no
+  Yukawa or Slater DF integral.
+- **The kernels** are interpreted against the host at `g = 0.9` and `1.8`
+  (`test_kernel_hgp_f12.py`), every s/p class: worst 7.75 eps of the F12
+  tower twin for Yukawa (bar 16, the Coulomb suite's) and 54.3 for Slater
+  (bar 128: the boundary-value branch's fp64 `G_(m-1) - G_m` near `U = 3`
+  loses about a digit); the Yukawa kernel at `g = 0` is the Coulomb kernel
+  to 1.65 eps. The 24 Coulomb HGP DF kernels' IR hashes are unchanged.
+- **Emitted** by the same ladders, each class for all three operators (9
+  metric and 18 three-center units at LMAX 1); 18 F12 goldens per backend,
+  each compiled by nvcc (sm_86) and hipcc (gfx1200) with no warning in
+  generated text (`test_emit_hgp_df.py`). **No card ran them.**
 
 **The Rys twin** of `(mn|P)` (`reri3_*`) fills this note's `(mn|P)`
 skeleton through `kernel_hgp.three_center_kernel`, its HGP output

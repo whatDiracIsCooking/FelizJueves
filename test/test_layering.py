@@ -4230,6 +4230,20 @@ EDGES |= {k: frozenset(v) for k, v in {
                               "plan.dag", "plan.pipeline", "plan.schedule",
                               "plan.targets", "spec"),
 }.items()}
+# The spin-orbit host reference (#817, `gradient.host_so`): shifted-l
+# classes of the host ERI and three-center integral, `[p|q]` injected --
+# the witness milestone 22's soeri3_ / soj_ / sok_ kernels are held to, so
+# it reaches no kernel builder and no IR.
+RULES["gradient_host_so"] = _rule(
+    "gradient/host_so.py: the spin-orbit two-electron integrals W_k(ab|cd), "
+    "J_k, K_k and W_k(mn|P) -- the spin-orbit kernels' witness -- as "
+    "shifted-l classes of the host ERI and (mn|P), `[p|q]` injected",
+    ("ao", "eri.eri", "eri.density_fit.eri3"),
+    reference=_GROUND_TRUTH,
+    **{"=ir": "a host reference is arithmetic, not instructions"})
+RULE_OF["gradient.host_so"] = "gradient_host_so"
+EDGES["gradient.host_so"] = frozenset(
+    ("ao.shell", "eri.density_fit.eri3", "eri.eri"))
 RULES["driver"] = Rule(RULES["driver"].why + ", and the DF gradient ladder "
                        "through `kernel_gmetric`, `kernel_geri3`",
                        RULES["driver"].may | frozenset(_DF_GRAD_BUILDERS),
@@ -4707,6 +4721,25 @@ RULES["emit"] = Rule(RULES["emit"].why + ", and the Rys rule's device text "
                      RULES["emit"].may | frozenset(("rys.roots",)),
                      RULES["emit"].must_not)
 EDGES["emit._c"] = EDGES["emit._c"] | frozenset(("rys.roots",))
+# The F12 fundamental G_m(T, U) (#816): `rys.yukawa` is its fp64 route and
+# device text, `rys.yukawa_exact` its decimal ground truth, beside
+# `rys.roots` / `rys.exact`. The writers read the device text, as they read
+# the Rys rule's; the reference's F12 fundamental reads the decimal truth,
+# exactly (`=`), and nothing else of `rys/`, as `rys.exact` is the rule's.
+EDGES |= {"rys.yukawa": frozenset(), "rys.yukawa_exact": frozenset()}
+RULES["emit"] = Rule(RULES["emit"].why + ", and the F12 fundamental's "
+                     "(`rys.yukawa.device_text`, #816)",
+                     RULES["emit"].may | frozenset(("=rys.yukawa",)),
+                     RULES["emit"].must_not)
+EDGES["emit._c"] = EDGES["emit._c"] | frozenset(("rys.yukawa",))
+RULES["reference"] = Rule(RULES["reference"].why + ", and the F12 "
+                          "fundamental's decimal ground truth "
+                          "(`rys.yukawa_exact`, #816), which shares no "
+                          "arithmetic with the fp64 route it checks",
+                          RULES["reference"].may
+                          | frozenset(("=rys.yukawa_exact",)),
+                          RULES["reference"].must_not)
+EDGES["reference.pq"] = EDGES["reference.pq"] | frozenset(("rys.yukawa_exact",))
 RULES["driver"] = Rule(RULES["driver"].why + ", and the fused F on Rys "
                        "through `kernel_frys`, by its entry point only",
                        RULES["driver"].may

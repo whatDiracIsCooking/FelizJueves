@@ -131,6 +131,7 @@ def test_it_adds_its_units_beside_the_d0_hgp_ladder(tmp_path) -> None:
     assert _run(tmp_path, "hip", "--L", "0", "--hgp-eri3-l", "0",
                 "--hgp-grad-eri3-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.hip", "heri3_000.hip",
+                                "hyeri3_000.hip", "hseri3_000.hip",
                                 "hgeri3_000.hip"}
 
 
