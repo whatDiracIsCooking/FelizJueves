@@ -4230,6 +4230,20 @@ EDGES |= {k: frozenset(v) for k, v in {
                               "plan.dag", "plan.pipeline", "plan.schedule",
                               "plan.targets", "spec"),
 }.items()}
+# The spin-orbit host reference (#817, `gradient.host_so`): shifted-l
+# classes of the host ERI and three-center integral, `[p|q]` injected --
+# the witness milestone 22's soeri3_ / soj_ / sok_ kernels are held to, so
+# it reaches no kernel builder and no IR.
+RULES["gradient_host_so"] = _rule(
+    "gradient/host_so.py: the spin-orbit two-electron integrals W_k(ab|cd), "
+    "J_k, K_k and W_k(mn|P) -- the spin-orbit kernels' witness -- as "
+    "shifted-l classes of the host ERI and (mn|P), `[p|q]` injected",
+    ("ao", "eri.eri", "eri.density_fit.eri3"),
+    reference=_GROUND_TRUTH,
+    **{"=ir": "a host reference is arithmetic, not instructions"})
+RULE_OF["gradient.host_so"] = "gradient_host_so"
+EDGES["gradient.host_so"] = frozenset(
+    ("ao.shell", "eri.density_fit.eri3", "eri.eri"))
 RULES["driver"] = Rule(RULES["driver"].why + ", and the DF gradient ladder "
                        "through `kernel_gmetric`, `kernel_geri3`",
                        RULES["driver"].may | frozenset(_DF_GRAD_BUILDERS),
