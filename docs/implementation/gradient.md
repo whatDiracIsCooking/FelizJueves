@@ -35,7 +35,8 @@ gradient on it (`ghk`, "The exchange gradient on HGP") is interpreted
 through `(dd|dd)` and compiled by nvcc and hipcc through `(dd|pp)`, on no
 card; the kinetic, overlap and nuclear-attraction gradients on HGP
 (`hgt_`, `hgs_`, `ghv_`, through (ff)) are interpreted and compiled, not
-run on a card; the HGP `(mn|P)` gradient `hgeri3` is interpreted and
+run on a card, and so are their Rys twins (`rgs_`, `rgt_`, `rgv_`, "The
+one-electron gradients on Rys"); the HGP `(mn|P)` gradient `hgeri3` is interpreted and
 compiled only, no card. The uncontracted `(nabla m n|P)` of `xeri3_`
 (#692, "The uncontracted three-center derivative") is interpreted through
 (ff|i) against a host held to libcint, and compiled by nvcc and hipcc; it
@@ -1306,6 +1307,57 @@ Staged by `gradient.host.pair_records`, as `hgt_` and `hgs_`.
 
 Ladder: `--hgp-grad-l [LMAX]` writes `ghv_` beside `hgt_` and `hgs_` per
 class (class-major); goldens `test/golden/{cuda,hip}/ghv_{00,01,11}`.
+
+## The one-electron gradients on Rys (`gradient/kernel_rys_grad.py`)
+
+**Status: generated, interpreted against the MMD host, the HGP twins and
+PySCF, and compiled by nvcc (sm_86, CUDA 13.0) and hipcc (gfx1200, ROCm
+7.2.4) through (ff); not run on a card, no device test, nothing
+measured.** `S`, `T` and `V` at d1 are legal on `Engine.RYS`
+(`spec.GRADIENT_OFF_NATIVE`), keyed `overlap/d1/(la,lb)/b1/s.rys/literal`,
+`kinetic/.../t.rys/...`, `nuclear/.../v.rys/...`, and built by
+`kernel_rys_grad.build_rys_grad_kernel` (`rgs_{la}{lb}`, `rgt_`, `rgv_`,
+shells through f): the contractions `gs_` / `gt_` / `gv_` write, `G[X, k]
++= SUM_mn M_mn dO_mn/dR_{X,k}`, `V`'s Hellmann-Feynman rows included.
+
+Each is a DROP-IN for its HGP twin (`hgs_`, `hgt_`, `ghv_`, above): the
+same parameter block, staging (`host.pair_records`), launch and `G`. The
+twins fold the derivative rule's exponents into weighted contracted tables
+of the boundary `(e|0)` and run one HRR per table; each module now exposes
+that skeleton as `assemble(la, lb, record=...)`, its own `record` the
+per-primitive-pair HGP VRR (`hgp_record`; every HGP text byte-identical).
+The Rys kernels pass `one_electron/kernel_rys.py`'s factorisation in its
+place (`one_electron.md`, "The Rys route"):
+
+- `S`, `T`: the nodeless 1D overlap recurrence per axis, `I(i + 1) = PA
+  I(i) + i/(2 zeta) I(i - 1)`, each boundary element of the tables' union
+  formed once as `u I_x I_y I_z` and added into every table that reads it
+  times its weight (`hgs_`'s 1, `2 alpha`, `2 beta` to `la + lb + 1`;
+  `hgt_`'s six `(2 alpha)^p beta^n` to `la + lb + 3`). Exact, no node.
+- `V`: inside `ghv_`'s nucleus loop, per record the `N = (la + lb + 1) // 2
+  + 1` point Rys rule at `T = zeta |P - C|^2` (`ir.Rys`, `fj_rys<N>`) and
+  `rys.recurrence.root_loop`'s bra recurrence at the point-charge limit
+  (`WP = C - P`, `q/(p + q) = 1`, weight scale `-Z_C w0`), into one value
+  per element, then into the three tables times their weights. The raised
+  boundary reads one degree more than `rv_`'s, so one node more at even
+  `la + lb` (`N` points are exact for `x^m`, `m <= 2N - 1`).
+
+| What | Against | Where | Worst |
+|---|---|---|---|
+| interpreted per class (`test_kernel_rys_grad.py`) | `gradient.host`, `M` non-symmetric, `test_kernel_g1e.py`'s split-centre scale | every ordered class (ss)–(ff) on HF/cc-pVTZ, each target (L + 1 > 4 `slow`) | 41.4 eps (`T`, (sd)), `S` 16.9, `V` 4.2; gate 64 eps, the HGP twins' |
+| interpreted per class | the HGP twin, interpreted | the same | 17.4 eps (`T`), 8.4 (`S`), 6.1 (`V`) |
+| interpreted, whole | PySCF (test_rhf_gradient.py's witness: `overlap` with `W`, `kinetic`, `potential`) | H₂O/STO-3G, 6-31G, `h2o_sto3g_d_grad` | `S` 1.9e-16, `T` 2.5e-15, `V` 7.8e-14 absolute; gate `1e-10` |
+| interpreted, `V` | the host | test_kernel_hgp.py's synthetic s, p basis with a bare fourth nucleus | 9.1e-16 of `max\|G\|` |
+| compile (`test_emit_rys_grad.py`) | #92's filter | nvcc `sm_86`, hipcc `gfx1200`, every unit (ss)–(ff) alone | passed, 30 of 30 under each, no warning in generated text (2026-12-23, a device-less cloud container); `sm_86` stack at (ff): `rgs_33` 5,152 B, `rgt_33` 11,288 B, `rgv_33` 6,192 B (the twins' 5,144 / 11,320 / 6,104), `gfx1200` scratch 3,736 / 7,364 / 4,836 B -- readings, not measured rows |
+
+The IR outside the record loop equals the twin's once the notes are set
+aside (`test_a_drop_in_for_the_hgp_twin`). Ladder `python -m
+felizjueves.emit --rys-grad-l [LMAX]` (1 bare, 0..3), class-major, never
+in the bare default nor in `KERNEL_GEN_CMD`; goldens
+`test/golden/{cuda,hip}/{rgs,rgt,rgv}_{00,01,11}`, the rest through (ff)
+pinned in `test/golden/rys_grad_digests.json`. No card program runs them
+and none is in `gradient.rhf`'s runners; registry `rys`/`s`, `t`, `v`/d1,
+L 0..6, compile only, cost modelled.
 
 ## The three-center gradient on HGP (`gradient/kernel_hgeri3.py`)
 

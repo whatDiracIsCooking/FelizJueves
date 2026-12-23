@@ -3883,6 +3883,62 @@ def test_the_ghv_builder_reaches_neither_its_witnesses_nor_mmd() -> None:
         assert not hit, f"kernel_ghv reaches {hit}"
 
 
+# The one-electron gradients on the Rys engine (`gradient.kernel_rys_grad`,
+# `S`, `T` and `V` at d1 on `Engine.RYS`): `kernel_rys`'s Rys factorisation
+# per primitive pair (its 1D tables, `rys.roots`' rule, `rys.recurrence`'s
+# root loop) filling the HGP twins' skeletons (`kernel_hgs` / `kernel_hgt` /
+# `kernel_ghv`'s `assemble`). Checked in the interpreter against
+# `gradient.host`, the HGP twins and PySCF, so neither `ao`, the host
+# references, the interpreter, a backend, a card nor `reference/` may be its
+# ancestor. The generator CLI composes it (`--rys-grad-l`).
+RULES |= {
+    "rys_grad_builder": _rule(
+        "kernel_rys_grad.py: the Rys one-electron gradient kernels -- key -> "
+        "IR, the Rys factorisation per primitive pair into the HGP twins' "
+        "weighted contracted tables, HRRs and scatter",
+        ("spec", "=ir", "hgp.vrr", "rys", "=one_electron.kernel_hgp",
+         "=one_electron.kernel_rys", "=gradient.kernel_hgs",
+         "=gradient.kernel_hgt", "=gradient.kernel_ghv"),
+        ao=_GRAD_WITNESS, **{"gradient.host": _GRAD_WITNESS},
+        **{m: "the one-electron host references are the witnesses"
+           for m in _ONE_E_HOST},
+        plan="the plan layer is MMD machinery keyed on a [JEngine] row a Rys "
+             "class does not have",
+        reference=_GROUND_TRUTH, **_NO_MACHINE),
+}
+RULE_OF["gradient.kernel_rys_grad"] = "rys_grad_builder"
+EDGES["gradient.kernel_rys_grad"] = frozenset(
+    ("gradient.kernel_ghv", "gradient.kernel_hgs", "gradient.kernel_hgt",
+     "hgp.vrr", "ir", "one_electron.kernel_hgp", "one_electron.kernel_rys",
+     "rys.recurrence", "rys.roots", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys one-electron "
+                       "gradient ladder through `kernel_rys_grad`",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_rys_grad",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_rys_grad",))
+
+
+def test_the_rys_grad_builder_reaches_neither_its_witnesses_nor_a_machine(
+) -> None:
+    graph = _graph()
+    seen: set[str] = set()
+    todo = ["gradient.kernel_rys_grad"]
+    while todo:
+        for e in graph.get(todo.pop(), set()):
+            if e not in seen:
+                seen.add(e)
+                todo.append(e)
+    assert {"rys.roots", "rys.recurrence", "gradient.kernel_hgs",
+            "gradient.kernel_ghv", "one_electron.kernel_rys"} <= seen
+    # not `plan`: `kernel_hgs` reaches it through `kernel_g1e`'s weights
+    for banned in (_REF, "ao", *_LEFT_AO, "ir.interp", "emit",
+                   "performance.device", "eri", "gradient.host"):
+        hit = sorted(e for e in seen if _under(e, banned))
+        assert not hit, f"kernel_rys_grad reaches {hit}"
+
+
 # The fused Fock gradient on HGP (`gradient.kernel_gf`, `Target.F` at d1):
 # `kernel_f`'s record, cap and orbit group and the HGP recurrences, checked
 # against `gradient.host` in the interpreter, so neither it nor `ao` nor

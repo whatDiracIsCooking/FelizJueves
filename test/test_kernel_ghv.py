@@ -147,9 +147,14 @@ def test_the_refusals() -> None:
     with pytest.raises(ValueError, match="not a d1 v.hgp key"):
         kg.build_ghv_kernel(Spec(Operator.NUCLEAR, 0, (0, 0), Target.V,
                                  engine=Engine.HGP))
+    # V at d1 on Rys is a key (gradient.kernel_rys_grad's), not this
+    # builder's; the dipole there is refused
+    with pytest.raises(ValueError, match="not a d1 v.hgp key"):
+        kg.build_ghv_kernel(Spec(Operator.NUCLEAR, 1, (0, 0), Target.V,
+                                 engine=Engine.RYS))
     with pytest.raises(ValueError, match="derivative order 1 on target "
-                                         "v.rys"):
-        Spec(Operator.NUCLEAR, 1, (0, 0), Target.V, engine=Engine.RYS)
+                                         "dipole.rys"):
+        Spec(Operator.DIPOLE, 1, (1, 0), Target.DIPOLE, engine=Engine.RYS)
     with pytest.raises(ValueError, match="positive int"):
         kg.launch_shape(0)
 

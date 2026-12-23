@@ -70,6 +70,10 @@ CASES = [
     # The quadrupole gradient on HGP (kernel_hgquad): interpreted and
     # compiled by nvcc and hipcc through (ff); no device test.
     *ladder("hgp", "quadrupole", 1, compile=range(7)),
+    # S, T and V at d1 on Rys (kernel_rys_grad): interpreted through (ff);
+    # their compile cases are written, no card, no device test.
+    *(case for q in ("s", "t", "v") for case in ladder(
+        "rys", q, 1, compile=range(7))),
 ]
 
 # The uncontracted (mn|P) kernel's card ladder (#692): one program per aux l,
@@ -136,6 +140,8 @@ TESTS = {
     "test/test_emit_grad_mu.py::test_X_compiles_the_unit":
         Classes("mmd", "dipole", 1),
     "test/test_emit_hgs.py::test_X_compiles_the_unit": Classes("hgp", "s", 1),
+    "test/test_emit_rys_grad.py::test_X_compiles_the_unit":
+        Classes("rys", "s", 1),
     "test/test_emit_hgmu.py::test_X_compiles_the_unit":
         Classes("hgp", "dipole", 1),
     "test/test_emit_hgquad.py::test_X_compiles_the_unit":
