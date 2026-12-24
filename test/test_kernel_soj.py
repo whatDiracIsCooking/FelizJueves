@@ -243,7 +243,8 @@ def test_another_key_is_refused() -> None:
 
 
 def test_the_other_engines_are_still_refused() -> None:
-    for e in (Engine.HGP, Engine.RYS):
+    # HGP is built since #822 (test_kernel_hsoj.py)
+    for e in (Engine.RYS,):
         with pytest.raises(ValueError, match="declared, not built"):
             Spec(Operator.COULOMB, 0, (1, 0), Target.SOJ, engine=e)
 

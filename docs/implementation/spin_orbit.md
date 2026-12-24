@@ -7,9 +7,10 @@ refused until its kernel issue (#818..#826) lands. Landed: `soeri3_` on MMD
 nvcc- and hipcc-compiled through (dd|d), on no card, not measured
 ("`soeri3_`" below), and `soj_` on MMD (#819), the same through (dd)
 ("The Coulomb kernel `soj_`" below), `sok_` on MMD (#820), the same
-through (dd|dd) ("The exchange kernel `sok_`" below), and `soeri3_`'s HGP twin `hsoeri3_`
-(#821), the same as `soeri3_` ("`hsoeri3_`" below), and its Rys twin
-`rsoeri3_` (#824), the same ("`rsoeri3_`" below). Everything else:
+through (dd|dd) ("The exchange kernel `sok_`" below), `soeri3_`'s HGP twin `hsoeri3_`
+(#821), the same as `soeri3_` ("`hsoeri3_`" below), its Rys twin
+`rsoeri3_` (#824), the same ("`rsoeri3_`" below), and `soj_`'s HGP twin
+`hsoj_` (#822), the same through (dd|dd) ("`hsoj_`" below). Everything else:
 nothing generated, compiled, run on a
 card, measured or scored. No FreeBreakfast step consumes these yet: the
 emitters are built ahead of one.**
@@ -296,3 +297,62 @@ lane count a reassociation. Classes above `L + 2 = 4` are `slow`. Compiled
 (`gfx1200`) at six golden classes and (dd|dd). On no card; not measured.
 The interpreted output (`sok_launch` / `sok_matrix` there) is the
 comparison point for `hsok_` (#823) and `rsok_` (#826).
+
+## `hsoj_`: `J_k` on HGP (#822, `gradient/kernel_hsoj.py`)
+
+    build_hsoj_kernel((la, lb, lc, ld) | spec, ket=(lc, ld)) -> Kernel
+    hsoj_spec(la, lb) -> Spec     coulomb/d0/(la,lb)/b1/soj.hgp/literal
+
+`soj_`'s matrix on `kernel_hj`'s nest (one block per bra shell pair, one
+thread per contracted quartet, `|ab)` and its exponents staged in shared
+memory). The key is `SOJ`'s output pair; the HGP recurrence is unrolled per
+quartet, so a key has one unit per ket class, `hsoj_{la}{lb}{lc}{ld}`, the
+ket a builder argument (as `ERI_DENSE`'s layout is). `W_k` has no bra-ket
+symmetry and the gradients break the bra's within-pair one, so every
+ORDERED class is its own unit and every ordered quartet is visited once at
+weight 1 (`hj_`'s orbit weights do not carry over; `kernel_ghj`'s one
+class mode).
+
+THE ROUTE, two centre derivatives (the two electron-coordinate signs
+cancel): `W_k(ab|cd) = eps_kij d_A,i d_B,j (ab|cd)`, each by the Cartesian
+rule, so
+
+    d_A,i d_B,j (ab|cd) = 4 alpha beta (a+1_i, b+1_j|cd) - 2 alpha b_j (a+1_i, b-1_j|cd)
+                        - 2 beta a_i (a-1_i, b+1_j|cd)   + a_i b_j (a-1_i, b-1_j|cd)
+
+The exponent weights ride on the contraction (eq 28 is linear with
+geometry-only coefficients, `kernel_ghj`'s argument): one VRR at Boys order
+`L + 2` into four contractions `CAB` (`4 alpha beta`), `CA`, `CB`, `C`, and
+an HRR per shifted class after the nest, each cut (`hrr.sub_dag`) to the
+targets the curl reads (`i != j`, so never `(a+1_i, b+1_i)`), the VRR the
+closure of what those read. Each HRR's targets are contracted with the
+ket's density block first, `R(a', b') = SUM_cd D_cd H(a', b'|cd)`, then per
+bra element the six `X_ij`, `w_k = X_ij - X_ji`, and `J[k, oa + a, ob + b]
++= w_k` by `AtomicAdd` (no mirror: the `(n, m)` element is the ordered
+quartet with bra `(b, a)`). `J` zeroed by the caller; no screen (the ERI
+bound does not bound a doubly differentiated integral); no lever (slot
+`soj.hgp`, refused by default). `python -m felizjueves.emit --hsoj-l
+[LMAX]`, `LMAX <= HSOJ_L_MAX = 2` (1 bare: 16 units), never in the default
+nor KERNEL_GEN_CMD.
+
+What was checked (test/test_kernel_hsoj.py, test/test_emit_hsoj.py),
+2026-12-24, a device-less cloud container:
+
+- every ordered class through (dd|dd), 81, interpreted on a three-centre
+  s/p/d basis (on two centres every distribution sits on one axis and an
+  s-only class's `W_k` vanishes) against `host_so.so_quartet` over the
+  class's ordered quartets, at `F64_REL` of max|want|: at most 1.33e-14,
+  at (pp|pd); classes with `L + 2 > FAST_L_MAX` are `slow`;
+- whole `J_k`: the s, p pair against `so_j` (1.0e-15) and `J_k = -J_k^T`;
+  against the MMD twin `soj_` (interpreted, `Jp` the host's) at the
+  cross-engine bound 1e-12 of max (1.3e-15 on the pair, 2.9e-15 on the
+  three-centre basis); the witness against libcint's `J_k` (5.3e-15), all
+  `slow`;
+- goldens for (ss|ss) and the four one-p classes on both vendors;
+  every ordered class through (dd|dd) but (dd|dd) itself (80 units per
+  vendor) compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4
+  (`gfx1200`), no warning in the generated text. (dd|dd) is out of the
+  test's set (`UNCOMPILED`): its 5.7 MB unit took nvcc 1,021 s alone and
+  was killed for memory beside other compiles; it compiled clean once by
+  hand (nvcc) and through the test (hipcc, 400 s). No card, no device
+  test, nothing measured.

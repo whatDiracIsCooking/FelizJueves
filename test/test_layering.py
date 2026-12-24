@@ -6302,6 +6302,36 @@ def test_the_rys_spin_orbit_builder_reaches_neither_plan_nor_mmd() -> None:
     _rys_df_gradient_reach("gradient.kernel_rsoeri3")
 
 
+# ---------------------------------------------------------------------------
+# The spin-orbit Coulomb matrix on HGP (#822): `gradient.kernel_hsoj` (SOJ on
+# HGP at d0) on `kernel_hj`'s nest and `kernel_ghj`'s staging and
+# contraction names, one VRR into four weighted contractions and the four
+# shifted bra classes' HRRs (`hgp`), checked against `gradient.host_so` and
+# `kernel_soj` in the interpreter. The generator CLI writes the ladder
+# (`--hsoj-l`).
+# ---------------------------------------------------------------------------
+
+RULES["hsoj_builder"] = _rule(
+    "kernel_hsoj.py: the spin-orbit Coulomb matrix J_k on the HGP "
+    "recurrence -- key -> IR, `kernel_hj`'s nest, staging and quartet "
+    "scalars, `kernel_ghj`'s exponent staging, one VRR and the four shifted "
+    "bra classes' HRRs (`hgp`)",
+    ("spec", "=ir", "hgp", "eri.fock.kernel_f", "eri.hjk.kernel_hj",
+     "gradient.kernel_ghj"),
+    plan=RULES["hgp"].must_not["plan"],
+    ao=_SOJ_WITNESS, **{"gradient.host_so": _SOJ_WITNESS,
+                        "gradient.host": _SOJ_WITNESS},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_hsoj"] = "hsoj_builder"
+EDGES["gradient.kernel_hsoj"] = frozenset(
+    ("eri.fock.kernel_f", "eri.hjk.kernel_hj", "gradient.kernel_ghj",
+     "hgp.hrr", "hgp.recurrence", "hgp.vrr", "ir", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the HGP spin-orbit "
+                       "Coulomb matrix ladder through `kernel_hsoj`",
+                       RULES["driver"].may | {"gradient.kernel_hsoj"},
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_hsoj"}
+
 if __name__ == "__main__":
     import sys
 

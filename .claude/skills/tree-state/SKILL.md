@@ -51,7 +51,7 @@ the family, for the sampler's change weighting (`test/registry/sample.py`,
 | [one-electron-extra.md](references/one-electron-extra.md) | The dipole `MU` (milestone 19), the quadrupole, and `S`, `T`, `V`, dipole on the HGP and Rys engines. |
 | [gradients.md](references/gradients.md) | `derivative_order = 1`: `gs`, `gt`, `gv`, `gjab`, `gk`, the DF-J gradient terms, the host-staged DF-K weights and DF two-electron gradient, and their low-stack forms. |
 | [hessians.md](references/hessians.md) | `derivative_order = 2`: `hjab` / `hdq`, the one-electron `d2s` / `d2t` / `d2v`, `hkx`, `d2metric`, `d2eri3`. |
-| [spin-orbit.md](references/spin-orbit.md) | The two-electron spin-orbit integrals (milestone 22): `SOJ`, `SOK`, `SOERI3` declared and refused on every engine, the host reference `gradient.host_so` and its libcint witness (#817); `soj_` on MMD built, interpreted through (dd) and compiled, no card (#819). |
+| [spin-orbit.md](references/spin-orbit.md) | The two-electron spin-orbit integrals (milestone 22): `SOJ`, `SOK`, `SOERI3` declared and refused on every engine, the host reference `gradient.host_so` and its libcint witness (#817); `soj_` on MMD built, interpreted through (dd) and compiled, no card (#819); `hsoj_` on HGP the same through (dd|dd) (#822). |
 | [rys-and-boys.md](references/rys-and-boys.md) | The fused `F` and split `J` and `K` on Rys quadrature, and the device Boys `fj_boys<M>` (#301) with its stale-pin consequence. |
 
 ## The tree, directory by directory
