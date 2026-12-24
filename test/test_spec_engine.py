@@ -63,7 +63,9 @@ LEGAL_OFF_NATIVE = {(Target.J, Engine.HGP), (Target.K, Engine.HGP),
                     # gradient/kernel_hsoeri3.py: W_k(mn|P) by HGP (#821)
                     (Target.SOERI3, Engine.HGP),
                     # gradient/kernel_rsoeri3.py: W_k(mn|P) by Rys (#824)
-                    (Target.SOERI3, Engine.RYS)}
+                    (Target.SOERI3, Engine.RYS),
+                    # gradient/kernel_hsoj.py: the spin-orbit J_k by HGP
+                    (Target.SOJ, Engine.HGP)}
 
 # #817: the spin-orbit targets are declared and refused on every engine
 # (test_spec_spin_orbit.py), so none is constructible yet.

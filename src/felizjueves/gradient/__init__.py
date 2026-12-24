@@ -49,6 +49,8 @@ generated kernels
     host_xsxeri.py     its host, defined from the packed square
     kernel_soj.py      Target.SOJ at d0 (#819): soj_{la}{lb}, the
                        spin-orbit Coulomb matrix J_k (host_so its host)
+    kernel_hsoj.py     Target.SOJ on Engine.HGP at d0 (#822):
+                       hsoj_{la}{lb}{lc}{ld}, J_k on kernel_hj's nest
     kernel_hgmetric.py Target.METRIC at d1 on the HGP engine:
                      hgmetric_{lP}{lQ}, the Cartesian rule on the HGP VRR
     kernel_rgmetric.py Target.METRIC at d1 on the Rys engine:

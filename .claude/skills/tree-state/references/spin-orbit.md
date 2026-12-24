@@ -7,7 +7,7 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   `K_k(mn) = SUM_ls D_ls W_k(ml|sn)`), `Target.SOERI3` (triple `(la, lb,
   lP)`, `W_k(mn|P)`), operator `COULOMB`, order 0. **Declared and refused on
   every engine** (`spec.SPIN_ORBIT_ISSUES`): `soeri3_` #818, `soj_` #819
-  (lifted, below), `sok_` #820 on MMD; `hsoeri3_` #821, `hsoj_` #822,
+  (lifted, below), `sok_` #820 on MMD; `hsoeri3_` #821, `hsoj_` #822 (lifted, below),
   `hsok_` #823 on HGP; `rsoeri3_` #824, `rsoj_` #825, `rsok_` #826 on Rys.
   Each kernel issue deletes its entry; until then no key of that pair
   exists. Every pre-existing key and kernel text is byte-identical.
@@ -103,6 +103,30 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   `--sok-l` ladder 0..2. **On no card**, not measured. Its interpreted
   output (`sok_launch` / `sok_matrix` in the test) is what `hsok_` (#823)
   and `rsok_` (#826) compare against.
-- **Everything else (`hsoj_`, `hsok_`, `rsoj_`, `rsok_`):** nothing
+- **`hsoj_` (#822), `J_k` on HGP (`gradient/kernel_hsoj.py`, `--hsoj-l`):**
+  `soj_`'s matrix on `kernel_hj`'s nest, `J[k,m,n] += SUM_cd D_cd eps_kij
+  d_A,i d_B,j (mn|cd)`, the four shifted classes `(a+-1, b+-1|cd)` as HRRs
+  on one VRR (Boys order `L + 2`) into four weighted contractions (`4 alpha
+  beta`, `2 alpha`, `2 beta`, plain), each HRR cut to the targets the curl
+  reads. Key `coulomb/d0/(la,lb)/b1/soj.hgp/literal` (the bra pair), one
+  unit per ORDERED class `hsoj_{la}{lb}{lc}{ld}` (the ket the builder's
+  argument); every ordered quartet once, weight 1, no mirror, no screen, no
+  lever (`levers` slot `soj.hgp`). Refusal lifted (HGP only, order 0).
+  **Interpreted** every ordered class through (dd|dd) (81) on a three-centre
+  s/p/d basis against `host_so.so_quartet` over the class's ordered quartets
+  at `F64_REL` of max|want| (measured <= 1.33e-14, (pp|pd)); whole `J_k`
+  against `so_j` (s, p pair, 1.0e-15), against the MMD twin `soj_` at the
+  cross-engine 1e-12 (1.3e-15 on the pair, 2.9e-15 on the three-centre
+  basis, `slow`) and the witness against libcint (5.3e-15, `slow`),
+  2026-12-24 (`test_kernel_hsoj.py`). **nvcc- (13.0, `sm_86`) and
+  hipcc-compiled (7.2.4, `gfx1200`)** every ordered class through (dd|dd)
+  but (dd|dd) itself, 80 + 80 units, no warning in generated text;
+  (dd|dd) is left out of the test (nvcc 1,021 s alone, killed for memory
+  beside other compiles on a 4-core container; compiled once by hand by
+  nvcc and by hipcc, 400 s, both clean) (`test_emit_hsoj.py`,
+  goldens (ss|ss) and the four one-p classes). **No card, no device test,
+  not measured.** `HSOJ_L_MAX = 2`: f is unvalidated, not refused for a
+  reason.
+- **Everything else (`hsok_`, `rsoj_`, `rsok_`):** nothing
   generated, compiled, on a card or measured. No FreeBreakfast step consumes
   these yet.

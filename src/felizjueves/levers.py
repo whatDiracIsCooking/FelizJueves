@@ -89,8 +89,8 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
 # `eri.density_fit.kernel_reri3`; and the octopole on HGP and Rys, last so
 # no earlier slot moves; and the HGP three-center spin-orbit tensor of
 # `gradient.kernel_hsoeri3` (#821), after them; and the Rys spin-orbit
-# three-center of `gradient.kernel_rsoeri3` (#824); a test pins this
-# to `spec`).
+# three-center of `gradient.kernel_rsoeri3` (#824); and the spin-orbit
+# J_k on HGP (#822); a test pins this to `spec`).
 ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "dipole.hgp", "quadrupole.hgp",
                                  "metric.hgp", "eri3.hgp",
@@ -99,7 +99,8 @@ ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "metric.rys",
                                  "eri3.rys", "octopole.hgp", "octopole.rys",
                                  "soeri3.hgp",
-                                 "soeri3.rys")  # rsoeri3_ (#824)
+                                 "soeri3.rys",  # rsoeri3_ (#824)
+                                 "soj.hgp")  # hsoj_ (#822)
 
 # Every slot a legality table covers: each target's native slot, then the
 # engine slots.
@@ -218,6 +219,11 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "surface exists yet, and a lever on one is a follow-up of its "
         "kernel issue"
     ) for slot in ("soj", "sok", "soeri3")},
+    "soj.hgp": (
+        "the HGP spin-orbit Coulomb kernel (gradient.kernel_hsoj, #822) has "
+        "no option surface: kernel_hj's nest, one unit per ordered class, "
+        "one batch, and a lever on it is a follow-up nobody has declared"
+    ),
     "j.hgp": (
         "no kernel-body lever is admitted on an HGP Target.J unless its "
         "entry says so: the MMD J levers act on the [p|q] tower and the F "
