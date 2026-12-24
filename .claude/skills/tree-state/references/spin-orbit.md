@@ -88,6 +88,21 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   classes through (dd|d), no warning (`test_emit_rsoeri3.py`, device-less
   cloud container, 2026-12-24). **On no card; not measured.** Registry
   `test/registry/spin_orbit.py`.
-- **Everything else (`sok_`, `hsoj_`, `hsok_`, `rsoj_`, `rsok_`):** nothing
+- **`sok_` (#820, `Target.SOK` on MMD, refusal lifted):**
+  `gradient/kernel_sok.py`, `sok_{la}{lc}_{lb}{ld}`, `K_k(ab) = SUM_cd D_cd
+  W_k(ac|db)` into `X[3, n_ao, n_ao]` -- `kernel_kx`'s rolled form with the
+  curl `S_mn - S_nm` of the bra record's two functions on compact tables
+  `(la + 1, lc + 1)`, K's plan two bra orders up (`k_class_spec(la + 1, lc +
+  1, lb, ld)`). **Interpreted** every K class through (dd|dd) against
+  `host_so.so_quartet` (`test_kernel_sok.py`, bar `F64_REL` of a
+  `|.|`-term round-off scale, measured <= 1.2 eps of it; classes above
+  L + 2 = 4 `slow`), libcint's 36 witness quartets contracted with its
+  density, and the whole `K_k` of a two-atom s, p basis against
+  `host_so.so_k` (`slow`). **Compiled** by nvcc 13.0 (`sm_86`) and
+  hipcc 7.2.4 (`gfx1200`) at six goldens and (dd|dd) (`test_emit_sok.py`),
+  `--sok-l` ladder 0..2. **On no card**, not measured. Its interpreted
+  output (`sok_launch` / `sok_matrix` in the test) is what `hsok_` (#823)
+  and `rsok_` (#826) compare against.
+- **Everything else (`hsoj_`, `hsok_`, `rsoj_`, `rsok_`):** nothing
   generated, compiled, on a card or measured. No FreeBreakfast step consumes
   these yet.
