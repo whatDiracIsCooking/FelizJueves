@@ -390,6 +390,12 @@ for CUDA, `.hip` for HIP):
   `gradient.host_so` and `soeri3_` through (dd|d)); above it is a 2. It
   ADDS units, NEVER in the no-flag default nor in KERNEL_GEN_CMD. Every
   name starts `hsoeri3_`, which no other ladder's prefix is.
+- its Rys twin, `--rys-so-eri3-l [LMAX]` (#824): `rsoeri3_{la}{lb}{lP}`
+  (`gradient.kernel_rsoeri3`, the same tensor, parameters and staging, the
+  two gradients on the Rys 2D integrals) over the same classes (1 bare: 6
+  units; 0..`RYS_SO_ERI3_L_MAX` = 2, interpreted against `gradient.host_so`
+  and `soeri3_` through (dd|d)); above it is a 2. It ADDS units, NEVER in
+  the no-flag default nor in KERNEL_GEN_CMD. Every name starts `rsoeri3_`.
 
 - the Coulomb-Hessian ladder, `--hess-l [LMAX]` (`felizjueves.hessian`):
   for every pair class `(la, lb)`, `la <= lb <= LMAX` (1 when the flag is
@@ -991,6 +997,7 @@ from felizjueves.gradient.kernel_rgmetric import (
     RYS_GRAD_METRIC_L_MAX,
     build_rgmetric_kernel,
 )
+from felizjueves.gradient.kernel_rsoeri3 import build_rsoeri3_kernel
 from felizjueves.gradient.kernel_rys_grad import TARGETS as RYS_GRAD_TARGETS
 from felizjueves.gradient.kernel_rys_grad import build_rys_grad_kernel
 from felizjueves.gradient.kernel_soeri3 import build_soeri3_kernel
@@ -1980,11 +1987,34 @@ def hgp_so_eri3_classes(lmax: int) -> list[tuple[int, int, int]]:
     return [(a, b, p) for a in r for b in r for p in r if a <= b]
 
 
+DEFAULT_RYS_SO_ERI3_L = 1  # `--rys-so-eri3-l` given bare: every l <= 1
+RYS_SO_ERI3_L_MAX = 2  # interpreted against host_so and soeri3_ (#824)
+
+
+def rys_so_eri3_classes(lmax: int) -> list[tuple[int, int, int]]:
+    """The Rys spin-orbit three-center classes `(la, lb, lP)`, `la <= lb <=
+    lmax`, `lP <= lmax`, over `0..RYS_SO_ERI3_L_MAX` (#824)."""
+    if type(lmax) is not int or not 0 <= lmax <= RYS_SO_ERI3_L_MAX:
+        raise ValueError(f"--rys-so-eri3-l {lmax!r} is outside "
+                         f"0..{RYS_SO_ERI3_L_MAX}")
+    r = range(lmax + 1)
+    return [(a, b, p) for a in r for b in r for p in r if a <= b]
+
+
 def generate_hgp_so_eri3(backend: str, arch: Arch, out: Path,
                          lmax: int) -> list[Path]:
     """Emit `hsoeri3_` per spin-orbit three-center class through `lmax`
     into `out`; return the paths."""
     kernels = [build_hsoeri3_kernel(c) for c in hgp_so_eri3_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+def generate_rys_so_eri3(backend: str, arch: Arch, out: Path,
+                         lmax: int) -> list[Path]:
+    """Emit `rsoeri3_` per spin-orbit three-center class through `lmax`
+    into `out`; return the paths."""
+    kernels = [build_rsoeri3_kernel(c) for c in rys_so_eri3_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -3074,6 +3104,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--hgp-so-eri3-l", dest="hgp_so_eri3_l", type=int,
                     nargs="?", const=DEFAULT_HGP_SO_ERI3_L, default=None,
                     metavar="LMAX")
+    ap.add_argument("--rys-so-eri3-l", dest="rys_so_eri3_l", type=int,
+                    nargs="?", const=DEFAULT_RYS_SO_ERI3_L, default=None,
+                    metavar="LMAX")
     ap.add_argument("--grad-k-l", dest="grad_k_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_K_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-k-sph-l", dest="grad_k_sph_l", type=int,
@@ -3554,6 +3587,12 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"0..{HGP_SO_ERI3_L_MAX}: the HGP spin-orbit three-center "
               "kernels are validated through d only", file=sys.stderr)
         return 2
+    if (args.rys_so_eri3_l is not None
+            and not 0 <= args.rys_so_eri3_l <= RYS_SO_ERI3_L_MAX):
+        print(f"emit: --rys-so-eri3-l {args.rys_so_eri3_l} is outside "
+              f"0..{RYS_SO_ERI3_L_MAX}: the Rys spin-orbit three-center "
+              "kernels are validated through d only", file=sys.stderr)
+        return 2
     if args.grad_dfx_aux_l is not None and args.grad_dfx_l is None:
         print("emit: --grad-dfx-aux-l needs --grad-dfx-l (the orbital "
               "limit)", file=sys.stderr)
@@ -3862,6 +3901,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.hgp_so_eri3_l is not None:  # beside the J chain, never default
         written += generate_hgp_so_eri3(args.backend, arch, args.out,
                                         args.hgp_so_eri3_l)
+    if args.rys_so_eri3_l is not None:  # beside the J chain, never default
+        written += generate_rys_so_eri3(args.backend, arch, args.out,
+                                        args.rys_so_eri3_l)
     if args.hess_l is not None:  # beside the J chain, never by default
         written += generate_hess(args.backend, arch, args.out, args.hess_l)
     if args.jx_l is not None:  # beside the J chain, never by default
