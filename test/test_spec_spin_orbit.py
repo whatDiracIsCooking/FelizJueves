@@ -36,12 +36,17 @@ def test_the_three_targets_one_per_shape() -> None:
     assert {"soj", "sok", "soeri3"} <= set(levers.TARGET_SLOTS)
 
 
+# The (target, engine) pairs whose kernel has landed and lifted its refusal.
+BUILT = {(Target.SOERI3, Engine.MMD): 818}
+
+
 def test_every_target_and_engine_has_its_kernel_issue() -> None:
-    # nine kernels, #818..#826: MMD, then HGP, then Rys, each eri3, j, k
+    # nine kernels, #818..#826: MMD, then HGP, then Rys, each eri3, j, k;
+    # a landed one's entry is gone (BUILT)
     assert set(SPIN_ORBIT_ISSUES) == {(t, e) for t in SPIN_ORBIT_TARGETS
-                                      for e in Engine}
-    assert sorted(n for n, _ in SPIN_ORBIT_ISSUES.values()) == list(
-        range(818, 827))
+                                      for e in Engine} - set(BUILT)
+    assert sorted([*(n for n, _ in SPIN_ORBIT_ISSUES.values()),
+                   *BUILT.values()]) == list(range(818, 827))
     pre = {Engine.MMD: "", Engine.HGP: "h", Engine.RYS: "r"}
     for (t, e), (_, prefix) in SPIN_ORBIT_ISSUES.items():
         assert prefix == f"{pre[e]}{t.value}_"
@@ -60,7 +65,8 @@ def test_every_refusal_names_its_kernel_issue(te) -> None:
     assert "gradient.host_so" in msg
 
 
-@pytest.mark.parametrize("t", sorted(SPIN_ORBIT_TARGETS))
+@pytest.mark.parametrize("t", sorted(t for t in SPIN_ORBIT_TARGETS
+                                     if (t, Engine.MMD) not in BUILT))
 def test_the_native_engine_is_refused_too(t) -> None:
     # engine=None resolves to MMD, and MMD is refused like the others
     with pytest.raises(ValueError, match=r"declared, not built: .* #8[12]\d"):
