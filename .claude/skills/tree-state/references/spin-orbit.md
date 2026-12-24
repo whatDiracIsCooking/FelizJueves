@@ -8,7 +8,8 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   lP)`, `W_k(mn|P)`), operator `COULOMB`, order 0. **Declared and refused on
   every engine** (`spec.SPIN_ORBIT_ISSUES`): `soeri3_` #818, `soj_` #819
   (lifted, below), `sok_` #820 on MMD; `hsoeri3_` #821, `hsoj_` #822 (lifted, below),
-  `hsok_` #823 on HGP; `rsoeri3_` #824, `rsoj_` #825, `rsok_` #826 on Rys.
+  `hsok_` #823 on HGP; `rsoeri3_` #824, `rsoj_` #825, `rsok_` #826 on Rys
+  (`rsok_` lifted, below).
   Each kernel issue deletes its entry; until then no key of that pair
   exists. Every pre-existing key and kernel text is byte-identical.
 - **Host reference (#817):** `gradient/host_so.py` -- `so_quartet`, `so_eri`,
@@ -127,6 +128,29 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   goldens (ss|ss) and the four one-p classes). **No card, no device test,
   not measured.** `HSOJ_L_MAX = 2`: f is unvalidated, not refused for a
   reason.
-- **Everything else (`hsok_`, `rsoj_`, `rsok_`):** nothing
+- **`rsok_` (#826, `Target.SOK` on Rys, refusal lifted, `SOK` in
+  `spec._RYS_TARGETS`, levers slot `sok.rys` refused by default):**
+  `gradient/kernel_rsok.py`, `rsok_{la}{lc}_{lb}{ld}`, `sok_`'s matrix,
+  parameters, records and launch (a drop-in: one warp per bra record, the
+  kets over `threadIdx.y`, `X[3, n_ao, n_ao]` by `AtomicAdd`); per node
+  the Rys 2D integrals (`rys.recurrence`'s rule, VRR from `A` and `B`,
+  transfers onto `C` and `D`), the two gradients on two axes, `I_o (Da_i
+  Dc_j - Da_j Dc_i)`, the density contracted inside the root loop; the
+  rule `n_roots(L + 1)` (the curl cancels the `L + 2` term), so (dd|dd)
+  at N = 5. Fully unrolled, one form. **Interpreted** every K class
+  through (dd|dd) against `host_so.so_quartet` within 16 eps of `sok_`'s
+  `|.|`-term round-off scale at `L + 2 <= 4`, 64 eps above (the Rys
+  bars), and against `sok_` within 32 eps (measured at most 1.21 eps of
+  the scale against each, (pd|dp) and (dp|dp); 0.82 and 0.74 eps on the
+  fast classes), the `L + 1` rule against the `L + 2` one at even `L`
+  (<= 0.41 eps), libcint's 36 witness quartets at `F64_REL`, the whole `K_k` of the
+  s, p basis against `so_k` (`slow`) (`test_kernel_rsok.py`, 2026-12-24).
+  **Compiled** by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), all 81
+  classes through (dd|dd) (~0.46 MB the largest unit), no warning in
+  generated text (`test_emit_rsok.py`, device-less cloud container).
+  `--rsok-l` ladder 0..2, goldens at `sok_`'s six classes plus digests of
+  the other 75. **On no card; not measured.** Registry
+  `test/registry/spin_orbit.py`.
+- **Everything else (`hsok_`, `rsoj_`):** nothing
   generated, compiled, on a card or measured. No FreeBreakfast step consumes
   these yet.

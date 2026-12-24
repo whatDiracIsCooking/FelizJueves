@@ -491,6 +491,13 @@ for CUDA, `.hip` for HIP):
   ladders, as `--hess-kx-l` does, and is NEVER in the no-flag default nor
   in KERNEL_GEN_CMD. Every name starts `sok_`, so none collides with
   another ladder's.
+- its Rys twin's ladder, `--rsok-l [LMAX]` (`gradient.kernel_rsok`, #826):
+  the same K classes (1 bare: 16 units), `rsok_{la}{lc}_{lb}{ld}`, `K_k`
+  on Rys quadrature (`Target.SOK` on `Engine.RYS`; `sok_`'s parameters and
+  records, the two gradients on the 2D integrals). Accepted
+  0..`RSOK_L_MAX` = 2 (validated through (dd|dd), interpreted); above it
+  is a 2. It ADDS units beside the J ladders and is NEVER in the no-flag
+  default nor in KERNEL_GEN_CMD. Every name starts `rsok_`.
 
 - the one-electron Hessian ladder, `--hess-one-e-l [LMAX]`
   (`hessian.kernel_h1e`): for every pair class `(la, lb)`,
@@ -1019,6 +1026,7 @@ from felizjueves.gradient.kernel_rgmetric import (
     build_rgmetric_kernel,
 )
 from felizjueves.gradient.kernel_rsoeri3 import build_rsoeri3_kernel
+from felizjueves.gradient.kernel_rsok import build_rsok_kernel
 from felizjueves.gradient.kernel_rys_grad import TARGETS as RYS_GRAD_TARGETS
 from felizjueves.gradient.kernel_rys_grad import build_rys_grad_kernel
 from felizjueves.gradient.kernel_soeri3 import build_soeri3_kernel
@@ -1142,6 +1150,8 @@ DEFAULT_HESS_KX_L = 1  # `--hess-kx-l` bare: every s / p K class, 32 units
 HESS_KX_L_MAX = 3  # kernel_kx is validated through (ff|ff) interpreted
 DEFAULT_SOK_L = 1  # `--sok-l` bare: every s / p K class, 16 units
 SOK_L_MAX = 2  # kernel_sok is validated through (dd|dd) interpreted
+DEFAULT_RSOK_L = 1  # `--rsok-l` bare: every s / p K class, 16 units
+RSOK_L_MAX = 2  # kernel_rsok is validated through (dd|dd) interpreted (#826)
 DEFAULT_HESS_ONE_E_L = 2  # `--hess-one-e-l` bare: (ss) through (dd), 18 units
 HESS_ONE_E_L_MAX = 3  # kernel_h1e is validated through (ff) interpreted
 DEFAULT_HESS_MU_L = 2  # `--hess-mu-l` bare: (ss) through (dd), 12 units
@@ -2197,6 +2207,24 @@ def generate_sok(backend: str, arch: Arch, out: Path,
     return [_write(backend, arch, out, k) for k in kernels]
 
 
+def rsok_classes(lmax: int) -> list[tuple[int, int, int, int]]:
+    """`sok_classes`' K classes `(la, lc, lb, ld)` over `0..RSOK_L_MAX`
+    (#826)."""
+    if type(lmax) is not int or not 0 <= lmax <= RSOK_L_MAX:
+        raise ValueError(f"--rsok-l {lmax!r} is outside 0..{RSOK_L_MAX}")
+    r = range(lmax + 1)
+    return [(la, lc, lb, ld) for la in r for lc in r for lb in r for ld in r]
+
+
+def generate_rsok(backend: str, arch: Arch, out: Path,
+                  lmax: int) -> list[Path]:
+    """Emit `rsok_{la}{lc}_{lb}{ld}` for every K class through `lmax`
+    into `out`; return the paths."""
+    kernels = [build_rsok_kernel(c) for c in rsok_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
 # ---------------------------------------------------------------------------
 # The DF metric Hessian ladder (hessian.kernel_d2metric)
 # ---------------------------------------------------------------------------
@@ -2985,6 +3013,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.hess_k_sph_l is not None
             or args.hess_kx_l is not None
             or args.sok_l is not None
+            or args.rsok_l is not None
             or args.jx_l is not None
             or args.soj_l is not None
             or args.hsoj_l is not None
@@ -3025,6 +3054,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
               "--soj-l / --hsoj-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / --sok-l / "
+              "--rsok-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
@@ -3206,6 +3236,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_HESS_KX_L, default=None, metavar="LMAX")
     ap.add_argument("--sok-l", dest="sok_l", type=int, nargs="?",
                     const=DEFAULT_SOK_L, default=None, metavar="LMAX")
+    ap.add_argument("--rsok-l", dest="rsok_l", type=int, nargs="?",
+                    const=DEFAULT_RSOK_L, default=None, metavar="LMAX")
     ap.add_argument("--hess-one-e-l", dest="hess_one_e_l", type=int,
                     nargs="?", const=DEFAULT_HESS_ONE_E_L, default=None,
                     metavar="LMAX")
@@ -3340,6 +3372,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.hess_k_sph_l is not None
             or args.hess_kx_l is not None
             or args.sok_l is not None
+            or args.rsok_l is not None
             or args.jx_l is not None
             or args.soj_l is not None
             or args.hsoj_l is not None
@@ -3380,6 +3413,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
               "--soj-l / --hsoj-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / --sok-l / "
+              "--rsok-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
@@ -3428,6 +3462,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.hess_k_sph_l is not None
             or args.hess_kx_l is not None
             or args.sok_l is not None
+            or args.rsok_l is not None
             or args.jx_l is not None
             or args.soj_l is not None
             or args.hsoj_l is not None
@@ -3465,6 +3500,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
               "--soj-l / --hsoj-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / --sok-l / "
+              "--rsok-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
               "--ip-metric-l / "
               "--hess-eri3-l / --d3-eri3-l / --d4-eri3-l / "
@@ -3716,6 +3752,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"emit: --sok-l {args.sok_l} is outside 0..{SOK_L_MAX}: the "
               "spin-orbit exchange kernels are validated through (dd|dd) "
               "only", file=sys.stderr)
+        return 2
+    if args.rsok_l is not None and not 0 <= args.rsok_l <= RSOK_L_MAX:
+        print(f"emit: --rsok-l {args.rsok_l} is outside 0..{RSOK_L_MAX}: "
+              "the Rys spin-orbit exchange kernels are validated through "
+              "(dd|dd) only", file=sys.stderr)
         return 2
     if (args.hess_one_e_l is not None
             and not 0 <= args.hess_one_e_l <= HESS_ONE_E_L_MAX):
@@ -4005,6 +4046,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                                     args.hess_kx_l)
     if args.sok_l is not None:  # beside the J chain, never by default
         written += generate_sok(args.backend, arch, args.out, args.sok_l)
+    if args.rsok_l is not None:  # beside the J chain, never by default
+        written += generate_rsok(args.backend, arch, args.out, args.rsok_l)
     if args.hess_one_e_l is not None:  # beside the J chain, never by default
         written += generate_hess_one_e(args.backend, arch, args.out,
                                        args.hess_one_e_l)

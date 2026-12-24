@@ -90,7 +90,8 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
 # no earlier slot moves; and the HGP three-center spin-orbit tensor of
 # `gradient.kernel_hsoeri3` (#821), after them; and the Rys spin-orbit
 # three-center of `gradient.kernel_rsoeri3` (#824); and the spin-orbit
-# J_k on HGP (#822); a test pins this to `spec`).
+# J_k on HGP (#822); and the Rys spin-orbit exchange matrix of
+# `gradient.kernel_rsok` (#826); a test pins this to `spec`).
 ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "dipole.hgp", "quadrupole.hgp",
                                  "metric.hgp", "eri3.hgp",
@@ -100,7 +101,8 @@ ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "eri3.rys", "octopole.hgp", "octopole.rys",
                                  "soeri3.hgp",
                                  "soeri3.rys",  # rsoeri3_ (#824)
-                                 "soj.hgp")  # hsoj_ (#822)
+                                 "soj.hgp",  # hsoj_ (#822)
+                                 "sok.rys")  # rsok_ (#826)
 
 # Every slot a legality table covers: each target's native slot, then the
 # engine slots.
@@ -291,6 +293,12 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "(gradient.kernel_rsoeri3, #824) has no option surface: one thread "
         "per cell, the two gradients on the 2D integrals, one batch, and a "
         "lever on it is a follow-up nobody has declared"
+    ),
+    "sok.rys": (
+        "the Rys spin-orbit exchange matrix K_k (gradient.kernel_rsok, #826) "
+        "has no option surface: one warp per bra record, the two gradients "
+        "on the 2D integrals, one batch, and a lever on it is a follow-up "
+        "nobody has declared"
     ),
     "j.rys": (
         "no kernel-body lever is admitted on a Rys Target.J unless its entry "

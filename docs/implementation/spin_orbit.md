@@ -10,7 +10,9 @@ nvcc- and hipcc-compiled through (dd|d), on no card, not measured
 through (dd|dd) ("The exchange kernel `sok_`" below), `soeri3_`'s HGP twin `hsoeri3_`
 (#821), the same as `soeri3_` ("`hsoeri3_`" below), its Rys twin
 `rsoeri3_` (#824), the same ("`rsoeri3_`" below), and `soj_`'s HGP twin
-`hsoj_` (#822), the same through (dd|dd) ("`hsoj_`" below). Everything else:
+`hsoj_` (#822), the same through (dd|dd) ("`hsoj_`" below), and `sok_`'s
+Rys twin `rsok_` (#826), the same through (dd|dd) ("`rsok_`" below).
+Everything else:
 nothing generated, compiled, run on a
 card, measured or scored. No FreeBreakfast step consumes these yet: the
 emitters are built ahead of one.**
@@ -356,3 +358,50 @@ What was checked (test/test_kernel_hsoj.py, test/test_emit_hsoj.py),
   was killed for memory beside other compiles; it compiled clean once by
   hand (nvcc) and through the test (hipcc, 400 s). No card, no device
   test, nothing measured.
+
+## `rsok_`: `K_k` on Rys (#826, `gradient/kernel_rsok.py`)
+
+`sok_`'s matrix `K_k(ab) = SUM_cd D_cd W_k(ac|db)` with the SAME
+PARAMETERS IN THE SAME ORDER, the same records (`host_kx.kx_records`), the
+same launch (one warp per bra record, kets over `threadIdx.y`) and the same
+caller-zeroed `X[3, n_ao, n_ao]`: a caller swaps the builder and nothing
+else (as `rsoeri3_` is `soeri3_`'s). Keyed
+`coulomb/d0/(la,lc|lb,ld)/b1/sok.rys/literal` (`Target.SOK` joins
+`spec._RYS_TARGETS`; levers slot `sok.rys`, refused by default); emitted
+by `--rsok-l [LMAX]` (0..2, 16 units bare), `rsok_{la}{lc}_{lb}{ld}`.
+
+THE ROUTE: the split Rys `K`'s rule (`rys.recurrence.quartet_rule`, the
+nest `kernel_rk` runs) and, per node, the per-axis 2D integrals `I(a, c,
+b, d)`: the VRR from `A` and `B` (`C00 = PA + x WP`, `D00 = QB + x WQ`),
+the transfers `I(i, j+1, ..) = I(i+1, j, ..) + AC I(i, j, ..)` and `I(..,
+k, l+1) = I(.., k+1, l) + BD I(.., k, l)`; then `Da_d = a I(a-1) - 2 alpha
+I(a+1)` and `Dc_d = c I(c-1) - 2 gamma I(c+1)` on two different axes, and
+
+    y_k(a, b) += SUM_cd D_cd I_o (Da_i Dc_j - Da_j Dc_i),  (k, i, j) cyclic,
+
+the density contracted inside the root loop (`3 na nb` accumulators per
+ket record), `X[k, oa + a, ob + b] += y_k(a, b)` by `AtomicAdd` after it.
+`S = U_P U_Q (2/sqrt(pi)) theta`, `U_P = s_ac exp(zeta X_PA . X_PC)`,
+`U_Q = s_bd exp(eta X_QB . X_QD)`. The rule is `N = n_roots(L + 1)`, not
+`L + 2`: the top-degree part of `Da_i Dc_j` is `4 alpha gamma (r - A)_i (r
+- C)_j`, and `(r - A) x (r - C)` is linear in `r`, so the curl's
+integrand per node has degree `L + 1` (`kernel_rsoj`'s argument, #825);
+(dd|dd) needs N = 5 = `rys.roots.N_MAX` (`RSOK_L_MAX = 8`). Fully unrolled,
+one form; the builder reaches neither `plan/` nor the MMD engine
+(`test_layering.py`, rule `rsok_builder`). The issue's pair-distribution
+form is the same quantity; the per-function form is what the 2D integrals
+take directly.
+
+Checked (`test/test_kernel_rsok.py`, `test/test_emit_rsok.py`, 2026-12-24,
+a device-less cloud container): interpreted, every K class through (dd|dd)
+on `test_kernel_sok.py`'s two bases against `host_so.so_quartet` within 16
+eps of `sok_`'s `|.|`-term round-off scale at `L + 2 <= 4` and 64 eps
+above (the Rys suites' bars), and against `sok_` (interpreted on the same
+records) within 32 eps (measured at most 1.21 eps of the scale against
+each, at (pd|dp) and (dp|dp)); the `L + 1` rule against the `L + 2` one
+at even `L` within 16 eps (measured at most 0.41 eps); libcint's 36 witness quartets with the witness density at `F64_REL`;
+the whole `K_k` of the s, p basis against `so_k` (`slow`); the lane count
+a reassociation. All 81 classes through (dd|dd) compiled alone by nvcc
+13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) with no warning in generated
+text; the largest unit, (dd|dd), is ~0.46 MB. Goldens at `sok_`'s six
+classes, digests of the other 75. On no card; not measured.
