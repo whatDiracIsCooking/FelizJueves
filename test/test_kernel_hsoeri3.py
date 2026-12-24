@@ -220,11 +220,11 @@ def test_another_key_is_refused() -> None:
                                   Target.ERI3, engine=Engine.HGP))
 
 
-def test_the_refusal_is_lifted_on_hgp_and_rys_is_still_refused() -> None:
+def test_the_refusal_is_lifted_on_hgp() -> None:
+    # Rys's was lifted by #824 (test_kernel_rsoeri3.py)
     assert hsoeri3_spec(1, 2, 3).engine is Engine.HGP
-    with pytest.raises(ValueError, match="declared, not built"):
-        Spec(Operator.COULOMB, 0, (1, 2, 3), Target.SOERI3,
-             engine=Engine.RYS)
+    assert Spec(Operator.COULOMB, 0, (1, 2, 3), Target.SOERI3,
+                engine=Engine.RYS).engine is Engine.RYS
 
 
 def test_the_shifted_classes() -> None:

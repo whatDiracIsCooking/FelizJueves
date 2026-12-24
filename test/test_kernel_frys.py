@@ -100,10 +100,11 @@ def test_the_key_is_f_on_the_rys_engine() -> None:
     # the dipole, the quadrupole and the octopole in one_electron/kernel_rys.py
     # (test_kernel_rys_one_e); the DF metric in
     # eri/density_fit/kernel_rmetric.py (test_kernel_rmetric); ERI3 in
-    # eri/density_fit/kernel_reri3.py (test_kernel_reri3)
+    # eri/density_fit/kernel_reri3.py (test_kernel_reri3); SOERI3 in
+    # gradient/kernel_rsoeri3.py (test_kernel_rsoeri3, #824)
     if t not in (Target.F, Target.J, Target.K, Target.S, Target.T, Target.V,
                  Target.DIPOLE, Target.QUADRUPOLE, Target.OCTOPOLE,
-                 Target.METRIC, Target.ERI3)])
+                 Target.METRIC, Target.ERI3, Target.SOERI3)])
 def test_rys_is_refused_on_every_other_target(target) -> None:
     from felizjueves.spec import AM_LENGTH, OPERATOR_OF
     with pytest.raises(ValueError, match=f"engine rys on target {target}"):

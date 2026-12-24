@@ -7,7 +7,9 @@ refused until its kernel issue (#818..#826) lands. Landed: `soeri3_` on MMD
 nvcc- and hipcc-compiled through (dd|d), on no card, not measured
 ("`soeri3_`" below), and `soj_` on MMD (#819), the same through (dd)
 ("The Coulomb kernel `soj_`" below), and `soeri3_`'s HGP twin `hsoeri3_`
-(#821), the same as `soeri3_` ("`hsoeri3_`" below). Everything else: nothing generated, compiled, run on a
+(#821), the same as `soeri3_` ("`hsoeri3_`" below), and its Rys twin
+`rsoeri3_` (#824), the same ("`rsoeri3_`" below). Everything else:
+nothing generated, compiled, run on a
 card, measured or scored. No FreeBreakfast step consumes these yet: the
 emitters are built ahead of one.**
 
@@ -211,3 +213,43 @@ max|W|); the aux block over a strict subset of cells (16 eps), the row
 window (bitwise) and sub-cells (16 eps). All 18 classes through (dd|d)
 compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) with no
 warning in generated text. On no card; not measured. One form.
+## `rsoeri3_`: `W_k(mn|P)` on Rys (#824, `gradient/kernel_rsoeri3.py`)
+
+The Rys twin of `soeri3_`: the same `X`, the SAME PARAMETERS IN THE SAME
+ORDER, staging, row window, diagonal rule and `AtomicAdd`s, so a caller
+swaps the builder and nothing else. Keyed
+`coulomb/d0/(la,lb|lP)/b1/soeri3.rys/literal` (`Target.SOERI3` joins
+`spec._RYS_TARGETS`); emitted by `--rys-so-eri3-l [LMAX]` (0..2, 6 units
+bare).
+
+THE ROUTE: the gradients act on the Rys 2D integrals, per node, before the
+quadrature sum. Per axis `d`, `rys.recurrence`'s VRR `I_d(i, 0, k)` (from
+`A`, single-centre ket, `QC = 0`) and the 2D transfer `I(i, j + 1, k) =
+I(i + 1, j, k) + AB_d I(i, j, k)`; then `Da_d = i I(i - 1) - 2 alpha I(i +
+1)` (`d_d m`) and `Db_d = j I(j - 1) - 2 beta I(j + 1)` (`d_d n`), on two
+different axes, so
+
+    W_k += I_o (Da_i Db_j - Da_j Db_i),   (k, i, j) cyclic, o the third axis,
+
+the weight `S w_n` in `I_z`'s seed, `S = s_ab K_AB s_aux (2/sqrt(pi))
+theta`, `K_AB = exp(p X_PA . X_PB)`, `beta = zeta_ab - ea_bra`. The rule is
+raised for the two extra units: `N = (la + lb + lP + 2) // 2 + 1`, so
+`la + lb + lP <= 7` (`RSOERI3_L_MAX`) under `rys.roots.N_MAX = 5`. Fully
+unrolled: one accumulator per `(k, a, b, q)`, summed over the cell's
+records and nodes, one `AtomicAdd` per slot at the cell's end. The builder
+reaches neither `plan/` nor the MMD engine (`test_layering.py`, rule
+`rsoeri3_builder`).
+
+Checked (`test/test_kernel_rsoeri3.py`, `test/test_emit_rsoeri3.py`,
+2026-12-24, a device-less cloud container): interpreted, every class `la
+<= lb <= 2`, `lP <= 2`, against `host_so.so_eri3_block` within 16 eps of
+the class's max at `L = la + lb + lP + 2 <= 4` and 64 eps above
+(test_kernel_rgeri3.py's two Rys bars; measured at most 14.58 eps at L <=
+4, (pp|s), and 17.23 eps above, (dd|s)), and against the MMD twin
+`soeri3_` within 32 eps (the Rys suites' cross-engine bar; measured at most
+13.18 eps, (dd|p)); every class of the witness's system (through (dd|f), N
+= 5) against libcint's `int3c2e_pvxp1_cart` at `F64_REL` (measured 1.49e-14
+of max|W|); the aux block, the row window (bitwise) and sub-cells as
+`soeri3_`'s. All 18 classes through (dd|d) compiled alone by nvcc 13.0
+(`sm_86`) and hipcc 7.2.4 (`gfx1200`) with no warning in generated text.
+On no card; not measured. One form.

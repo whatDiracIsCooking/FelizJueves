@@ -6242,6 +6242,39 @@ RULES["driver"] = Rule(RULES["driver"].why + ", and the HGP spin-orbit "
                        RULES["driver"].must_not)
 EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
     ("gradient.kernel_hsoeri3",))
+# #824: the three-center spin-orbit tensor on Rys (`gradient.kernel_rsoeri3`),
+# `kernel_soeri3`'s parameters and contract by `rys.recurrence`'s rule and its
+# own 2D tables: like the Rys DF gradients it reaches neither the plan nor the
+# MMD engine, nor its witnesses (`gradient.host_so`, `kernel_soeri3`).
+# ---------------------------------------------------------------------------
+
+RULES["rsoeri3_builder"] = _rule(
+    "kernel_rsoeri3.py: the three-center spin-orbit tensor W_k(mn|P) on Rys "
+    "quadrature -- key -> IR, the two gradients on the 2D integrals of "
+    "`rys.recurrence`'s rule",
+    ("spec", "=ir", "hgp", "rys"),
+    plan=RULES["hgp"].must_not["plan"],
+    ao=_GRAD_WITNESS, **{"gradient.host_so": _GRAD_WITNESS,
+                         "gradient.host_df": _GRAD_WITNESS},
+    mmd="the other engine: the MMD twin `kernel_soeri3` is this builder's "
+        "cross-engine witness, not its ancestor",
+    **{"gradient.kernel_soeri3": "reaches `plan/`; a witness"},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_rsoeri3"] = "rsoeri3_builder"
+EDGES["gradient.kernel_rsoeri3"] = frozenset(
+    ("hgp.vrr", "ir", "rys.recurrence", "rys.roots", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys spin-orbit "
+                       "three-center ladder through `kernel_rsoeri3`",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_rsoeri3",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_rsoeri3",))
+
+
+def test_the_rys_spin_orbit_builder_reaches_neither_plan_nor_mmd() -> None:
+    _rys_df_gradient_reach("gradient.kernel_rsoeri3")
+
 
 if __name__ == "__main__":
     import sys
