@@ -6210,6 +6210,38 @@ RULES["driver"] = Rule(RULES["driver"].why + ", and the spin-orbit Coulomb "
                        RULES["driver"].may | {"gradient.kernel_soj"},
                        RULES["driver"].must_not)
 EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_soj"}
+# #821: the three-center spin-orbit tensor on HGP (`gradient.kernel_hsoeri3`),
+# `kernel_hgeri3`'s one-VRR-many-HRRs route on the four shifted bra classes:
+# `kernel_hgp`'s VRR pieces, `kernel_hgeri3`'s union VRR, `hgp`'s VRR and
+# HRR -- so, as `kernel_hgeri3`, it reaches neither the plan nor the MMD
+# engine. Its witnesses are `gradient.host_so` and `kernel_soeri3`.
+# ---------------------------------------------------------------------------
+
+RULES["hsoeri3_builder"] = _rule(
+    "kernel_hsoeri3.py: the three-center spin-orbit tensor W_k(mn|P) on the "
+    "HGP engine -- key -> IR, the four shifted classes (a +- 1, b +- 1|P) "
+    "by one VRR and their bra HRRs, `kernel_xeri3`'s parameters restated",
+    ("spec", "=ir", "hgp", "eri.density_fit.kernel_hgp",
+     "gradient.kernel_hgeri3"),
+    plan=RULES["hgp"].must_not["plan"],
+    mmd="the other engine: the MMD kernels are this builder's "
+        "cross-engine witnesses, not its ancestors",
+    ao=_GRAD_WITNESS, **{"gradient.host_so": _GRAD_WITNESS,
+                         "gradient.host_df": _GRAD_WITNESS},
+    **{"gradient.kernel_soeri3":
+       "the MMD twin reaches `plan/`; it is a witness, its notes restated"},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_hsoeri3"] = "hsoeri3_builder"
+EDGES["gradient.kernel_hsoeri3"] = frozenset(
+    ("eri.density_fit.kernel_hgp", "gradient.kernel_hgeri3", "hgp.hrr",
+     "hgp.recurrence", "hgp.vrr", "ir", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the HGP spin-orbit "
+                       "three-center ladder through `kernel_hsoeri3`",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_hsoeri3",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_hsoeri3",))
 
 if __name__ == "__main__":
     import sys

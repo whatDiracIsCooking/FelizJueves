@@ -59,7 +59,9 @@ LEGAL_OFF_NATIVE = {(Target.J, Engine.HGP), (Target.K, Engine.HGP),
                     # the octopole on both: kernel_hgp's hoct_, kernel_rys's
                     # roct_
                     (Target.OCTOPOLE, Engine.HGP),
-                    (Target.OCTOPOLE, Engine.RYS)}
+                    (Target.OCTOPOLE, Engine.RYS),
+                    # gradient/kernel_hsoeri3.py: W_k(mn|P) by HGP (#821)
+                    (Target.SOERI3, Engine.HGP)}
 
 # #817: the spin-orbit targets are declared and refused on every engine
 # (test_spec_spin_orbit.py), so none is constructible yet.

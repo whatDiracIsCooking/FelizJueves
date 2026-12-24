@@ -6,8 +6,9 @@ refused until its kernel issue (#818..#826) lands. Landed: `soeri3_` on MMD
 (#818), generated, interpreted against the host and libcint's witness,
 nvcc- and hipcc-compiled through (dd|d), on no card, not measured
 ("`soeri3_`" below), and `soj_` on MMD (#819), the same through (dd)
-("The Coulomb kernel `soj_`" below). Everything else: nothing generated,
-compiled, run on a card, measured or scored. No FreeBreakfast step consumes these yet: the
+("The Coulomb kernel `soj_`" below), and `soeri3_`'s HGP twin `hsoeri3_`
+(#821), the same as `soeri3_` ("`hsoeri3_`" below). Everything else: nothing generated, compiled, run on a
+card, measured or scored. No FreeBreakfast step consumes these yet: the
 emitters are built ahead of one.**
 
 ## The integral
@@ -174,3 +175,39 @@ What was checked (test/test_kernel_soj.py, test/test_emit_soj.py),
 - goldens for (ss)..(pp) on both vendors; all 9 classes through (dd)
   compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), no warning
   in the generated text. No card, no device test, nothing measured.
+## `hsoeri3_`: `W_k(mn|P)` on HGP (#821, `gradient/kernel_hsoeri3.py`)
+
+`soeri3_`'s output, row window, aux block, `AtomicAdd` scatter (sub-cells
+legal) and thread mapping, `kernel_xeri3`'s parameters (`soeri3_`'s plus
+`eb_ket`). Keyed `coulomb/d0/(la,lb|lP)/b1/soeri3.hgp/literal`; emitted
+by `--hgp-so-eri3-l [LMAX]` (0..2, 6 units bare).
+
+THE ROUTE, four shifted classes. In the built orientation `(x, y) = (max,
+min)` (`kernel_hgp.eri3_class`'s), with `d_i phi_x = x_i phi_{x-1_i} - 2
+xi phi_{x+1_i}`,
+
+    T(i, j) = (d_i X d_j Y|q) = 4 xi eta (x+1_i, y+1_j|q) - y_j 2 xi (x+1_i, y-1_j|q)
+            - x_i 2 eta (x-1_i, y+1_j|q) + x_i y_j (x-1_i, y-1_j|q)
+
+and `V_k = T(i, j) - T(j, i)` (cyclic `(k, i, j)`) is `W_k` of the built
+`(X, Y)` functions, stored at `[k, X, Y]` and negated at `[k, Y, X]`. One
+HGP VRR per primitive quartet over the union of the four classes'
+boundaries (`kernel_hgeri3._vrr`), each boundary value accumulated with
+its primitive weight (`4 xi eta`, `2 xi`, `2 eta`, 1), then each class's
+bra HRR on its contracted values, then the curl. Fully unrolled; no sign
+(HGP produces the integrals themselves).
+
+Checked (`test/test_kernel_hsoeri3.py`, `test/test_emit_hsoeri3.py`,
+2026-12-24, a device-less cloud container): interpreted, every class `la
+<= lb <= 2`, `lP <= 2` on test_kernel_geri3.py's bases against
+`host_so.so_eri3_block` at `F64_REL` of the class's max -- #817's suite's
+bar; measured at most 36.99 eps (at (sd|d)), so the MMD twin's 16 eps is
+NOT met: the shifted classes are each larger than the curl they cancel to
+and round in another order than the host's; against `soeri3_` within 32
+eps (`kernel_hgeri3`'s cross-engine `2 TOL`; measured at most 28.81 eps,
+(dd|d)); every class of the witness's system (through (dd|f)) against
+libcint's `int3c2e_pvxp1_cart` at `F64_REL` (measured 1.5e-14 of
+max|W|); the aux block over a strict subset of cells (16 eps), the row
+window (bitwise) and sub-cells (16 eps). All 18 classes through (dd|d)
+compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) with no
+warning in generated text. On no card; not measured. One form.

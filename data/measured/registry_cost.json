@@ -13,11 +13,11 @@
  },
  "counts": {
   "compile/cuda/measured": 95,
-  "compile/cuda/modelled": 688,
+  "compile/cuda/modelled": 695,
   "compile/hip/measured": 95,
-  "compile/hip/modelled": 688,
-  "gpu/cuda/modelled": 783,
-  "gpu/hip/modelled": 783
+  "compile/hip/modelled": 695,
+  "gpu/cuda/modelled": 790,
+  "gpu/hip/modelled": 790
  },
  "held_out": {
   "compile/cuda": {
@@ -6074,6 +6074,223 @@
     },
     "hip": {
      "s": 8.453,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 0,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 1.996,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 3.464,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 1.996,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 3.464,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 1,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 2.561,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 4.452,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 2.561,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 4.452,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 2,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 3.285,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 5.721,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 3.285,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 5.721,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 3,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 4.215,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 7.352,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 4.215,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 7.352,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 4,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 5.408,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 9.448,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 5.408,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 9.448,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 5,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 6.938,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 12.142,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 6.938,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 12.142,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "hgp",
+   "quantity": "soeri3",
+   "deriv": 0,
+   "L": 6,
+   "family": "spin-orbit",
+   "compile": {
+    "cuda": {
+     "s": 8.902,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    },
+    "hip": {
+     "s": 15.604,
+     "basis": "modelled",
+     "source": "fit:pooled"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 8.902,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 15.604,
      "basis": "modelled",
      "source": "compile"
     }

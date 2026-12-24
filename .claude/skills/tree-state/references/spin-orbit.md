@@ -51,6 +51,25 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   (`test_emit_soj.py`, goldens (ss)..(pp)). **No card, no device test,
   not measured.** The ladder stops at (dd) (`SOJ_L_MAX = 2`): f is
   unvalidated, not refused for a reason.
-- **Everything else (`sok_`, the HGP and Rys twins):** nothing
+- **`hsoeri3_` (#821, `gradient.kernel_hsoeri3`, `Target.SOERI3` on HGP,
+  refusal lifted):** `soeri3_`'s output, row window, block and sub-cells,
+  `kernel_xeri3`'s parameters (`soeri3_`'s plus `eb_ket`); the four shifted
+  classes `(x +- 1, y +- 1|lP)` of one HGP VRR (`kernel_hgeri3`'s union
+  VRR), each contracted with its primitive weight (`4 xi eta`, `2 xi`,
+  `2 eta`, 1) and run through its bra HRR, then the curl; the `(n, m)` slot
+  the exact negation. **Interpreted** every class `la <= lb <= 2`, `lP <=
+  2` against `host_so.so_eri3_block` at `F64_REL` of the class's max
+  (measured at most 36.99 eps, (sd|d): NOT within the MMD twin's 16 eps),
+  against `soeri3_` within 32 eps (`kernel_hgeri3`'s cross-engine `2 TOL`;
+  measured at most 28.81 eps, (dd|d)), and against libcint's witness
+  (through (dd|f)) at `F64_REL` (measured 1.5e-14); the block, row window
+  and sub-cells held as `soeri3_`'s (`test_kernel_hsoeri3.py`).
+  **Generated** by `--hgp-so-eri3-l [LMAX]` (0..2, 6 units bare, never
+  default nor `KERNEL_GEN_CMD`), goldens `test/golden/{cuda,hip}/hsoeri3_*`.
+  **Compiled** by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), all 18
+  classes through (dd|d), no warning in generated text
+  (`test_emit_hsoeri3.py`, device-less cloud container, 2026-12-24).
+  **On no card; not measured.** Fully unrolled, one form.
+- **Everything else (`sok_`, `hsoj_`, `hsok_`, the Rys twins):** nothing
   generated, compiled, on a card or measured. No FreeBreakfast step consumes
   these yet.

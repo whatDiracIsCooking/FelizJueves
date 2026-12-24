@@ -166,7 +166,8 @@ coordinates, not on nuclei. Every one is refused on EVERY engine
 (target, engine) kernel and lifts that one refusal -- #818..#820 on MMD,
 #821..#823 on HGP, #824..#826 on Rys -- and every pre-existing key is
 byte-identical. Lifted so far: `SOERI3` on MMD (#818,
-`gradient.kernel_soeri3`). The host reference all nine are
+`gradient.kernel_soeri3`); `SOERI3` on HGP (#821,
+`gradient.kernel_hsoeri3`). The host reference all nine are
 held to is `gradient.host_so`, itself held to libcint
 (`oracle.manifest.so_witness`).
 
@@ -804,7 +805,6 @@ _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
 SPIN_ORBIT_TARGETS = frozenset((Target.SOJ, Target.SOK, Target.SOERI3))
 SPIN_ORBIT_ISSUES: dict[tuple[Target, Engine], tuple[int, str]] = {
     (Target.SOK, Engine.MMD): (820, "sok_"),
-    (Target.SOERI3, Engine.HGP): (821, "hsoeri3_"),
     (Target.SOJ, Engine.HGP): (822, "hsoj_"),
     (Target.SOK, Engine.HGP): (823, "hsok_"),
     (Target.SOERI3, Engine.RYS): (824, "rsoeri3_"),
