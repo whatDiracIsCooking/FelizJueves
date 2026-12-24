@@ -1,11 +1,12 @@
-"""The one-electron kernels by the Rys route: `S`, `T`, `V`, the dipole
-and the quadrupole.
+"""The one-electron kernels by the Rys route: `S`, `T`, `V`, the dipole,
+the quadrupole and the octopole.
 
     build_rys_kernel(spec | (target, la, lb)) -> Kernel   one per class
     rys_name(spec | (target, la, lb))         -> str      its name, unbuilt
     rys_spec(target, la, lb)                  -> Spec     the class's key
 
-`Target.S`, `T`, `V`, `DIPOLE` (`TARGETS`) and `QUADRUPOLE` (`MOMENTS`) on
+`Target.S`, `T`, `V`, `DIPOLE` (`TARGETS`), `QUADRUPOLE` and `OCTOPOLE`
+(`MOMENTS`) on
 `Engine.RYS` (`spec.py`, "A RYS ONE-ELECTRON CLASS"), every shell
 `l <= L_MAX = 3` (through (ff)), Cartesian. The MMD kernels (`kernel_s`,
 `kernel_t`, `kernel_v`, `kernel_mu`) and the HGP ones (`kernel_hgp`) are
@@ -25,6 +26,12 @@ boundary, and `kernel_hgp.assemble` forms the six components from the HRR's
 values and `BC = B - C` exactly as for `hquad_`. It has its own ladder
 (`--rys-quad-l`), as the HGP quadrupole has `--hgp-mu-l`, so it is in
 `MOMENTS`, not `TARGETS`.
+
+THE OCTOPOLE (`roct_{la}{lb}`, the raw third moments into `MU[10, n_ao,
+n_ao]`, `cartesians(3)` order) is one step higher again: the operator moved
+onto the ket three times by `kernel_hgp`, its boundary to `la + lb + 3`,
+filled by the same nodeless 1D tables; a drop-in for the `hoct_` unit of
+its class, on its own ladder (`--rys-oct-l`).
 
 THE ROUTE: the Rys factorisation (#468, `experimental/rys/`; the fused F's
 `eri/fock/kernel_frys.py` is its two-electron instance). A one-electron
@@ -125,10 +132,11 @@ __all__ = ["ALL", "L_MAX", "MOMENTS", "TARGETS", "build_rys_kernel",
 
 L_MAX = 3  # through (ff): the scope this instance is built and checked for
 TARGETS = (Target.S, Target.T, Target.V, Target.DIPOLE)  # `--rys-one-e-l`'s
-MOMENTS = (Target.QUADRUPOLE,)  # `--rys-quad-l`'s
+MOMENTS = (Target.QUADRUPOLE, Target.OCTOPOLE)  # `--rys-quad-l`, `--rys-oct-l`
 ALL = TARGETS + MOMENTS
 _PREFIX = {Target.S: "rs", Target.T: "rt", Target.V: "rv",
-           Target.DIPOLE: "rmu", Target.QUADRUPOLE: "rquad"}
+           Target.DIPOLE: "rmu", Target.QUADRUPOLE: "rquad",
+           Target.OCTOPOLE: "roct"}
 _AXES = "xyz"
 _TWO_OVER_SQRT_PI = 2.0 / math.sqrt(math.pi)
 _REC = "kr"  # kernel_hgp.assemble's record loop variable
@@ -169,8 +177,8 @@ def _class(cls: Spec | tuple[Target, int, int]) -> tuple[Target, int, int]:
 
 def rys_name(cls: Spec | tuple[Target, int, int]) -> str:
     """The name `build_rys_kernel(cls)` gives its kernel, unbuilt:
-    `rs_{la}{lb}`, `rt_`, `rv_`, `rmu_`, `rquad_` (`kernel_hgp`'s `hs_` /
-    `hmu_` / `hquad_` with the engine's letter)."""
+    `rs_{la}{lb}`, `rt_`, `rv_`, `rmu_`, `rquad_`, `roct_` (`kernel_hgp`'s
+    `hs_` / `hmu_` / `hquad_` / `hoct_` with the engine's letter)."""
     target, la, lb = _class(cls)
     return f"{_PREFIX[target]}_{la}{lb}"
 
@@ -261,10 +269,11 @@ def _record_scalars(es: tuple[Cart, ...]) -> list[Stmt]:
 
 def _overlap_record(target: Target,
                     bounds: dict[int, tuple[Cart, ...]]) -> list[Stmt]:
-    """`S`, `T`, the dipole and the quadrupole: the 1D tables once, then
+    """`S`, `T` and the moments: the 1D tables once, then
     every boundary element's product into its tables' accumulators (`T`'s
     weighted by `beta^n`; `S`'s and the moments' one table unweighted, the
-    dipole's reaching `la + lb + 1`, the quadrupole's `la + lb + 2`)."""
+    dipole's reaching `la + lb + 1`, the quadrupole's `la + lb + 2`, the
+    octopole's `la + lb + 3`)."""
     es = boundary_union(bounds)
     record = _record_scalars(es)
     table_stmts, tables = _overlap_tables(es)
@@ -350,8 +359,8 @@ def build_rys_kernel(cls: Spec | tuple[Target, int, int], *,
                      name: str | None = None) -> Kernel:
     """The Rys one-electron kernel of one class.
 
-    `cls` is a Rys `Target.S` / `T` / `V` / `DIPOLE` / `QUADRUPOLE`
-    `Spec`, or
+    `cls` is a Rys `Target.S` / `T` / `V` / `DIPOLE` / `QUADRUPOLE` /
+    `OCTOPOLE` `Spec`, or
     `(target, la, lb)`.
     See the module docstring.
     """
@@ -368,7 +377,10 @@ def build_rys_kernel(cls: Spec | tuple[Target, int, int], *,
             Target.V: "nuclear attraction V",
             Target.DIPOLE: "dipole MU = <a| q (r - C) |b>",
             Target.QUADRUPOLE: ("quadrupole (raw second moments) "
-                                "<a| q (r - C)_d (r - C)_e |b>")}[target]
+                                "<a| q (r - C)_d (r - C)_e |b>"),
+            Target.OCTOPOLE: ("octopole (raw third moments) "
+                              "<a| q (r - C)_d (r - C)_e (r - C)_f |b>")
+            }[target]
     return assemble(
         target, la, lb, hrrs, bounds, tuple(record),
         name=name or rys_name((target, la, lb)),

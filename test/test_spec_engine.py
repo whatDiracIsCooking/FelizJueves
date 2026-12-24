@@ -55,7 +55,11 @@ LEGAL_OFF_NATIVE = {(Target.J, Engine.HGP), (Target.K, Engine.HGP),
                     # eri/density_fit/kernel_rmetric.py: (P|Q) by Rys
                     (Target.METRIC, Engine.RYS),
                     # eri/density_fit/kernel_reri3.py: (mn|P) by Rys
-                    (Target.ERI3, Engine.RYS)}
+                    (Target.ERI3, Engine.RYS),
+                    # the octopole on both: kernel_hgp's hoct_, kernel_rys's
+                    # roct_
+                    (Target.OCTOPOLE, Engine.HGP),
+                    (Target.OCTOPOLE, Engine.RYS)}
 
 # #817: the spin-orbit targets are declared and refused on every engine
 # (test_spec_spin_orbit.py), so none is constructible yet.
