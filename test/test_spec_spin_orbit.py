@@ -42,6 +42,7 @@ BUILT = {
     (Target.SOJ, Engine.MMD): 819,
     (Target.SOERI3, Engine.HGP): 821,
     (Target.SOERI3, Engine.RYS): 824,
+    (Target.SOK, Engine.RYS): 826,
     (Target.SOK, Engine.MMD): 820,
     (Target.SOJ, Engine.HGP): 822,
 }

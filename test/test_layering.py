@@ -6331,6 +6331,40 @@ RULES["driver"] = Rule(RULES["driver"].why + ", and the HGP spin-orbit "
                        RULES["driver"].may | {"gradient.kernel_hsoj"},
                        RULES["driver"].must_not)
 EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_hsoj"}
+# #826: the spin-orbit exchange matrix on Rys (`gradient.kernel_rsok`),
+# `kernel_sok`'s parameters and records by `rys.recurrence`'s rule and its own
+# four-centre 2D tables: as `kernel_rsoeri3`, it reaches neither the plan nor
+# the MMD engine, nor its witnesses (`gradient.host_so`, `kernel_sok`).
+# ---------------------------------------------------------------------------
+
+RULES["rsok_builder"] = _rule(
+    "kernel_rsok.py: the spin-orbit exchange matrix K_k on Rys quadrature "
+    "-- key -> IR, the two gradients on the 2D integrals of "
+    "`rys.recurrence`'s rule, `kernel_sok`'s parameters restated",
+    ("spec", "=ir", "hgp", "rys"),
+    plan=RULES["hgp"].must_not["plan"],
+    ao=_GRAD_WITNESS, **{"gradient.host_so": _GRAD_WITNESS,
+                         "gradient.host": _GRAD_WITNESS},
+    mmd="the other engine: the MMD twin `kernel_sok` is this builder's "
+        "cross-engine witness, not its ancestor",
+    **{"gradient.kernel_sok": "reaches `plan/`; a witness"},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_rsok"] = "rsok_builder"
+EDGES["gradient.kernel_rsok"] = frozenset(
+    ("hgp.vrr", "ir", "rys.recurrence", "rys.roots", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys spin-orbit "
+                       "exchange ladder through `kernel_rsok`",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_rsok",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_rsok",))
+
+
+def test_the_rys_spin_orbit_exchange_builder_reaches_neither_plan_nor_mmd(
+        ) -> None:
+    _rys_df_gradient_reach("gradient.kernel_rsok")
+
 
 if __name__ == "__main__":
     import sys
