@@ -270,9 +270,10 @@ def test_the_builder_refuses_another_key_a_lever_and_no_ket() -> None:
              engine=Engine.HGP)
 
 
-def test_the_rys_engine_is_still_refused() -> None:
-    with pytest.raises(ValueError, match="declared, not built"):
-        Spec(Operator.COULOMB, 0, (1, 0), Target.SOJ, engine=Engine.RYS)
+def test_the_rys_engine_is_built_since_825() -> None:
+    # the Rys twin is gradient.kernel_rsoj (#825, test_kernel_rsoj.py)
+    assert Spec(Operator.COULOMB, 0, (1, 0), Target.SOJ,
+                engine=Engine.RYS).engine is Engine.RYS
 
 
 # --- the structure ---------------------------------------------------------------

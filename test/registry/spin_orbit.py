@@ -35,6 +35,10 @@ CASES = [
     # against gradient.host_so and sok_ (and libcint's witness quartets),
     # compiled by nvcc and hipcc every class there; no device test.
     *ladder("rys", "sok", 0, compile=range(9)),
+    # rsoj_ (#825), J_k on Rys: interpreted every ordered class through
+    # (dd|dd) against gradient.host_so (and the whole against soj_ and
+    # libcint), compiled by nvcc and hipcc through (dd|dd); no device test.
+    *ladder("rys", "soj", 0, compile=range(9)),
 ]
 
 # The paths whose change touches this family (sample.py's change weighting):
@@ -48,6 +52,7 @@ PATHS = (
     "src/felizjueves/gradient/kernel_sok.py",
     "src/felizjueves/gradient/kernel_hsoj.py",
     "src/felizjueves/gradient/kernel_rsok.py",
+    "src/felizjueves/gradient/kernel_rsoj.py",
 )
 
 TESTS = {
@@ -65,4 +70,6 @@ TESTS = {
         Classes("hgp", "soj", 0),
     "test/test_emit_rsok.py::test_X_compiles_the_rsok_unit":
         Classes("rys", "sok", 0),
+    "test/test_emit_rsoj.py::test_X_compiles_the_rsoj_unit":
+        Classes("rys", "soj", 0),
 }

@@ -9,7 +9,7 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   every engine** (`spec.SPIN_ORBIT_ISSUES`): `soeri3_` #818, `soj_` #819
   (lifted, below), `sok_` #820 on MMD; `hsoeri3_` #821, `hsoj_` #822 (lifted, below),
   `hsok_` #823 on HGP; `rsoeri3_` #824, `rsoj_` #825, `rsok_` #826 on Rys
-  (`rsok_` lifted, below).
+  (`rsoj_` and `rsok_` lifted, below).
   Each kernel issue deletes its entry; until then no key of that pair
   exists. Every pre-existing key and kernel text is byte-identical.
 - **Host reference (#817):** `gradient/host_so.py` -- `so_quartet`, `so_eri`,
@@ -151,6 +151,28 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   `--rsok-l` ladder 0..2, goldens at `sok_`'s six classes plus digests of
   the other 75. **On no card; not measured.** Registry
   `test/registry/spin_orbit.py`.
-- **Everything else (`hsok_`, `rsoj_`):** nothing
+- **`rsoj_` (#825), `J_k` on Rys (`gradient/kernel_rsoj.py`, `--rsoj-l`):**
+  `kernel_hj`'s nest and records with `kernel_ghj`'s exponent staging (the
+  HGP twin `hsoj_`'s parameters), one unit per ordered class
+  `rsoj_{la}{lb}{lc}{ld}` (the key the bra pair, the ket a builder
+  argument); per node the 2D integrals moved onto `B` and `D`, the two
+  gradients on two axes, `I_o (Da_i Db_j - Da_j Db_i)`, the density
+  contracted inside the root loop, `J[k, m, n] += j_k` by AtomicAdd, no
+  mirror, no screen. The rule is `n_roots(L + 1)`, not `L + 2`: the cross
+  product cancels the top term, so (dd|dd) is reached at N = 5
+  (`RSOJ_L_MAX = 8`). Refusal lifted (Rys only, order 0; levers slot
+  `soj.rys` refused by default). **Interpreted** every ordered class
+  through (dd|dd) on a three-centre s/p/d basis against `host_so`
+  (`so_quartet` per ordered quartet) at `F64_REL` of max|want| (measured
+  <= 5.2e-15, (dd|ds)); the `L + 1` rule against the `L + 2` one at even
+  L (<= 8.8e-16); the s, p pair whole against `so_j` and `soj_`
+  (8.7e-16, 7.2e-16), the three-centre basis whole against `soj_` (9.7e-16,
+  `slow`), the witness against libcint's `J_k` (1.5e-15, `slow`),
+  2026-12-24 (`test_kernel_rsoj.py`). **nvcc- (13.0, `sm_86`) and
+  hipcc-compiled (7.2.4, `gfx1200`)** every ordered class through (dd|dd),
+  81 + 81 units, no warning in generated text (9m12s at `-n 2`)
+  (`test_emit_rsoj.py`, goldens (ss|ss) and the four one-p classes).
+  **No card, no device test, not measured.**
+- **Everything else (`hsok_`):** nothing
   generated, compiled, on a card or measured. No FreeBreakfast step consumes
   these yet.

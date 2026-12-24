@@ -91,7 +91,8 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
 # `gradient.kernel_hsoeri3` (#821), after them; and the Rys spin-orbit
 # three-center of `gradient.kernel_rsoeri3` (#824); and the spin-orbit
 # J_k on HGP (#822); and the Rys spin-orbit exchange matrix of
-# `gradient.kernel_rsok` (#826); a test pins this to `spec`).
+# `gradient.kernel_rsok` (#826) and J_k of `gradient.kernel_rsoj`
+# (#825); a test pins this to `spec`).
 ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "dipole.hgp", "quadrupole.hgp",
                                  "metric.hgp", "eri3.hgp",
@@ -102,7 +103,8 @@ ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "soeri3.hgp",
                                  "soeri3.rys",  # rsoeri3_ (#824)
                                  "soj.hgp",  # hsoj_ (#822)
-                                 "sok.rys")  # rsok_ (#826)
+                                 "sok.rys",  # rsok_ (#826)
+                                 "soj.rys")  # rsoj_ (#825)
 
 # Every slot a legality table covers: each target's native slot, then the
 # engine slots.
@@ -282,6 +284,12 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
                          ("dipole", "dipole"),
                          ("quadrupole", "quadrupole"),
                          ("octopole", "octopole"))},
+    "soj.rys": (
+        "the Rys spin-orbit Coulomb kernel (gradient.kernel_rsoj, #825) has "
+        "no option surface: kernel_hj's nest with the gradients on the 2D "
+        "integrals, one unit per ordered class, one batch, and a lever on it "
+        "is a follow-up nobody has declared"
+    ),
     "eri3.rys": (
         "the Rys three-center (mn|P) (eri.density_fit.kernel_reri3) has no "
         "option surface: kernel_hgp's (mn|P) skeleton with the Rys rule and "

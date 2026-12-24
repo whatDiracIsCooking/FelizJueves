@@ -445,6 +445,15 @@ for CUDA, `.hip` for HIP):
   units beside the J ladders and is NEVER in the no-flag default nor in
   KERNEL_GEN_CMD. Every name starts `hsoj_`.
 
+- its Rys twin's ladder, `--rsoj-l [LMAX]` (`gradient.kernel_rsoj`, #825):
+  for every ORDERED class `(la lb | lc ld)`, each `l <= LMAX` (1 when the
+  flag is given bare: 16 units), `rsoj_{la}{lb}{lc}{ld}`, `J_k` on Rys
+  quadrature (`Target.SOJ` on `Engine.RYS`, order 0; the key is the bra
+  pair, the ket class the builder's argument). Accepted 0..`RSOJ_L_MAX` =
+  2 (validated through (dd|dd), interpreted); above it is a 2. It ADDS
+  units beside the J ladders and is NEVER in the no-flag default nor in
+  KERNEL_GEN_CMD. Every name starts `rsoj_`.
+
 - the exchange-Hessian ladder, `--hess-k-l [LMAX]`
   (`hessian.kernel_hkx`): for every K class `(la, lc | lb, ld)`, the
   Hermite pairing, each `l <= LMAX` (1 when the flag is given bare: the
@@ -1026,6 +1035,7 @@ from felizjueves.gradient.kernel_rgmetric import (
     build_rgmetric_kernel,
 )
 from felizjueves.gradient.kernel_rsoeri3 import build_rsoeri3_kernel
+from felizjueves.gradient.kernel_rsoj import build_rsoj_kernel
 from felizjueves.gradient.kernel_rsok import build_rsok_kernel
 from felizjueves.gradient.kernel_rys_grad import TARGETS as RYS_GRAD_TARGETS
 from felizjueves.gradient.kernel_rys_grad import build_rys_grad_kernel
@@ -1142,6 +1152,8 @@ DEFAULT_SOJ_L = 1  # `--soj-l` given bare: every ordered s / p class, 4 units
 SOJ_L_MAX = 2  # kernel_soj is validated through (dd) interpreted (#819)
 DEFAULT_HSOJ_L = 1  # `--hsoj-l` given bare: every ordered s / p class, 16 units
 HSOJ_L_MAX = 2  # kernel_hsoj is validated through (dd|dd) interpreted (#822)
+DEFAULT_RSOJ_L = 1  # `--rsoj-l` given bare: every ordered s / p class, 16 units
+RSOJ_L_MAX = 2  # kernel_rsoj is validated through (dd|dd) interpreted (#825)
 DEFAULT_HESS_K_L = 1  # `--hess-k-l` given bare: every s / p K class, 16 units
 HESS_K_L_MAX = 3  # kernel_hkx through (ff|ff), on both cards (#691)
 DEFAULT_HESS_K_SPH_L = 2  # `--hess-k-sph-l` given bare: (ss|ss) to (dd|dd)
@@ -2121,11 +2133,29 @@ def hsoj_classes(lmax: int) -> list[tuple[int, int, int, int]]:
     return [(la, lb, lc, ld) for la in r for lb in r for lc in r for ld in r]
 
 
+def rsoj_classes(lmax: int) -> list[tuple[int, int, int, int]]:
+    """Every ORDERED class `(la, lb, lc, ld)`, each `l <= lmax`, over
+    `0..RSOJ_L_MAX`, `la` outermost."""
+    if type(lmax) is not int or not 0 <= lmax <= RSOJ_L_MAX:
+        raise ValueError(f"--rsoj-l {lmax!r} is outside 0..{RSOJ_L_MAX}")
+    r = range(lmax + 1)
+    return [(la, lb, lc, ld) for la in r for lb in r for lc in r for ld in r]
+
+
 def generate_hsoj(backend: str, arch: Arch, out: Path,
                   lmax: int) -> list[Path]:
     """Emit `hsoj_{la}{lb}{lc}{ld}` for every ordered class through `lmax`
     into `out`; return the paths."""
     kernels = [build_hsoj_kernel(c) for c in hsoj_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+def generate_rsoj(backend: str, arch: Arch, out: Path,
+                  lmax: int) -> list[Path]:
+    """Emit `rsoj_{la}{lb}{lc}{ld}` for every ordered class through `lmax`
+    into `out`; return the paths."""
+    kernels = [build_rsoj_kernel(c) for c in rsoj_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -3017,6 +3047,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.jx_l is not None
             or args.soj_l is not None
             or args.hsoj_l is not None
+            or args.rsoj_l is not None
             or args.hess_one_e_l is not None
             or args.hess_mu_l is not None
             or args.hess_hgp_l is not None
@@ -3052,7 +3083,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--grad-f-l / "
               "--grad-rys-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
-              "--soj-l / --hsoj-l / "
+              "--soj-l / --hsoj-l / --rsoj-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / --sok-l / "
               "--rsok-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
@@ -3227,6 +3258,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_SOJ_L, default=None, metavar="LMAX")
     ap.add_argument("--hsoj-l", dest="hsoj_l", type=int, nargs="?",
                     const=DEFAULT_HSOJ_L, default=None, metavar="LMAX")
+    ap.add_argument("--rsoj-l", dest="rsoj_l", type=int, nargs="?",
+                    const=DEFAULT_RSOJ_L, default=None, metavar="LMAX")
     ap.add_argument("--hess-k-l", dest="hess_k_l", type=int, nargs="?",
                     const=DEFAULT_HESS_K_L, default=None, metavar="LMAX")
     ap.add_argument("--hess-k-sph-l", dest="hess_k_sph_l", type=int,
@@ -3376,6 +3409,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.jx_l is not None
             or args.soj_l is not None
             or args.hsoj_l is not None
+            or args.rsoj_l is not None
             or args.hess_one_e_l is not None
             or args.hess_mu_l is not None
             or args.hess_hgp_l is not None
@@ -3411,7 +3445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-f-l / "
               "--grad-rys-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
-              "--soj-l / --hsoj-l / "
+              "--soj-l / --hsoj-l / --rsoj-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / --sok-l / "
               "--rsok-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
@@ -3466,6 +3500,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.jx_l is not None
             or args.soj_l is not None
             or args.hsoj_l is not None
+            or args.rsoj_l is not None
             or args.hess_one_e_l is not None
             or args.hess_mu_l is not None
             or args.hess_hgp_l is not None
@@ -3498,7 +3533,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-f-l / "
               "--grad-rys-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
-              "--soj-l / --hsoj-l / "
+              "--soj-l / --hsoj-l / --rsoj-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / --sok-l / "
               "--rsok-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
@@ -3730,6 +3765,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"emit: --soj-l {args.soj_l} is outside 0..{SOJ_L_MAX}: the "
               "spin-orbit Coulomb matrix kernels are validated through (dd) "
               "only", file=sys.stderr)
+        return 2
+    if args.rsoj_l is not None and not 0 <= args.rsoj_l <= RSOJ_L_MAX:
+        print(f"emit: --rsoj-l {args.rsoj_l} is outside 0..{RSOJ_L_MAX}: the "
+              "Rys spin-orbit Coulomb matrix kernels are validated through "
+              "(dd|dd) only", file=sys.stderr)
         return 2
     if args.hess_k_l is not None and not 0 <= args.hess_k_l <= HESS_K_L_MAX:
         print(f"emit: --hess-k-l {args.hess_k_l} is outside "
@@ -4035,6 +4075,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         written += generate_soj(args.backend, arch, args.out, args.soj_l)
     if args.hsoj_l is not None:  # beside the J chain, never by default
         written += generate_hsoj(args.backend, arch, args.out, args.hsoj_l)
+    if args.rsoj_l is not None:  # beside the J chain, never by default
+        written += generate_rsoj(args.backend, arch, args.out, args.rsoj_l)
     if args.hess_k_l is not None:  # beside the J chain, never by default
         written += generate_hess_k(args.backend, arch, args.out,
                                    args.hess_k_l)

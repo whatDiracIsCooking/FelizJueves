@@ -187,6 +187,7 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "jx": ("mmd", "jx", 1),
     "soj": ("mmd", "soj", 0),  # #819
     "hsoj": ("hgp", "soj", 0),  # #822
+    "rsoj": ("rys", "soj", 0),  # #825
     "d2s": ("mmd", "s", 2), "d2t": ("mmd", "t", 2), "d2v": ("mmd", "v", 2),
     "d2mu": ("mmd", "dipole", 2), "d2quad": ("mmd", "quadrupole", 2),
     "hd2mu": ("hgp", "dipole", 2), "hd2quad": ("hgp", "quadrupole", 2),
