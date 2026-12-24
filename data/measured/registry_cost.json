@@ -13,11 +13,11 @@
  },
  "counts": {
   "compile/cuda/measured": 95,
-  "compile/cuda/modelled": 632,
+  "compile/cuda/modelled": 635,
   "compile/hip/measured": 95,
-  "compile/hip/modelled": 632,
-  "gpu/cuda/modelled": 727,
-  "gpu/hip/modelled": 727
+  "compile/hip/modelled": 635,
+  "gpu/cuda/modelled": 730,
+  "gpu/hip/modelled": 730
  },
  "held_out": {
   "compile/cuda": {
@@ -20499,6 +20499,99 @@
    "quantity": "eri3",
    "deriv": 0,
    "L": 6,
+   "family": "schwarz-overlap-df",
+   "compile": {
+    "cuda": {
+     "s": 1.806,
+     "basis": "modelled",
+     "source": "fit:schwarz-overlap-df, extrapolated past L 4"
+    },
+    "hip": {
+     "s": 1.994,
+     "basis": "modelled",
+     "source": "fit:schwarz-overlap-df, extrapolated past L 4"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 1.806,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 1.994,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 0,
+   "L": 7,
+   "family": "schwarz-overlap-df",
+   "compile": {
+    "cuda": {
+     "s": 1.806,
+     "basis": "modelled",
+     "source": "fit:schwarz-overlap-df, extrapolated past L 4"
+    },
+    "hip": {
+     "s": 1.994,
+     "basis": "modelled",
+     "source": "fit:schwarz-overlap-df, extrapolated past L 4"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 1.806,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 1.994,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 0,
+   "L": 8,
+   "family": "schwarz-overlap-df",
+   "compile": {
+    "cuda": {
+     "s": 1.806,
+     "basis": "modelled",
+     "source": "fit:schwarz-overlap-df, extrapolated past L 4"
+    },
+    "hip": {
+     "s": 1.994,
+     "basis": "modelled",
+     "source": "fit:schwarz-overlap-df, extrapolated past L 4"
+    }
+   },
+   "gpu": {
+    "cuda": {
+     "s": 1.806,
+     "basis": "modelled",
+     "source": "compile"
+    },
+    "hip": {
+     "s": 1.994,
+     "basis": "modelled",
+     "source": "compile"
+    }
+   }
+  },
+  {
+   "engine": "rys",
+   "quantity": "eri3",
+   "deriv": 0,
+   "L": 9,
    "family": "schwarz-overlap-df",
    "compile": {
     "cuda": {

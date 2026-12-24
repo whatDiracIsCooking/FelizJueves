@@ -1,7 +1,7 @@
 """The three-center DF integral on Rys quadrature: `Target.ERI3` on `Engine.RYS`.
 
     build_reri3_kernel(spec | (la, lb, lP))  -> Kernel   `reri3_{la}{lb}{lP}`
-    reri3_spec(la, lb, lP)                   -> Spec     `.../eri3.rys/...`
+    reri3_spec(la, lb, lP, op=COULOMB)       -> Spec     `.../eri3.rys/...`
     reri3_name(spec | (la, lb, lP))          -> str      its name, unbuilt
     RYS_ERI3_L_MAX                           -> 9: `la + lb + lP` the rule reaches
 
@@ -47,6 +47,15 @@ quadrature for the Boys function (`rys.roots`: within 3.4e-15 of a 40-digit
 route, `N <= 5`, `T` in `[0, 1e6]`). test/test_kernel_reri3.py states the
 bounds.
 
+THE F12 TWINS (#814). A key of `Operator.YUKAWA` or `Operator.SLATER`
+builds `ryeri3_{la}{lb}{lP}` / `rseri3_{la}{lb}{lP}`: this kernel with the
+rule `ir.RysF12` at `U = g^2 / (4 rho)` per (bra record, aux record)
+(`rys.recurrence.quartet_rule(..., op)`, the Slater prefactor `g / (2
+rho)` in `S`) and the scalar `g` (fp64) where the HGP twins carry it
+(`kernel_hgp`'s three-center skeleton adds it), so the staging, launch and
+scatter are the Coulomb unit's (`kernel_rmetric`'s module docstring has
+the conventions).
+
 A builder: vendor-neutral IR. It imports neither `ao/` nor the interpreter
 nor `reference/` nor `plan/` nor `mmd/`; of `eri/density_fit/` only
 `kernel_hgp`, whose skeleton it fills (test/test_layering.py, rule
@@ -62,10 +71,20 @@ from felizjueves.eri.density_fit.kernel_hgp import (
 )
 from felizjueves.hgp import vrr
 from felizjueves.hgp.vrr import AmClass, Cart
-from felizjueves.ir import Decl, Expr, Index, Kernel, Lit, Note, Scalar, Stmt, Var
+from felizjueves.ir import (
+    Decl,
+    Expr,
+    Index,
+    Kernel,
+    Lit,
+    Note,
+    Scalar,
+    Stmt,
+    Var,
+)
 from felizjueves.rys import recurrence as rr
 from felizjueves.rys.roots import N_MAX, n_roots
-from felizjueves.spec import Engine, Operator, Spec, Target
+from felizjueves.spec import F12_OPERATORS, Engine, Operator, Spec, Target
 
 __all__ = ["RYS_ERI3_L_MAX", "build_reri3_kernel", "reri3_name",
            "reri3_spec"]
@@ -73,10 +92,11 @@ __all__ = ["RYS_ERI3_L_MAX", "build_reri3_kernel", "reri3_name",
 RYS_ERI3_L_MAX = 2 * N_MAX - 1  # 9: the highest L with n_roots(L) <= N_MAX
 
 
-def reri3_spec(la: int, lb: int, lP: int) -> Spec:
-    """The class `(la, lb, lP)` on the Rys engine: `.../eri3.rys/...`."""
-    return Spec(Operator.COULOMB, 0, (la, lb, lP), Target.ERI3,
-                engine=Engine.RYS)
+def reri3_spec(la: int, lb: int, lP: int,
+               op: Operator = Operator.COULOMB) -> Spec:
+    """The class `(la, lb, lP)` on the Rys engine: `.../eri3.rys/...`; `op`
+    Yukawa or Slater for the F12 twins (module docstring)."""
+    return Spec(op, 0, (la, lb, lP), Target.ERI3, engine=Engine.RYS)
 
 
 def _spec(cls: Spec | tuple[int, int, int]) -> Spec:
@@ -86,6 +106,8 @@ def _spec(cls: Spec | tuple[int, int, int]) -> Spec:
     if spec.levers:
         raise ValueError(f"{spec.key()}: the Rys (mn|P) kernel takes no "
                          "levers")
+    if spec.operator not in (Operator.COULOMB, *F12_OPERATORS):
+        raise ValueError(f"{spec.key()}: no Rys (mn|P) of this operator")
     L = sum(spec.am)
     if n_roots(L) > N_MAX:
         raise ValueError(f"{spec.key()}: L = {L} needs {n_roots(L)} Rys "
@@ -98,10 +120,15 @@ def reri3_name(cls: Spec | tuple[int, int, int]) -> str:
     """`reri3_` and the three `l`s, `_`-separated once any is two digits:
     `r` before `kernel_eri3.eri3_name`'s spelling (`reri3_011`)."""
     am = cls.am if isinstance(cls, Spec) else tuple(cls)
-    return "reri3_" + ("_" if max(am) > 9 else "").join(map(str, am))
+    op = cls.operator if isinstance(cls, Spec) else Operator.COULOMB
+    return _PREFIX[op] + ("_" if max(am) > 9 else "").join(map(str, am))
 
 
-def _ket_body(cls: AmClass, ket: Var
+_PREFIX = {Operator.COULOMB: "reri3_", Operator.YUKAWA: "ryeri3_",
+           Operator.SLATER: "rseri3_"}
+
+
+def _ket_body(cls: AmClass, ket: Var, op: str = "coulomb"
               ) -> tuple[tuple[Stmt, ...], list[tuple[Cart, Cart]]]:
     """One aux record's statements inside the bra loop (module docstring,
     "PER (BRA RECORD, AUX RECORD)"), and the boundary in `hgp.vrr.targets`
@@ -117,7 +144,7 @@ def _ket_body(cls: AmClass, ket: Var
         *(Decl(f"Qk{d}", Scalar.F64, init=Index("A", (ket, Lit(d))))
           for d in range(3)),
         Decl("Uq", Scalar.F64, init=Index(S_AUX, (ket,))),
-        *rr.quartet_rule(cls, scalar),
+        *rr.quartet_rule(cls, scalar, op),
         *rr.root_loop(cls, bnd, acc_name, n_roots=n_roots(sum(cls)),
                       ket_centred=True),
     )
@@ -129,8 +156,13 @@ def build_reri3_kernel(cls: Spec | tuple[int, int, int], *,
     """The Rys three-center kernel of one class (module docstring); its
     parameters, launch and output are `kernel_eri3.build_eri3_kernel`'s."""
     spec = _spec(cls)
-    return three_center_kernel(
-        spec, _ket_body, name=name or reri3_name(spec),
-        title="three-center DF integral by Rys quadrature "
-              f"(N = {n_roots(sum(spec.am))} nodes)",
+    op = str(spec.operator)
+    k = three_center_kernel(
+        spec, lambda cls, ket: _ket_body(cls, ket, op),
+        name=name or reri3_name(spec),
+        title=("three-center DF integral by Rys quadrature "
+               if op == "coulomb" else
+               f"three-center DF {op} integral (exponent g, #814) by Rys "
+               "quadrature ") + f"(N = {n_roots(sum(spec.am))} nodes)",
         origin="eri/density_fit/kernel_reri3.py", bra=("p", "Pb", "Ub"))
+    return k

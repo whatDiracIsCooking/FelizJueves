@@ -117,6 +117,7 @@ from felizjueves.ir import (
     Raw,
     Record,
     Rys,
+    RysF12,
     Scalar,
     Space,
     Stmt,
@@ -130,7 +131,7 @@ from felizjueves.ir import (
     walk,
 )
 from felizjueves.performance.device import Arch
-from felizjueves.rys.roots import device_text
+from felizjueves.rys.roots import device_text, device_text_f12
 from felizjueves.rys.yukawa import device_text as yukawa_text
 
 INDENT = "    "
@@ -293,10 +294,12 @@ class CWriter:
         boys = self.boys(BOYS_DEVICE) if has_boys(k) else ""
         if boys:
             head += "\n" + boys
-        if has_rys(k):
+        if has_rys(k) or has_rys_f12(k):
             head += "\n" + self.spell_int(device_text(prefix=self.RYS))
         if has_yukawa(k) and self.YUKAWA is not None:
             head += "\n" + self.spell_int(yukawa_text(prefix=self.YUKAWA))
+        if has_rys_f12(k):
+            head += "\n" + self.spell_int(device_text_f12(prefix=self.RYS))
         records = _records(k)
         if records:
             head += "\n" + "".join(record_struct(r, self.ctype(r.scalar))
@@ -435,6 +438,18 @@ class CWriter:
             fn = self.YUKAWA + ("_slater" if s.slater else "")
             self._emit(depth, f"{fn}<{s.top}>({self.expr(s.t)}, "
                        f"{self.expr(s.u)}, {s.dst});")
+        elif isinstance(s, RysF12):
+            if self.RYS is None:
+                raise EmitError(f"RysF12 into {s.nodes!r}: this backend does "
+                                "not carry the device Rys rule")
+            if (self._type(s.t) is not Scalar.F64
+                    or self._type(s.u) is not Scalar.F64
+                    or self._lookup(s.nodes) is None
+                    or self._lookup(s.weights) is None):
+                raise EmitError(f"RysF12 into {s.nodes!r}: an F64 T and U "
+                                f"and two local arrays, or no {self.RYS}")
+            self._emit(depth, f"{self.RYS}_{s.op}<{s.n}>({self.expr(s.t)}, "
+                       f"{self.expr(s.u)}, {s.nodes}, {s.weights});")
         elif isinstance(s, Inline):
             self.inline(s, depth)
         elif isinstance(s, Raw):
@@ -710,6 +725,12 @@ def has_rys(k: Kernel) -> bool:
 def has_yukawa(k: Kernel) -> bool:
     """Whether `k` holds a `Yukawa` statement, so its unit needs `fj_yukawa`."""
     return any(isinstance(s, Yukawa) for s in walk(k.body))
+
+
+def has_rys_f12(k: Kernel) -> bool:
+    """Whether `k` holds a `RysF12` statement (#814), so its unit needs the
+    F12 rules (and the Coulomb rule, which the Yukawa one calls at U = 0)."""
+    return any(isinstance(s, RysF12) for s in walk(k.body))
 
 
 def has_boys(k: Kernel) -> bool:

@@ -94,9 +94,10 @@ def test_the_f12_keys_and_their_refusals() -> None:
             Spec(op, 0, (0, 0), Target.S)
         with pytest.raises(ValueError, match="derivative order 0 only"):
             Spec(op, 1, (0, 1), Target.METRIC, engine=HGP)
-        # MMD takes them since #815 (test_kernel_f12.py); Rys is #814's
-        with pytest.raises(ValueError, match="#814"):
-            Spec(op, 0, (0, 1), Target.METRIC, engine=Engine.RYS)
+        # every engine takes them: MMD since #815, Rys since #814
+        for engine in (Engine.MMD, Engine.RYS):
+            assert Spec(op, 0, (0, 1), Target.METRIC,
+                        engine=engine).operator is op
     assert hmetric_spec(1, 1).key() == "coulomb/d0/(1,1)/b1/metric.hgp/literal"
     with pytest.raises(ValueError, match="built from operator"):
         Spec(Operator.OVERLAP, 0, (0, 1), Target.METRIC)
@@ -300,12 +301,8 @@ def test_the_yukawa_kernels_at_g_zero_are_the_coulomb_kernels() -> None:
     assert rel <= 1e-15
 
 
-def test_an_f12_kernel_needs_its_evaluator_and_its_engine() -> None:
+def test_an_f12_kernel_needs_its_evaluator() -> None:
     from felizjueves.ir.interp import InterpError
     with pytest.raises(InterpError, match="yukawa="):
         metric_matrix_kernel(AUX, boys=boys, engine=HGP,
                              operator=Operator.SLATER, g=1.0)
-    # MMD takes an F12 operator since #815; Rys does not yet (#814)
-    with pytest.raises(ValueError, match="F12 operator"):
-        metric_matrix_kernel(AUX, boys=boys, engine=Engine.RYS,
-                             operator=Operator.YUKAWA, g=1.0, yukawa=moments)
