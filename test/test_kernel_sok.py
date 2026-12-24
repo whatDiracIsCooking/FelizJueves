@@ -269,11 +269,13 @@ def test_what_is_not_a_one_batch_sok_key_is_refused(spec) -> None:
         build_sok_kernel(spec)
 
 
-def test_the_target_is_lifted_on_mmd_only() -> None:
+def test_the_target_is_lifted_on_every_engine() -> None:
     sok_spec(1, 0, 1, 1)  # builds
-    for e in (Engine.HGP,):  # Rys lifted by #826 (test_kernel_rsok.py)
-        with pytest.raises(ValueError, match="declared, not built"):
-            Spec(Operator.COULOMB, 0, (1, 0, 1, 1), Target.SOK, engine=e)
+    # HGP lifted by #823 (test_kernel_hsok.py), Rys by #826
+    # (test_kernel_rsok.py): no engine is refused any more
+    for e in (Engine.HGP, Engine.RYS):
+        s = Spec(Operator.COULOMB, 0, (1, 0, 1, 1), Target.SOK, engine=e)
+        assert s.engine is e
 
 
 def test_the_parameters_the_one_output_and_the_scatter() -> None:

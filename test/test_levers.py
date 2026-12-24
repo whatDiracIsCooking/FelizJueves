@@ -108,7 +108,8 @@ def test_the_engine_slots_are_spec_s_legal_off_native_pairings() -> None:
         "soeri3.rys",  # #824
         "soj.hgp",  # #822
         "sok.rys",  # #826
-        "soj.rys"}  # #825
+        "soj.rys",  # #825
+        "sok.hgp"}  # #823
 
 
 def test_the_other_layers_names_are_their_owners() -> None:

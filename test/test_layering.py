@@ -6397,6 +6397,38 @@ RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys spin-orbit "
                        RULES["driver"].must_not)
 EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_rsoj"}
 
+# ---------------------------------------------------------------------------
+# The spin-orbit exchange matrix on HGP (#823): `gradient.kernel_hsok` (SOK on
+# HGP at d0) on `kernel_hj`'s nest (`kernel_hk`'s) and `kernel_ghj`'s
+# staging and contraction names, one VRR into four weighted contractions and
+# the four shifted bra classes' HRRs (`hgp`), checked against
+# `gradient.host_so` and `kernel_sok` in the interpreter. The generator CLI
+# writes the ladder (`--hsok-l`).
+# ---------------------------------------------------------------------------
+
+RULES["hsok_builder"] = _rule(
+    "kernel_hsok.py: the spin-orbit exchange matrix K_k on the HGP "
+    "recurrence -- key -> IR, `kernel_hj`'s nest, staging and quartet "
+    "scalars, `kernel_ghj`'s exponent staging, one VRR and the four shifted "
+    "bra classes' HRRs (`hgp`)",
+    ("spec", "=ir", "hgp", "eri.fock.kernel_f", "eri.hjk.kernel_hj",
+     "gradient.kernel_ghj"),
+    plan=RULES["hgp"].must_not["plan"],
+    ao=_SOJ_WITNESS, **{"gradient.host_so": _SOJ_WITNESS,
+                        "gradient.host": _SOJ_WITNESS},
+    **{"gradient.kernel_sok":
+       "the MMD twin reaches `plan/`; it is a witness, its notes restated"},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_hsok"] = "hsok_builder"
+EDGES["gradient.kernel_hsok"] = frozenset(
+    ("eri.fock.kernel_f", "eri.hjk.kernel_hj", "gradient.kernel_ghj",
+     "hgp.hrr", "hgp.recurrence", "hgp.vrr", "ir", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the HGP spin-orbit "
+                       "exchange matrix ladder through `kernel_hsok`",
+                       RULES["driver"].may | {"gradient.kernel_hsok"},
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_hsok"}
+
 if __name__ == "__main__":
     import sys
 
