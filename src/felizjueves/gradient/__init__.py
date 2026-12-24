@@ -60,6 +60,8 @@ generated kernels
                      rgmetric_{lP}{lQ}, kernel_hgmetric's seam, the Rys rule
     kernel_rgeri3.py   Target.ERI3 at d1 on the Rys engine:
                      rgeri3_{la}{lb}{lP}, kernel_hgeri3's seam, the Rys rule
+    kernel_hsok.py     Target.SOK on Engine.HGP at d0 (#823):
+                     hsok_{la}{lc}_{lb}{ld}, K_k on kernel_hk's nest
     rhf.py           dE_RHF/dR assembled from per-term runners (#565):
                      the signs, the half, V_nn^x, the total
     interpreted.py   the d1 kernels above as rhf.py's runners, run in

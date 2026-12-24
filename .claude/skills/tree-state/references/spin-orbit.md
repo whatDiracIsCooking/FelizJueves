@@ -8,7 +8,7 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   lP)`, `W_k(mn|P)`), operator `COULOMB`, order 0. **Declared and refused on
   every engine** (`spec.SPIN_ORBIT_ISSUES`): `soeri3_` #818, `soj_` #819
   (lifted, below), `sok_` #820 on MMD; `hsoeri3_` #821, `hsoj_` #822 (lifted, below),
-  `hsok_` #823 on HGP; `rsoeri3_` #824, `rsoj_` #825, `rsok_` #826 on Rys
+  `hsok_` #823 on HGP (lifted, below); `rsoeri3_` #824, `rsoj_` #825, `rsok_` #826 on Rys
   (`rsoj_` and `rsok_` lifted, below).
   Each kernel issue deletes its entry; until then no key of that pair
   exists. Every pre-existing key and kernel text is byte-identical.
@@ -173,6 +173,33 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   81 + 81 units, no warning in generated text (9m12s at `-n 2`)
   (`test_emit_rsoj.py`, goldens (ss|ss) and the four one-p classes).
   **No card, no device test, not measured.**
-- **Everything else (`hsok_`):** nothing
-  generated, compiled, on a card or measured. No FreeBreakfast step consumes
-  these yet.
+- **`hsok_` (#823), `K_k` on HGP (`gradient/kernel_hsok.py`, `--hsok-l`):**
+  `sok_`'s matrix on `kernel_hk`'s nest, `K[k,a,b] += SUM_cd D_cd eps_kij
+  d_A,i d_C,j (ac|bd)` -- the curl on the HGP bra pair `(a, c)`, the four
+  shifted classes `(a+-1, c+-1|bd)` as HRRs on one VRR (Boys order `L + 2`)
+  into four weighted contractions (`4 alpha gamma`, `2 alpha`, `2 gamma`,
+  plain), each HRR cut to the targets the curl reads (`hsoj_`'s route, #822,
+  on K's pairing). Key `coulomb/d0/(la,lc|lb,ld)/b1/sok.hgp/literal`, one
+  unit per K class `hsok_{la}{lc}_{lb}{ld}`; every ordered quartet once,
+  weight 1, the curl per `(a, c, b, d)` weighted by `D[c][d]` into a
+  thread-private `x_k(a, b)`, `3 na nb` `AtomicAdd`s per quartet, no
+  mirror, no screen, no lever (`levers` slot `sok.hgp`). Refusal lifted (HGP
+  only, order 0). **Interpreted** every K class through (dd|dd) (81) on a
+  three-centre s/p/d basis against `host_so.so_quartet` over the class's
+  ordered quartets at `F64_REL` of max|want| (measured <= 188.3 eps, (dp|dp))
+  and against the MMD twin `sok_`'s interpreted launch of the same class at
+  the cross-engine 1e-12 of the larger max (measured <= 183.3 eps, (dp|dp));
+  libcint's 36 witness quartets at `sok_`'s bar (`F64_REL` of the `|.|`-term
+  scale, at most 26.3 eps of it; four quartets contract to exactly 0, scale
+  too, and the launch gives exactly 0); the
+  whole `K_k` of the s, p pair against `so_k` (1.2e-15) and `sok_matrix`
+  (8.4e-16), `slow`; 2026-12-24 (`test_kernel_hsok.py`). **nvcc- (13.0,
+  `sm_86`) and hipcc-compiled (7.2.4, `gfx1200`)** every K class through
+  (dd|dd) but (dd|dd) itself, 80 + 80 units, no warning in generated text
+  (slowest nvcc 236 s, (pd|dd)); (dd|dd), a ~6.5 MB unit, is left out
+  (`UNCOMPILED`, `hsoj_`'s reason) and never compiled (`test_emit_hsok.py`,
+  goldens (ss|ss) and the four one-p classes). **No card, no device test,
+  not measured.** `HSOK_L_MAX = 2`: f is unvalidated, not refused for a
+  reason.
+- **Every (target, engine) pair is now lifted** (#818..#826). None of them is
+  on a card or measured. No FreeBreakfast step consumes these yet.

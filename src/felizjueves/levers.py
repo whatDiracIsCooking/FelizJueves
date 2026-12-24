@@ -92,7 +92,8 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
 # three-center of `gradient.kernel_rsoeri3` (#824); and the spin-orbit
 # J_k on HGP (#822); and the Rys spin-orbit exchange matrix of
 # `gradient.kernel_rsok` (#826) and J_k of `gradient.kernel_rsoj`
-# (#825); a test pins this to `spec`).
+# (#825); and the spin-orbit K_k on HGP of `gradient.kernel_hsok`
+# (#823); a test pins this to `spec`).
 ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "dipole.hgp", "quadrupole.hgp",
                                  "metric.hgp", "eri3.hgp",
@@ -104,7 +105,8 @@ ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "soeri3.rys",  # rsoeri3_ (#824)
                                  "soj.hgp",  # hsoj_ (#822)
                                  "sok.rys",  # rsok_ (#826)
-                                 "soj.rys")  # rsoj_ (#825)
+                                 "soj.rys",  # rsoj_ (#825)
+                                 "sok.hgp")  # hsok_ (#823)
 
 # Every slot a legality table covers: each target's native slot, then the
 # engine slots.
@@ -307,6 +309,12 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "has no option surface: one warp per bra record, the two gradients "
         "on the 2D integrals, one batch, and a lever on it is a follow-up "
         "nobody has declared"
+    ),
+    "sok.hgp": (
+        "the HGP spin-orbit exchange kernel (gradient.kernel_hsok, #823) has "
+        "no option surface: kernel_hk's nest, one unit per K class in its "
+        "own order, one batch, and a lever on it is a follow-up nobody has "
+        "declared"
     ),
     "j.rys": (
         "no kernel-body lever is admitted on a Rys Target.J unless its entry "

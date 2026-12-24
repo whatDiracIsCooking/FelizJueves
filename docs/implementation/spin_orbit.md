@@ -13,10 +13,10 @@ through (dd|dd) ("The exchange kernel `sok_`" below), `soeri3_`'s HGP twin `hsoe
 `hsoj_` (#822), the same through (dd|dd) ("`hsoj_`" below), and `sok_`'s
 Rys twin `rsok_` (#826), the same through (dd|dd) ("`rsok_`" below),
 and `rsoj_` on Rys (#825), the same ("The Rys Coulomb kernel
-`rsoj_`" below). Everything else:
-nothing generated, compiled, run on a
-card, measured or scored. No FreeBreakfast step consumes these yet: the
-emitters are built ahead of one.**
+`rsoj_`" below), and `sok_`'s HGP twin `hsok_` (#823), the same through
+(dd|dd) ("`hsok_`" below). Every (target, engine) pair is now built;
+none is run on a card, measured or scored. No FreeBreakfast step consumes
+these yet: the emitters are built ahead of one.**
 
 ## The integral
 
@@ -463,4 +463,61 @@ What was checked (test/test_kernel_rsoj.py, test/test_emit_rsoj.py),
   through (dd|dd) compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4
   (`gfx1200`) (162 cases, 9m12s at `-n 2`),
   no warning in the generated text. No card, no device test, nothing
+
+## `hsok_`: `K_k` on HGP (#823, `gradient/kernel_hsok.py`)
+
+    build_hsok_kernel((la, lc, lb, ld) | spec) -> Kernel   hsok_{la}{lc}_{lb}{ld}
+    hsok_spec(la, lc, lb, ld) -> Spec   coulomb/d0/(la,lc|lb,ld)/b1/sok.hgp/literal
+
+`sok_`'s matrix, `K_k(ab) = SUM_cd D_cd W_k(ac|db)`, on `kernel_hk`'s nest
+(one block per bra shell pair, one thread per contracted quartet, the bra
+record and its exponents staged in shared memory). `am` is K's Hermite
+pairing, as `hk_`'s and `sok_`'s: the HGP bra pair `(a, c)` carries both
+gradients (electron 1), the ket `(b, d)` none. `W_k` has no bra-ket
+symmetry and the gradients break the bra's within-pair one, so `hk_`'s
+orbits do not carry over: each K class is its own unit, every ordered
+quartet visited once at weight 1 (`hk_`'s ordered mode, the only one).
+
+THE ROUTE is `hsoj_`'s (#822) on the bra pair `(a, c)`: `W_k(ac|bd) =
+eps_kij d_A,i d_C,j (ac|bd)`, each centre derivative by the Cartesian rule,
+the four shifted classes `(a+-1_i, c+-1_j|bd)` with primitive weights `4
+alpha gamma`, `2 alpha`, `2 gamma`, 1 riding on four contractions of one
+VRR (Boys order `L + 2`), an HRR per shifted class after the nest, each cut
+(`hrr.sub_dag`) to the targets the curl reads. THE DEPOSIT differs: the
+density contracts `c`, which the curl moves, so nothing is pre-contracted;
+per `(a, c, b, d)` the six `X_ij`, `w_k = X_ij - X_ji`, and `x_k(a, b) +=
+D[c][d] w_k` into a thread-private buffer, then `K[k, oa + a, ob + b] +=
+x_k(a, b)` by `AtomicAdd` (`3 na nb` per quartet; `kernel_hk._deposit`'s
+shape). `D` read where the quartet puts it, no symmetry assumed, no mirror;
+`K` zeroed by the caller, who forms `K_k - K_k^T`. No screen (`sok_`'s
+reason), no lever (slot `sok.hgp`, refused by default). `python -m
+felizjueves.emit --hsok-l [LMAX]`, `LMAX <= HSOK_L_MAX = 2` (1 bare: 16
+units), never in the default nor KERNEL_GEN_CMD. The module is
+self-contained over `kernel_hj` and `kernel_ghj` (it does not import
+`kernel_hsoj`).
+
+What was checked (test/test_kernel_hsok.py, test/test_emit_hsok.py),
+2026-12-24, a device-less cloud container:
+
+- every K class through (dd|dd), 81, interpreted on a three-centre s/p/d
+  basis against `host_so.so_quartet` over the class's ordered quartets at
+  `F64_REL` of max|want| (at most 188.3 eps, (dp|dp)), and against the MMD
+  twin `sok_`'s interpreted launch of the same class at test_hgp_eri.py's
+  cross-engine bound, 1e-12 of the larger side's max (at most 183.3 eps,
+  (dp|dp)); classes with `L + 2 > FAST_L_MAX` are `slow`;
+- libcint's 36 witness quartets (H2O/STO-3G + d, its RHF density), each
+  launch restricted to the quartet's bra and ket pairs, at `sok_`'s witness
+  bar, `F64_REL` of the `|.|`-term round-off scale (at most 26.3 eps of
+  it): four quartets contract to exactly 0 in libcint, their `|.|` scale
+  too, so max|want| is no scale there and the launch is held to exactly 0
+  (it is);
+- the whole `K_k` of the s, p pair against `so_k` (1.2e-15 of max) and
+  `sok_matrix` (8.4e-16), `slow`;
+- goldens for (ss|ss) and the four one-p classes on both vendors; every
+  K class through (dd|dd) but (dd|dd) itself (80 units per vendor)
+  compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), no
+  warning in the generated text, slowest 236 s (nvcc, (pd|dd)). (dd|dd)
+  (~6.5 MB of text, above `hsoj_`'s 5.7 MB unit that nvcc ran out of
+  memory on beside other compiles) is out of the test's set
+  (`UNCOMPILED`) and was not compiled. No card, no device test, nothing
   measured.
