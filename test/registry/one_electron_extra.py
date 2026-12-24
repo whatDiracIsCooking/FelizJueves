@@ -1,5 +1,6 @@
-"""The dipole `MU`, the quadrupole, and the one-electron matrices on the HGP
-and Rys engines: tree-state's `references/one-electron-extra.md`."""
+"""The dipole `MU`, the quadrupole, the octopole, and the one-electron
+matrices on the HGP and Rys engines: tree-state's
+`references/one-electron-extra.md`."""
 
 from __future__ import annotations
 
@@ -28,6 +29,11 @@ CASES = [
     # The Rys quadrupole through (ff): interpreted, and compiled by nvcc and
     # hipcc; never on a card.
     *ladder("rys", "quadrupole", 0, compile=range(7)),
+    # The octopole on all three engines through (ff): interpreted (against
+    # the host and libcint's int1e_rrr_cart), compile tests written; never on
+    # a card.
+    *(case for e in ("mmd", "hgp", "rys")
+      for case in ladder(e, "octopole", 0, compile=range(7))),
 ]
 
 # HGP one-electron: s and p shells only (kernel_hgp.L_MAX = 1).
@@ -90,4 +96,7 @@ TESTS = {
     "test/test_emit_rys_one_e.py::test_X_compiles_the_unit": Classes("rys", "s"),
     "test/test_emit_rys_quad.py::test_X_compiles_the_unit":
         Classes("rys", "quadrupole"),
+    # the unit's name (oct_ / hoct_ / roct_) names its engine
+    "test/test_emit_oct.py::test_X_compiles_the_unit":
+        Classes("mmd", "octopole"),
 }

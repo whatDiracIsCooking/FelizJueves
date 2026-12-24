@@ -152,11 +152,12 @@ def test_the_target_enum_is_widened_not_renamed() -> None:
     # exchange derivative matrices `kx1` and `kxc`, quartets at d1 only,
     # and #688 the Coulomb one's ip1 bra half `jx`, a pair at d1 only,
     # and the packed full ERI `eri`, a quartet in AO order, and the dense
-    # one `eri_dense`, an ordered quartet in AO order.
+    # one `eri_dense`, an ordered quartet in AO order, and the octopole
+    # matrix `octopole`, a pair class.
     assert [t.value for t in Target] == [
         "j", "dq", "jab", "k", "s", "t", "v", "f", "schwarz", "sx", "metric",
         "eri3", "pair_bound", "record_bound", "dipole", "quadrupole", "kx1",
-        "kxc", "jx", "eri", "eri_dense", "soj", "sok", "soeri3"]
+        "kxc", "jx", "eri", "eri_dense", "soj", "sok", "soeri3", "octopole"]
     assert AM_LENGTH == {
         Target.J: 4, Target.DQ: 2, Target.JAB: 2, Target.K: 4,
         Target.S: 2, Target.T: 2, Target.V: 2, Target.F: 4,
@@ -164,7 +165,7 @@ def test_the_target_enum_is_widened_not_renamed() -> None:
         Target.PAIR_BOUND: 2, Target.RECORD_BOUND: 2, Target.DIPOLE: 2,
         Target.QUADRUPOLE: 2, Target.KX1: 4, Target.KXC: 4, Target.JX: 2,
         Target.ERI: 4, Target.ERI_DENSE: 4, Target.SOJ: 2, Target.SOK: 4,
-        Target.SOERI3: 3,
+        Target.SOERI3: 3, Target.OCTOPOLE: 2,
     }
 
 
@@ -253,10 +254,10 @@ def test_the_operator_enum_is_widened_not_renamed() -> None:
     # The first widening of a field that had one legal value since the key
     # was designed: COULOMB keeps its place and its value. #518 appends
     # `dipole` the same way, the quadrupole appends `quadrupole`, and the F12
-    # factor (#816) `yukawa` and `slater`.
+    # factor (#816) `yukawa` and `slater`, and the octopole `octopole`.
     assert [o.value for o in Operator] == [
         "coulomb", "overlap", "kinetic", "nuclear", "dipole", "quadrupole",
-        "yukawa", "slater"]
+        "yukawa", "slater", "octopole"]
     assert (Operator.OVERLAP, Operator.KINETIC, Operator.NUCLEAR,
             Operator.DIPOLE) == ("overlap", "kinetic", "nuclear", "dipole")
 
@@ -278,6 +279,7 @@ def test_operator_of_pins_each_target_to_one_operator() -> None:
         Target.ERI_DENSE: Operator.COULOMB,
         Target.SOJ: Operator.COULOMB, Target.SOK: Operator.COULOMB,
         Target.SOERI3: Operator.COULOMB,
+        Target.OCTOPOLE: Operator.OCTOPOLE,
     }
     assert set(OPERATOR_OF) == set(Target) == set(AM_LENGTH)
 

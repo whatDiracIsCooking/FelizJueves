@@ -1859,6 +1859,96 @@ def quadrupole_integrals(name: str = QUADRUPOLE,
         arr("int1e_rr_cart:zero", (ncomp, nao, nao)))
 
 
+# --- the octopole witness -----------------------------------------------------
+#
+# libcint's Cartesian third moments `<m| (r - C)_d (r - C)_e (r - C)_f |n>`
+# (`int1e_rrr_cart` under `mol.with_common_orig(C)`) on the f-bearing
+# density-free dipole fixture's inputs (`hf_ccpvtz_dipole`: HF/cc-pVTZ with
+# its f shells, every class (ss) through (ff)), at that fixture's own non-zero
+# origin only (the origin at 0 is reached by the shift identity, which the
+# generator checks against a fresh `C = 0` call before it writes; recording it
+# too would double a ~0.5 MB witness). libcint gives 27 components, `9 d + 3 e
+# + f`; the generator refuses unless every permutation of an index triple is
+# bitwise its sorted twin, and records the ten of `OCTOPOLE_COMPONENTS`
+# (`cartesians(3)` order, the octopole kernels'). Only each component's
+# UPPER triangle `m <= n` is recorded (`np.triu_indices`, libcint's own
+# values; the whole would pass the repo's 512 KB file cap), and the loader
+# mirrors it: libcint's lower triangle is not bitwise its upper's mirror
+# (1.6e-14 apart at writing), so the generator refuses unless the two agree
+# to `OCTOPOLE_MIRROR_TOL` of the largest `|rrr|`. Not a fixture of its own,
+# for the quadrupole witness's reason: it lives in `octopole/` and
+# `octopole_integrals()` loads it with its parent, its inputs held to the
+# parent's exactly.
+
+OCTOPOLE_DIR = Path(__file__).resolve().parent / "octopole"
+OCTOPOLE = "hf_ccpvtz_octopole"
+OCTOPOLE_SCHEMA = 1
+OCTOPOLE_COMPONENTS = ("xxx", "xxy", "xxz", "xyy", "xyz", "xzz", "yyy", "yyz",
+                       "yzz", "zzz")
+OCTOPOLE_MIRROR_TOL = 1e-14
+# The ten recorded components' indices in libcint's 27 (`9 d + 3 e + f`).
+RRR_KEPT = tuple(9 * d + 3 * e + f for d in range(3) for e in range(d, 3)
+                 for f in range(e, 3))
+
+
+@dataclass(frozen=True)
+class OctopoleIntegrals:
+    """The octopole witness and its parent dipole fixture, checked as one."""
+
+    path: Path
+    provenance: dict[str, Any]
+    parent: DipoleIntegrals
+    origin: np.ndarray  # C, Bohr: the parent's own dipole_origin
+    rrr: np.ndarray  # <m|(r - C)_d (r - C)_e (r - C)_f|n>, (10, nao, nao),
+    # libcint's upper triangle mirrored
+
+
+def octopole_integrals(name: str = OCTOPOLE, where: Path = OCTOPOLE_DIR,
+                       fixtures: Path = FIXTURES) -> OctopoleIntegrals:
+    """Load the octopole witness `name` and hold its inputs to the parent
+    fixture it names, exactly; refuse a mismatch by field."""
+    path = where / f"{name}.json"
+    raw = json.loads(path.read_text())
+    if raw.get("schema") != OCTOPOLE_SCHEMA or raw.get("name") != name:
+        raise _fail(path, f"not a schema-{OCTOPOLE_SCHEMA} octopole "
+                          f"witness named {name}")
+    parent = dipole_integrals(raw["parent"], fixtures)
+    pv, ppv = raw["provenance"], parent.fixture.provenance
+    want = {"mol": ppv.mol, "basis": ppv.basis, "cart": ppv.cart,
+            "nao": parent.fixture.nao}
+    for k, v in want.items():
+        if pv.get(k) != v:
+            raise _fail(path, f"provenance.{k} is not the parent's "
+                              f"({pv.get(k)!r} against {v!r})")
+    if tuple(raw.get("components", ())) != OCTOPOLE_COMPONENTS:
+        raise _fail(path, f"components are not {OCTOPOLE_COMPONENTS}")
+    nao = parent.fixture.nao
+
+    def arr(key: str, shape: tuple[int, ...]) -> np.ndarray:
+        enc = raw["arrays"][key]
+        if tuple(enc["shape"]) != shape:
+            raise _fail(path, f"arrays.{key} has shape {enc['shape']}, not "
+                              f"{list(shape)}")
+        a = np.array(_floats(path, key, enc["values"], int(np.prod(shape))),
+                     dtype=np.float64).reshape(shape)
+        a.setflags(write=False)
+        return a
+
+    origin = arr("origin", (3,))
+    if not np.array_equal(origin, parent.origin):
+        raise _fail(path, f"origin {origin.tolist()} is not the parent's "
+                          f"{parent.origin.tolist()}")
+    iu = np.triu_indices(nao)
+    upper = arr("int1e_rrr_cart:origin:upper",
+                (len(OCTOPOLE_COMPONENTS), len(iu[0])))
+    rrr = np.zeros((len(OCTOPOLE_COMPONENTS), nao, nao))
+    for k in range(len(OCTOPOLE_COMPONENTS)):
+        rrr[k][iu] = upper[k]
+        rrr[k][iu[1], iu[0]] = upper[k]
+    rrr.setflags(write=False)
+    return OctopoleIntegrals(path, pv, parent, origin, rrr)
+
+
 # --- the gradient fixtures (#550) ---------------------------------------------
 
 

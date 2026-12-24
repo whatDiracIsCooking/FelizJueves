@@ -467,9 +467,11 @@ class OneERec:
 _ONE_E_OPERATOR = {Target.S: Operator.OVERLAP, Target.T: Operator.KINETIC,
                    Target.V: Operator.NUCLEAR,
                    Target.DIPOLE: Operator.DIPOLE,  # #521: kernel_mu
-                   Target.QUADRUPOLE: Operator.QUADRUPOLE}  # kernel_mu, e = 2
+                   Target.QUADRUPOLE: Operator.QUADRUPOLE,  # kernel_mu, e = 2
+                   Target.OCTOPOLE: Operator.OCTOPOLE}  # kernel_mu, e = 3
 # The multipole order of each multipole target's walk (kernel_mu.ORDER).
-_MULTIPOLE_ORDER = {Target.DIPOLE: 1, Target.QUADRUPOLE: 2}
+_MULTIPOLE_ORDER = {Target.DIPOLE: 1, Target.QUADRUPOLE: 2,
+                    Target.OCTOPOLE: 3}
 
 
 @dataclass(frozen=True)
@@ -745,7 +747,8 @@ def walk_one_electron(plan: OneELaunch, basis: Basis, target: Target, *,
     the dipole, `e = 1`, and the quadrupole, `e = 2`) TO 0: a difference
     means a record carries a wrong value, never a rounding. `S`, `T` and `V`
     are one `n_ao x n_ao` matrix; `MU` is three, x, y, z, for the dipole
-    and six, xx, xy, xz, yy, yz, zz, for the quadrupole. `basis` supplies
+    and six, xx, xy, xz, yy, yz, zz, for the quadrupole, and ten,
+    `cartesians(3)`, for the octopole (`e = 3`). `basis` supplies
     only the momenta and the AO layout.
     Nothing is memoised, and no kernel is built or interpreted.
     """

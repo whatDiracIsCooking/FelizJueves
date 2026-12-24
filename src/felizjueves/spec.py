@@ -245,6 +245,19 @@ which is a linear combination of them the consumer forms. Unbatched for the
 dipole's structural reason; HGP is legal, as for the dipole (below), and
 so is Rys (`one_electron.kernel_rys`, below).
 
+AN OCTOPOLE CLASS IS THE DIPOLE'S AT `e = 3`. `Target.OCTOPOLE` is the
+matrix of Cartesian third moments `O^{def}_ab = <a| q (r_d - C_d)(r_e -
+C_e)(r_f - C_f) |b>`, the ten components xxx, xxy, xxz, xyy, xyz, xzz, yyy,
+yyz, yzz, zzz (`cartesians(3)` order, the distinct entries of libcint's
+27-component `int1e_rrr`), of operator `Operator.OCTOPOLE`, the origin `C`
+and charge `q` runtime inputs as the dipole's are. Its class is the pair
+`(la, lb)`, key ``octopole/d0/(la,lb)/b1/octopole/literal``, built by the
+dipole's builder at `e = 3` (`one_electron.kernel_mu`, `oct_{la}{lb}`).
+Raw third moments, not the traceless tensor. Unbatched for the dipole's
+structural reason; legal on HGP (`one_electron.kernel_hgp`, `hoct_`) and
+Rys (`one_electron.kernel_rys`, `roct_`), the operator moved onto the ket
+three times. Last in `Target` so no slot table reorders; d0 only.
+
 AN HGP ONE-ELECTRON CLASS. `Target.S`, `T`, `V`, `DIPOLE` and `QUADRUPOLE`
 are legal on `Engine.HGP` too: `one_electron.kernel_hgp` builds each on Head-Gordon &
 Pople's split of Obara & Saika's one-electron recurrences (a VRR on the bra
@@ -510,6 +523,8 @@ class Operator(StrEnum):
     # `METRIC` and `ERI3` at derivative order 0 (`F12_OPERATORS` below).
     YUKAWA = "yukawa"  # exp(-g r12) / r12, g a runtime argument
     SLATER = "slater"  # exp(-g r12)
+    # The third-moment (octopole) operator: e = 3, ten components.
+    OCTOPOLE = "octopole"  # <a|q (r-C)_d (r-C)_e (r-C)_f|b>
 
 
 class Target(StrEnum):
@@ -603,6 +618,12 @@ class Target(StrEnum):
     SOJ = "soj"
     SOK = "sok"
     SOERI3 = "soeri3"
+    # The Cartesian third moments <a| q (r - C)_d (r - C)_e (r - C)_f |b>,
+    # the ten components xxx, xxy, xxz, xyy, xyz, xzz, yyy, yyz, yzz, zzz
+    # (cartesians(3) order), a PAIR class (la, lb): the dipole's builder at
+    # e = 3 (module docstring "AN OCTOPOLE CLASS"). Last in the enum so no
+    # slot table reorders.
+    OCTOPOLE = "octopole"
 
 
 class Engine(StrEnum):
@@ -629,6 +650,7 @@ AM_LENGTH: dict[Target, int] = {
     Target.RECORD_BOUND: 2, Target.DIPOLE: 2, Target.QUADRUPOLE: 2,
     Target.KX1: 4, Target.KXC: 4, Target.JX: 2, Target.ERI: 4,
     Target.ERI_DENSE: 4, Target.SOJ: 2, Target.SOK: 4, Target.SOERI3: 3,
+    Target.OCTOPOLE: 2,
 }
 
 
@@ -652,6 +674,7 @@ OPERATOR_OF: dict[Target, Operator] = {
     # the functions (electron coordinates, not nuclear: derivative order 0)
     Target.SOJ: Operator.COULOMB, Target.SOK: Operator.COULOMB,
     Target.SOERI3: Operator.COULOMB,
+    Target.OCTOPOLE: Operator.OCTOPOLE,
 }
 
 # THE F12 OPERATORS (#816). `OPERATOR_OF` stays each target's one DEFAULT
@@ -704,7 +727,7 @@ _NO_HGP_PAIR = (
 _NO_HGP_ONE_E = (
     "the HGP engine is the two-electron VRR/HRR of [Fock] §3.1, and its "
     "one-electron instance (one_electron.kernel_hgp) covers S, T, V, the "
-    "dipole and the quadrupole only; this one-electron kernel is "
+    "dipole, the quadrupole and the octopole only; this one-electron kernel is "
     "McMurchie-Davidson's E fragment, and an HGP instance of it is a "
     "follow-up nobody has declared"
 )
@@ -719,7 +742,7 @@ def _mmd_only(what: str) -> str:
 _NO_RYS = (
     "the Rys engine is built for the fused F (eri/fock/kernel_frys.py), "
     "the split J and K (eri/hjk/kernel_rj.py, kernel_rk.py), the "
-    "one-electron S, T, V, dipole and quadrupole "
+    "one-electron S, T, V, dipole, quadrupole and octopole "
     "(one_electron/kernel_rys.py), the DF metric "
     "(eri/density_fit/kernel_rmetric.py) and the three-center (mn|P) "
     "(eri/density_fit/kernel_reri3.py) only: its VRR feeds the HGP HRR of "
@@ -728,8 +751,8 @@ _NO_RYS = (
     "follow-up nobody has declared"
 )
 _RYS_TARGETS = (Target.F, Target.J, Target.K, Target.S, Target.T, Target.V,
-                Target.DIPOLE, Target.QUADRUPOLE, Target.METRIC,
-                Target.ERI3)
+                Target.DIPOLE, Target.QUADRUPOLE, Target.OCTOPOLE,
+                Target.METRIC, Target.ERI3)
 
 
 _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
@@ -744,7 +767,7 @@ _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
         "the dressed record bound is the E fragment and a closed form per "
         "primitive-pair record, with no ERI recurrence for HGP to replace"
     ),
-    # S, T, V, DIPOLE and QUADRUPOLE are legal on HGP
+    # S, T, V, DIPOLE, QUADRUPOLE and OCTOPOLE are legal on HGP
     # (`one_electron.kernel_hgp`): the module docstring's "AN HGP
     # ONE-ELECTRON CLASS".
     (Target.SX, Engine.HGP): _NO_HGP_ONE_E,
@@ -814,6 +837,7 @@ _PAIR_BATCH_REFUSAL: dict[Target, str] = {
     Target.SX: _STRUCTURAL,
     Target.DIPOLE: _STRUCTURAL,
     Target.QUADRUPOLE: _STRUCTURAL,
+    Target.OCTOPOLE: _STRUCTURAL,
     Target.T: _STRUCTURAL,
     Target.V: (
         "unbatched by milestone 11's decision -- V does have Hermite targets "

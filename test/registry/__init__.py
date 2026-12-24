@@ -160,6 +160,8 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "s": ("mmd", "s", 0), "t": ("mmd", "t", 0), "v": ("mmd", "v", 0),
     "dq": ("mmd", "dq", 0), "jab": ("mmd", "jab", 0),
     "mu": ("mmd", "dipole", 0), "quad": ("mmd", "quadrupole", 0),
+    "oct": ("mmd", "octopole", 0), "hoct": ("hgp", "octopole", 0),
+    "roct": ("rys", "octopole", 0),
     "metric": ("mmd", "metric", 0), "eri3": ("mmd", "eri3", 0),
     "peri3": ("mmd", "eri3", 0),  # the packed form (FreeBreakfast#1680)
     "speri3": ("mmd", "eri3", 0),  # its spherical-aux mode (#743)

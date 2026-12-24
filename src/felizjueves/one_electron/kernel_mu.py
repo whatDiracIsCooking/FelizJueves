@@ -1,12 +1,15 @@
-"""The dipole kernel, `Target.DIPOLE`, built as a `Kernel` (#521), and the
-quadrupole kernel, `Target.QUADRUPOLE`, the same builder at `e = 2`.
+"""The dipole kernel, `Target.DIPOLE`, built as a `Kernel` (#521), the
+quadrupole kernel, `Target.QUADRUPOLE`, the same builder at `e = 2`, and the
+octopole kernel, `Target.OCTOPOLE`, at `e = 3`.
 
     build_mu_kernel(spec | (la, lb), *, with_overlap=False) -> Kernel
     build_quad_kernel(spec | (la, lb))                      -> Kernel
+    build_oct_kernel(spec | (la, lb))                       -> Kernel
     mu_name(spec | (la, lb), *, with_overlap=False)         -> str, unbuilt
     quad_name(spec | (la, lb))                              -> str, unbuilt
-    mu_spec(la, lb) / quad_spec(la, lb)                     -> Spec
-    n_components(with_overlap=False, e=1)                   -> 3, 4 or 6
+    oct_name(spec | (la, lb))                               -> str, unbuilt
+    mu_spec(la, lb) / quad_spec(la, lb) / oct_spec(la, lb)  -> Spec
+    n_components(with_overlap=False, e=1)                   -> 3, 4, 6 or 10
     launch_shape(n_rec, threads)                            -> (grid, block)
 
 THE QUADRUPOLE. `Target.QUADRUPOLE` (`spec.py`, "A QUADRUPOLE CLASS") is
@@ -19,6 +22,14 @@ also forms `hiz = 0.5 / zeta`, as every fragment that reads it does.
 `with_overlap` is the dipole's alone (`from_order = 0` at `e = 2` would also
 write the dipole); a quadrupole spec refuses it. Everything below that says
 "dipole" holds for the quadrupole with six components for three.
+
+THE OCTOPOLE. `Target.OCTOPOLE` (`spec.py`, "AN OCTOPOLE CLASS") is the
+same kernel at `e = 3`: `oct_{la}{lb}` writes the ten raw third moments
+`<a| q (r - C)_d (r - C)_e (r - C)_f |b>`, xxx, xxy, xxz, xyy, xyz, xzz,
+yyy, yyz, yzz, zzz (`e_fragment.multipole_components(3)`), into
+`MU[10, n_ao, n_ao]`, with the dipole's parameter block, record, `sq` and
+scatter unchanged; `hiz` is formed as at `e = 2` (`M^3_1` reads it). Not
+the traceless tensor; `with_overlap` refused as for the quadrupole.
 
 ONE FUSED KERNEL PER PAIR CLASS WRITES EVERY COMPONENT. `mu^d_ab =
 <a| q (r_d - C_d) |b>`, d = x, y, z, by the Hermite route
@@ -130,11 +141,14 @@ __all__ = [
     "ORDER",
     "ZEROED_MU",
     "build_mu_kernel",
+    "build_oct_kernel",
     "build_quad_kernel",
     "launch_shape",
     "mu_name",
     "mu_spec",
     "n_components",
+    "oct_name",
+    "oct_spec",
     "p_name",
     "quad_name",
     "quad_spec",
@@ -143,8 +157,9 @@ __all__ = [
 MU = "MU"  # the output: [n_comp, n_ao, n_ao]
 E_ORDER = 1  # the dipole: multipole order 1 (a builder fact, not a key field)
 # The multipole order each target's kernel is built at, and its name prefix.
-ORDER = {Target.DIPOLE: E_ORDER, Target.QUADRUPOLE: 2}
-_PREFIX = {Target.DIPOLE: "mu", Target.QUADRUPOLE: "quad"}
+ORDER = {Target.DIPOLE: E_ORDER, Target.QUADRUPOLE: 2, Target.OCTOPOLE: 3}
+_PREFIX = {Target.DIPOLE: "mu", Target.QUADRUPOLE: "quad",
+           Target.OCTOPOLE: "oct"}
 
 ATOMIC_REASON = (
     "AtomicAdd: several primitive records of one shell pair, and both mirror "
@@ -170,6 +185,11 @@ def quad_spec(la: int, lb: int) -> Spec:
     return Spec(Operator.QUADRUPOLE, 0, (la, lb), Target.QUADRUPOLE)
 
 
+def oct_spec(la: int, lb: int) -> Spec:
+    """The pair class `(la, lb)` as a generation key, `Target.OCTOPOLE`."""
+    return Spec(Operator.OCTOPOLE, 0, (la, lb), Target.OCTOPOLE)
+
+
 def _class(cls: Spec | tuple[int, int],
            default=mu_spec) -> tuple[int, int, Target]:
     """`(la, lb, target)` of a dipole or quadrupole key; a bare pair is
@@ -177,10 +197,11 @@ def _class(cls: Spec | tuple[int, int],
     spec = cls if isinstance(cls, Spec) else default(*cls)
     if spec.target not in ORDER:
         raise ValueError(f"{spec.key()} is not a Target.DIPOLE key (nor a "
-                         "Target.QUADRUPOLE one)")
+                         "Target.QUADRUPOLE or Target.OCTOPOLE one)")
     if spec.engine is not Engine.MMD:
-        raise ValueError(f"{spec.key()} is not an MMD key; the HGP dipole "
-                         "and quadrupole are one_electron.kernel_hgp's")
+        raise ValueError(f"{spec.key()} is not an MMD key; the HGP and Rys "
+                         "moments are one_electron.kernel_hgp's and "
+                         "kernel_rys's")
     if spec.levers:
         raise ValueError(f"{spec.key()}: the multipole kernel takes no "
                          "levers")
@@ -190,7 +211,8 @@ def _class(cls: Spec | tuple[int, int],
 
 def n_components(with_overlap: bool = False, e: int = E_ORDER) -> int:
     """`MU`'s leading extent: the components of order `e` (x, y, z at the
-    dipole's `e = 1`; xx, xy, xz, yy, yz, zz at `e = 2`), and `S` first when
+    dipole's `e = 1`; xx, xy, xz, yy, yz, zz at `e = 2`; the ten of
+    `cartesians(3)` at `e = 3`), and `S` first when
     `with_overlap` (the dipole only)."""
     return len(ef.multipole_components(e)) + bool(with_overlap)
 
@@ -210,7 +232,8 @@ def mu_name(cls: Spec | tuple[int, int], *, with_overlap: bool = False
             ) -> str:
     """The name `build_mu_kernel(cls, with_overlap=...)` gives its kernel,
     without building it: `mu_{la}{lb}`, `mu_{la}{lb}_s` with the overlap,
-    and for a quadrupole key `quad_{la}{lb}`."""
+    for a quadrupole key `quad_{la}{lb}`, for an octopole key
+    `oct_{la}{lb}`."""
     la, lb, target = _class(cls)
     return f"{_PREFIX[target]}_{la}{lb}" + ("_s" if with_overlap else "")
 
@@ -218,6 +241,11 @@ def mu_name(cls: Spec | tuple[int, int], *, with_overlap: bool = False
 def quad_name(cls: Spec | tuple[int, int]) -> str:
     """The name `build_quad_kernel(cls)` gives its kernel: `quad_{la}{lb}`."""
     return mu_name(cls if isinstance(cls, Spec) else quad_spec(*cls))
+
+
+def oct_name(cls: Spec | tuple[int, int]) -> str:
+    """The name `build_oct_kernel(cls)` gives its kernel: `oct_{la}{lb}`."""
+    return mu_name(cls if isinstance(cls, Spec) else oct_spec(*cls))
 
 
 def p_name(d: int) -> str:
@@ -320,10 +348,16 @@ def build_mu_kernel(cls: Spec | tuple[int, int], *,
              + (" (component 0 the overlap)" if with_overlap else "")),
         Inline(frag, binds),
     ]
-    what = ("dipole, class (la, lb) = ({la}, {lb}): mu_ab = <a| q (r - C) "
-            "|b>" if target is Target.DIPOLE else
-            "quadrupole, class (la, lb) = ({la}, {lb}): Q_ab = <a| q "
-            "(r - C)_d (r - C)_e |b>, xx xy xz yy yz zz")
+    what = {
+        Target.DIPOLE: ("dipole, class (la, lb) = ({la}, {lb}): mu_ab = <a| "
+                        "q (r - C) |b>"),
+        Target.QUADRUPOLE: ("quadrupole, class (la, lb) = ({la}, {lb}): Q_ab "
+                            "= <a| q (r - C)_d (r - C)_e |b>, xx xy xz yy yz "
+                            "zz"),
+        Target.OCTOPOLE: ("octopole, class (la, lb) = ({la}, {lb}): O_ab = "
+                          "<a| q (r - C)_d (r - C)_e (r - C)_f |b>, xxx xxy "
+                          "xxz xyy xyz xzz yyy yyz yzz zzz"),
+    }[target]
     body: tuple[Stmt, ...] = (
         Note(what.format(la=la, lb=lb)
              + " by the Hermite route (one_electron/multipole.py)"),
@@ -365,3 +399,17 @@ def build_quad_kernel(cls: Spec | tuple[int, int], *,
         raise ValueError(f"{mu_spec(la, lb).key()} is not a "
                          "Target.QUADRUPOLE key")
     return build_mu_kernel(quad_spec(la, lb), name=name)
+
+
+def build_oct_kernel(cls: Spec | tuple[int, int], *,
+                     name: str | None = None) -> Kernel:
+    """The fused octopole kernel of one pair class, its ten components:
+    `build_mu_kernel` at `e = 3` (module docstring, "THE OCTOPOLE").
+
+    `cls` is a `Target.OCTOPOLE` `Spec` or `(la, lb)`.
+    """
+    la, lb, target = _class(cls, default=oct_spec)
+    if target is not Target.OCTOPOLE:
+        raise ValueError(f"{mu_spec(la, lb).key()} is not a "
+                         "Target.OCTOPOLE key")
+    return build_mu_kernel(oct_spec(la, lb), name=name)

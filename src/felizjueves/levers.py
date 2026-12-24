@@ -70,7 +70,8 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
                                  "schwarz", "sx", "metric", "eri3",
                                  "pair_bound", "record_bound", "dipole",
                                  "quadrupole", "kx1", "kxc", "jx", "eri",
-                                 "eri_dense", "soj", "sok", "soeri3")
+                                 "eri_dense", "soj", "sok", "soeri3",
+                                 "octopole")
 
 # THE ENGINE SLOTS (#401). A target built on a recurrence other than its
 # native one keys as `<target>.<engine>` (`spec.Spec.target_slot`), and the
@@ -85,14 +86,15 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
 # one-electron S, T, V, dipole and quadrupole of `one_electron.kernel_rys`,
 # and the Rys metric of `eri.density_fit.kernel_rmetric`, and the Rys
 # three-center of
-# `eri.density_fit.kernel_reri3`; a test pins this to `spec`).
+# `eri.density_fit.kernel_reri3`; and the octopole on HGP and Rys, last so
+# no earlier slot moves; a test pins this to `spec`).
 ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "dipole.hgp", "quadrupole.hgp",
                                  "metric.hgp", "eri3.hgp",
                                  "f.rys", "j.rys", "k.rys", "s.rys", "t.rys",
                                  "v.rys", "dipole.rys", "quadrupole.rys",
                                  "metric.rys",
-                                 "eri3.rys")
+                                 "eri3.rys", "octopole.hgp", "octopole.rys")
 
 # Every slot a legality table covers: each target's native slot, then the
 # engine slots.
@@ -188,6 +190,7 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
     ),
     "dipole": f"the dipole kernel {_ONE_THREAD_PER_RECORD}",
     "quadrupole": f"the quadrupole kernel {_ONE_THREAD_PER_RECORD}",
+    "octopole": f"the octopole kernel {_ONE_THREAD_PER_RECORD}",
     **{slot: (
         "the exchange derivative matrix (hessian.kernel_kx) has no option "
         "surface: gk's rolled form with a matrix scatter, one batch, and a "
@@ -227,7 +230,8 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "pair and an HRR on contracted values, one batch, and a lever on it "
         "is a follow-up nobody has declared"
     ) for slot, what in (("s", "S"), ("t", "T"), ("v", "V"),
-                         ("dipole", "dipole"), ("quadrupole", "quadrupole"))},
+                         ("dipole", "dipole"), ("quadrupole", "quadrupole"),
+                         ("octopole", "octopole"))},
     "metric.hgp": (
         "the HGP metric (P|Q) has no option surface: it is the VRR of "
         "(lP 0|lQ 0) with exponent-0 partners, one batch, and an HGP metric "
@@ -257,7 +261,8 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "has declared"
     ) for slot, what in (("s", "S"), ("t", "T"), ("v", "V"),
                          ("dipole", "dipole"),
-                         ("quadrupole", "quadrupole"))},
+                         ("quadrupole", "quadrupole"),
+                         ("octopole", "octopole"))},
     "eri3.rys": (
         "the Rys three-center (mn|P) (eri.density_fit.kernel_reri3) has no "
         "option surface: kernel_hgp's (mn|P) skeleton with the Rys rule and "

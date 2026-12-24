@@ -1,5 +1,5 @@
-"""The one-electron kernels by the HGP route: `S`, `T`, `V`, the dipole and
-the quadrupole.
+"""The one-electron kernels by the HGP route: `S`, `T`, `V`, the dipole,
+the quadrupole and the octopole.
 
     build_hgp_kernel(spec | (target, la, lb)) -> Kernel   one per class
     hgp_name(spec | (target, la, lb))         -> str      its name, unbuilt
@@ -7,9 +7,10 @@ the quadrupole.
     pair_arrays(target)                       -> names    its per-pair arrays
     launch_shape(n_pair, threads)             -> (grid, block)
 
-`Target.S`, `T`, `V`, `DIPOLE` and `QUADRUPOLE` on `Engine.HGP` (`spec.py`,
-"AN HGP ONE-ELECTRON CLASS"), Cartesian: `S`, `T` and `V` for s and p shells
-(`L_MAX = 1`), the two moments through f (`MOMENT_L_MAX = 3`, `l_max`). The
+`Target.S`, `T`, `V`, `DIPOLE`, `QUADRUPOLE` and `OCTOPOLE` on `Engine.HGP`
+(`spec.py`, "AN HGP ONE-ELECTRON CLASS"), Cartesian: `S`, `T` and `V` for s
+and p shells (`L_MAX = 1`), the three moments through f (`MOMENT_L_MAX = 3`,
+`l_max`). The
 MMD kernels (`kernel_s`, `kernel_t`, `kernel_v`, `kernel_mu`) are untouched;
 this is the second engine's instance of the same five matrices, promoted
 from the spike `experimental/hgp/one_electron/hgp1e.py`, whose route it
@@ -36,6 +37,8 @@ Each operator is a combination of contracted overlap-type integrals:
     MU_d  q [(a|b+1_d) + (B_d - C_d) (a|b)]                    VRR to la+lb+1
     Q_de  q [(a|b+1_d+1_e) + BC_e (a|b+1_d) + BC_d (a|b+1_e)
              + BC_d BC_e (a|b)]                                VRR to la+lb+2
+    O_def q SUM_{S subset of (d, e, f)} PROD_{k not in S} BC_k
+              (a|b + SUM_{k in S} 1_k)                         VRR to la+lb+3
     T     (2 lb + 3) (a|b)_1 - 2 SUM_d (a|b+2_d)_2
           - 1/2 SUM_d b_d (b_d - 1) (a|b-2_d)_0                VRR to la+lb+2
     V     -SUM_C Z_C (a|b)^{(0)}_C                             VRR to la+lb
@@ -49,7 +52,10 @@ terms collected: `SUM_d (2 b_d + 1) = 2 lb + 3`.) The moments move the
 operator onto the ket: `(r - C)_d = (r - B)_d + BC_d`, `BC = B - C`, and
 `(r - B)_d |b> = |b+1_d>`, applied once for `MU` and twice for `Q` (the
 raw second moments, `kernel_mu.build_quad_kernel`'s six components xx, xy,
-xz, yy, yz, zz in `cartesians(2)` order, not the traceless tensor). `V`
+xz, yy, yz, zz in `cartesians(2)` order, not the traceless tensor), and
+three times for `O` (the raw third moments, `kernel_mu.build_oct_kernel`'s
+ten components in `cartesians(3)` order: the eight terms of the product
+`(|+1_d> + BC_d)(|+1_e> + BC_e)(|+1_f> + BC_f)`, most shifts first). `V`
 sums the nuclei into one table before the HRR, so its HRR also runs once
 per shell pair.
 
@@ -69,8 +75,8 @@ coefficients, give the two one-electron VRRs:
 The HRR is `hgp.hrr.reduce` (eq 28's bra half, `c = d = 0`), closed over the
 class's targets and spelled by `hgp.recurrence.hrr_body` (its `name=` hook
 prefixes `T`'s three tables). `S` reads the targets `(a|b)`; `MU` the
-targets `(a|b)` and `(a|b+1_d)` of one table, one DAG over their union, and
-`Q` those and `(a|b+1_d+1_e)`;
+targets `(a|b)` and `(a|b+1_d)` of one table, one DAG over their union,
+`Q` those and `(a|b+1_d+1_e)`, and `O` those and `(a|b+1_d+1_e+1_f)`;
 `T` table 0 `(a|b-2_d)` (absent through p: `b_d <= 1`), table 1 `(a|b)`
 and table 2 `(a|b+2_d)`.
 
@@ -109,15 +115,15 @@ per axis, `kernel_s`'s names) plus a per-pair block:
             rec0 rec1 off_a off_b  [n_pair]  (I32)      per shell pair
             ab_x ab_y ab_z  [b_x b_y b_z]  [n_pair]     A - B  [and B]
             [n_nuc (I32)  Z[n_nuc]  Cnuc[n_nuc, 3]]     V only
-            [C_x C_y C_z q (F64)]                       DIPOLE, QUADRUPOLE
+            [C_x C_y C_z q (F64)]                       the moments
             S | T | V [n_ao, n_ao]  or  MU[n_comp, n_ao, n_ao]  (OUT, stored)
 
 `P` is `V`'s only (`P - C`); `eb_ket`, the ket primitive's exponent, `T`'s
 only (`kernel_t`'s name); `B`, the ket shell's centre, the two moments' only
-(`B - C`); `n_comp` is 3 for the dipole and 6 for the quadrupole
-(`n_components`). `ab_*` is `A - B` exactly, from the centres, not from the record
-arrays' `PB - PA`. `pair_arrays(target)` names the per-pair block; the
-records of pair `n` are `rec0[n] <= k < rec1[n]`, contiguous, as
+(`B - C`); `n_comp` is 3 for the dipole, 6 for the quadrupole and 10 for
+the octopole (`n_components`). `ab_*` is `A - B` exactly, from the centres,
+not from the record arrays' `PB - PA`. `pair_arrays(target)` names the
+per-pair block; the records of pair `n` are `rec0[n] <= k < rec1[n]`, contiguous, as
 `launch.OneEClass.blocks` lays them out.
 
 ROUND-OFF, NOT BITWISE, against the MMD host references
@@ -131,6 +137,7 @@ interpreter nor `reference/`.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable
 from types import MappingProxyType
@@ -182,18 +189,30 @@ __all__ = [
 ]
 
 L_MAX = 1  # S, T, V: s and p shells, the scope they are built and checked for
-MOMENT_L_MAX = 3  # the dipole and quadrupole: built and checked through f
-TARGETS = (Target.S, Target.T, Target.V, Target.DIPOLE, Target.QUADRUPOLE)
-MOMENTS = (Target.DIPOLE, Target.QUADRUPOLE)  # (r - C)^e on the ket, e = 1, 2
+MOMENT_L_MAX = 3  # the three moments: built and checked through f
+TARGETS = (Target.S, Target.T, Target.V, Target.DIPOLE, Target.QUADRUPOLE,
+           Target.OCTOPOLE)
+# (r - C)^e on the ket, e = 1, 2, 3
+MOMENTS = (Target.DIPOLE, Target.QUADRUPOLE, Target.OCTOPOLE)
 PAIR = "pair"  # the contracted shell pair: one thread each
 OUT = {Target.S: "S", Target.T: "T", Target.V: "V", Target.DIPOLE: "MU",
-       Target.QUADRUPOLE: "MU"}
+       Target.QUADRUPOLE: "MU", Target.OCTOPOLE: "MU"}
 _PREFIX = {Target.S: "hs", Target.T: "ht", Target.V: "hv",
-           Target.DIPOLE: "hmu", Target.QUADRUPOLE: "hquad"}
+           Target.DIPOLE: "hmu", Target.QUADRUPOLE: "hquad",
+           Target.OCTOPOLE: "hoct"}
 # The quadrupole's components, `cartesians(2)` order (xx xy xz yy yz zz), as
 # the axis pairs (d, e), d <= e: kernel_mu.build_quad_kernel's order.
 _QUAD = tuple(tuple(d for d in range(3) for _ in range(c[d]))
               for c in vrr.cartesians(2))
+# The octopole's: `cartesians(3)` order (xxx xxy xxz xyy xyz xzz yyy yyz yzz
+# zzz) as axis triples (d, e, f), d <= e <= f: kernel_mu.build_oct_kernel's.
+_OCT = tuple(tuple(d for d in range(3) for _ in range(c[d]))
+             for c in vrr.cartesians(3))
+# The eight terms of the three-factor product, as the positions of the
+# triple shifted onto the ket (the rest read BC): most shifts first, then
+# in combinations order, so the full shift leads as in the quadrupole.
+_OCT_SUBSETS = tuple(s for n in (3, 2, 1, 0)
+                     for s in itertools.combinations(range(3), n))
 _AXES = "xyz"
 _TWO_OVER_SQRT_PI = 2.0 / math.sqrt(math.pi)
 _REC = "kr"  # the record loop's variable
@@ -243,19 +262,20 @@ def _class(cls: Spec | tuple[Target, int, int]) -> tuple[Target, int, int]:
 
 def l_max(target: Target) -> int:
     """The highest shell `l` `target`'s HGP kernel is built and checked
-    for: `MOMENT_L_MAX` for the dipole and quadrupole, `L_MAX` else."""
+    for: `MOMENT_L_MAX` for the three moments, `L_MAX` else."""
     return MOMENT_L_MAX if target in MOMENTS else L_MAX
 
 
 def n_components(target: Target) -> int:
     """The output's components: 3 for the dipole, 6 for the quadrupole,
-    1 for `S`, `T`, `V`."""
-    return {Target.DIPOLE: 3, Target.QUADRUPOLE: len(_QUAD)}.get(target, 1)
+    10 for the octopole, 1 for `S`, `T`, `V`."""
+    return {Target.DIPOLE: 3, Target.QUADRUPOLE: len(_QUAD),
+            Target.OCTOPOLE: len(_OCT)}.get(target, 1)
 
 
 def hgp_name(cls: Spec | tuple[Target, int, int]) -> str:
     """The name `build_hgp_kernel(cls)` gives its kernel, unbuilt:
-    `hs_{la}{lb}`, `ht_`, `hv_`, `hmu_`, `hquad_` (`hj_` / `hk_`'s
+    `hs_{la}{lb}`, `ht_`, `hv_`, `hmu_`, `hquad_`, `hoct_` (`hj_` / `hk_`'s
     spelling)."""
     target, la, lb = _class(cls)
     return f"{_PREFIX[target]}_{la}{lb}"
@@ -406,7 +426,18 @@ def _tables(target: Target, la: int, lb: int
     if target is Target.QUADRUPOLE:
         tg += tuple((a, _shift(_shift(b, d, 1), e, 1), ZERO, ZERO)
                     for a in na for b in nb for d, e in _QUAD)
+    if target is Target.OCTOPOLE:
+        tg += tuple((a, _shifts(b, axes), ZERO, ZERO)
+                    for n in (2, 3) for a in na for b in nb for c in _OCT
+                    for axes in itertools.combinations(c, n))
     return {0: tuple(dict.fromkeys(tg))}
+
+
+def _shifts(b: Cart, axes: tuple[int, ...]) -> Cart:
+    """`b` raised by one on each axis of `axes` (repeats raise again)."""
+    for d in axes:
+        b = _shift(b, d, 1)
+    return b
 
 
 def _values(target: Target, la: int, lb: int,
@@ -447,6 +478,22 @@ def _values(target: Target, la: int, lb: int,
                     stmts.append(Decl(f"qu{n}_{i}_{j}", Scalar.F64,
                                       init=_c(Fn.MUL, Var("q"), v)))
                     out[(n, i, j)] = Var(f"qu{n}_{i}_{j}")
+            elif target is Target.OCTOPOLE:
+                for n, c in enumerate(_OCT):
+                    terms: list[Expr] = []
+                    for s in _OCT_SUBSETS:
+                        x: Expr = h(0, a, _shifts(b, tuple(c[p] for p in s)))
+                        bcs = [Var(f"BC_{_AXES[c[p]]}") for p in range(3)
+                               if p not in s]
+                        if bcs:
+                            w: Expr = bcs[0]
+                            for y in bcs[1:]:
+                                w = _c(Fn.MUL, w, y)
+                            x = _c(Fn.MUL, w, x)
+                        terms.append(x)
+                    stmts.append(Decl(f"oc{n}_{i}_{j}", Scalar.F64,
+                                      init=_c(Fn.MUL, Var("q"), _sum(terms))))
+                    out[(n, i, j)] = Var(f"oc{n}_{i}_{j}")
             else:
                 for d in range(3):
                     v = _c(Fn.MUL, Var("q"), _c(
@@ -495,8 +542,8 @@ def build_hgp_kernel(cls: Spec | tuple[Target, int, int], *,
                      name: str | None = None) -> Kernel:
     """The HGP one-electron kernel of one class.
 
-    `cls` is an HGP `Target.S` / `T` / `V` / `DIPOLE` / `QUADRUPOLE`
-    `Spec`, or
+    `cls` is an HGP `Target.S` / `T` / `V` / `DIPOLE` / `QUADRUPOLE` /
+    `OCTOPOLE` `Spec`, or
     `(target, la, lb)`. See the module docstring.
     """
     target, la, lb = _class(cls)
@@ -589,7 +636,10 @@ def build_hgp_kernel(cls: Spec | tuple[Target, int, int], *,
             Target.V: "nuclear attraction V",
             Target.DIPOLE: "dipole MU = <a| q (r - C) |b>",
             Target.QUADRUPOLE: ("quadrupole (raw second moments) "
-                                "<a| q (r - C)_d (r - C)_e |b>")}[target]
+                                "<a| q (r - C)_d (r - C)_e |b>"),
+            Target.OCTOPOLE: ("octopole (raw third moments) "
+                              "<a| q (r - C)_d (r - C)_e (r - C)_f |b>")
+            }[target]
     return assemble(
         target, la, lb, hrrs, bounds, tuple(record),
         name=name or hgp_name((target, la, lb)),
