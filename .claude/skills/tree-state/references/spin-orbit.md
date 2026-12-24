@@ -20,5 +20,23 @@ Design and status block: `docs/implementation/spin_orbit.md`.
   (`test_so_host.py`).
 - **Witness (#817):** `test/oracle/spin_orbit/`, `python -m oracle.generate
   --spin-orbit`, `oracle.manifest.so_witness()`.
-- **Generated / compiled / on a card / measured:** nothing. No FreeBreakfast
-  step consumes these yet.
+- **`soeri3_` (#818, `gradient.kernel_soeri3`, `Target.SOERI3` on MMD,
+  refusal lifted):** `X[k, m, n, P - aux0] = W_k(mn|P)` over one aux block,
+  `kernel_xeri3`'s layout, block, row window, sub-cells and staging (less
+  `eb_ket`); one centre derivative on `m` and one Hermite raise (`U[t +
+  1_j]`), the tower of `(la+1, lb+1|lP, 0)`, the `(n, m)` slot the exact
+  negation. **Interpreted** every class `la <= lb <= 2`, `lP <= 2` against
+  `host_so.so_eri3_block` within 16 eps of the class's max (measured at
+  most 13.95 eps, (dd|s)), and against libcint's witness
+  (`int3c2e_pvxp1_cart`, through (dd|f)) at `F64_REL` (measured 1.5e-14);
+  the block, row window and sub-cells held as `xeri3_`'s
+  (`test_kernel_soeri3.py`). **Generated** by `--so-eri3-l [LMAX]` (0..2,
+  6 units bare, never default nor `KERNEL_GEN_CMD`), goldens
+  `test/golden/{cuda,hip}/soeri3_*` for the bare ladder. **Compiled** by
+  nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), all 18 classes through
+  (dd|d), no warning in generated text (`test_emit_soeri3.py`, device-less
+  cloud container, 2026-12-23). **On no card; not measured.** Registry
+  `test/registry/spin_orbit.py`.
+- **Everything else (`soj_`, `sok_`, the HGP and Rys twins):** nothing
+  generated, compiled, on a card or measured. No FreeBreakfast step consumes
+  these yet.

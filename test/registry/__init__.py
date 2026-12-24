@@ -87,6 +87,7 @@ from . import (
     one_electron_extra,
     rys_and_boys,
     schwarz_overlap_df,
+    spin_orbit,
 )
 from .rules import (
     BACKEND_CARD,
@@ -118,6 +119,7 @@ FAMILIES = {
     "gradients": gradients,
     "hessians": hessians,
     "rys-and-boys": rys_and_boys,
+    "spin-orbit": spin_orbit,
 }
 
 
