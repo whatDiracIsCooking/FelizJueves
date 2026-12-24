@@ -47,6 +47,8 @@ generated kernels
                        its row-pair form rxsxeri_ (row_pair=True, the m and n
                        centres into the whole square)
     host_xsxeri.py     its host, defined from the packed square
+    kernel_soj.py      Target.SOJ at d0 (#819): soj_{la}{lb}, the
+                       spin-orbit Coulomb matrix J_k (host_so its host)
     kernel_hgmetric.py Target.METRIC at d1 on the HGP engine:
                      hgmetric_{lP}{lQ}, the Cartesian rule on the HGP VRR
     kernel_rgmetric.py Target.METRIC at d1 on the Rys engine:

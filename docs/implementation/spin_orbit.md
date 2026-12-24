@@ -5,8 +5,9 @@
 refused until its kernel issue (#818..#826) lands. Landed: `soeri3_` on MMD
 (#818), generated, interpreted against the host and libcint's witness,
 nvcc- and hipcc-compiled through (dd|d), on no card, not measured
-("`soeri3_`" below). Everything else: nothing generated, compiled, run on a
-card, measured or scored. No FreeBreakfast step consumes these yet: the
+("`soeri3_`" below), and `soj_` on MMD (#819), the same through (dd)
+("The Coulomb kernel `soj_`" below). Everything else: nothing generated,
+compiled, run on a card, measured or scored. No FreeBreakfast step consumes these yet: the
 emitters are built ahead of one.**
 
 ## The integral
@@ -132,3 +133,44 @@ tensor's rows) and sub-cells (within 16 eps). All 18 classes through
 (dd|d) compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`)
 with no warning in generated text. On no card; not measured. One form: no
 compact, block-shared or spherical variant.
+
+## The Coulomb kernel `soj_` (#819): `gradient/kernel_soj.py`
+
+    build_soj_kernel(spec | (la, lb)) -> Kernel   soj_{la}{lb}
+    soj_pq_spec(la, lb, lc, ld)       -> Spec     d0 [p|q], bra raised by two
+
+`jx_`'s shape (`hessian/kernel_jx.py`) with the curl in the bra
+back-transform. With `d_r m = -d_A m`, `d_r n = -d_B n` and `d_B (mn) =
+-d_r (mn) - d_A (mn)`, the cross product drops the `d_A d_A` term and
+
+    W_k(ab|D) = s eps_kij SUM_t (dA_i E^{ab})_t J_{t + 1_j}
+
+`dA_i E = 2 alpha E^{a+1_i,b} - a_i E^{a-1_i,b}` (`gjab`'s rule), `J_t` the
+J chain's pre-contracted ket vector at Hermite order `L + 2` (so the `[p|q]`
+class is `(la + 2, lb | lc, ld)`, one bra order above `jx_pq_spec`'s). Per
+bra record (one thread) and block row: six rolled sums `S_ij`, `i != j`
+(`e_fragment.rolled_e_sum`, `up = j`), `w_k = s (S_ij - S_ji)`, and
+
+    J[k, m, n] += w_k,    J[k, n, m] += s (S_ji - S_ij)  (= -w_k exactly)
+
+the mirror skipped on a diagonal shell pair, whose ordered primitive
+records already write every `(a, b)` (`jx`'s and `jab`'s rule). `J` is
+zeroed by the caller. One rolled form; the `B` exponent is never read, so
+`eb_ket` is no parameter. `python -m felizjueves.emit --soj-l [LMAX]`
+writes every ordered class, `LMAX <= SOJ_L_MAX = 2` (1 bare), never in the
+default nor KERNEL_GEN_CMD.
+
+What was checked (test/test_kernel_soj.py, test/test_emit_soj.py),
+2026-12-23, at the host suite's bar (`F64_REL` of max|want|):
+
+- one interpreted launch per ordered class through (dd), `Jp` the host's
+  (`gradient.host.coulomb_jp` at `L + 2`), against `host_so.so_quartet`
+  contracted over every ket quartet, on a two-centre s/p/d basis that
+  reaches all nine classes: at most 3.0e-15 relative;
+- the chain on the s, p pair, `Jp` from the interpreted `[p|q]` kernel of
+  `soj_pq_spec`, against `host_so.so_j`, and `J_k = -J_k^T` to 1e-13;
+- every class of the witness (H2O/STO-3G + d, its RHF density) against
+  libcint's `J_k` (1.3e-15) and `so_j` (5.6e-15), `slow`;
+- goldens for (ss)..(pp) on both vendors; all 9 classes through (dd)
+  compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), no warning
+  in the generated text. No card, no device test, nothing measured.

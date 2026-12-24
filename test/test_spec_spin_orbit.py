@@ -37,7 +37,10 @@ def test_the_three_targets_one_per_shape() -> None:
 
 
 # The (target, engine) pairs whose kernel has landed and lifted its refusal.
-BUILT = {(Target.SOERI3, Engine.MMD): 818}
+BUILT = {
+    (Target.SOERI3, Engine.MMD): 818,
+    (Target.SOJ, Engine.MMD): 819,
+}
 
 
 def test_every_target_and_engine_has_its_kernel_issue() -> None:
@@ -71,6 +74,15 @@ def test_the_native_engine_is_refused_too(t) -> None:
     # engine=None resolves to MMD, and MMD is refused like the others
     with pytest.raises(ValueError, match=r"declared, not built: .* #8[12]\d"):
         Spec(Operator.COULOMB, 0, SHAPES[t], t)
+
+
+@pytest.mark.parametrize("te", sorted(BUILT),
+                         ids=lambda te: f"{te[0]}.{te[1]}")
+def test_a_built_kernel_is_keyed_at_order_0_only(te) -> None:
+    t, e = te
+    assert Spec(Operator.COULOMB, 0, SHAPES[t], t, engine=e).engine is e
+    with pytest.raises(ValueError, match="first derivative"):
+        Spec(Operator.COULOMB, 1, SHAPES[t], t, engine=e)
 
 
 @pytest.mark.parametrize("t", sorted(SPIN_ORBIT_TARGETS))
