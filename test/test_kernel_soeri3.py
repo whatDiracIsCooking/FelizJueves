@@ -258,7 +258,7 @@ def test_another_key_is_refused() -> None:
 
 def test_the_refusal_is_lifted_on_mmd_alone() -> None:
     assert soeri3_spec(1, 2, 3).engine is Engine.MMD
-    for e in (Engine.HGP, Engine.RYS):
+    for e in (Engine.RYS,):  # HGP's lifted by #821 (test_kernel_hsoeri3.py)
         with pytest.raises(ValueError, match="declared, not built"):
             Spec(Operator.COULOMB, 0, (1, 2, 3), Target.SOERI3, engine=e)
 

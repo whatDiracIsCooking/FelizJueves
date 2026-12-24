@@ -14,6 +14,9 @@ CASES = [
     # whole witness against libcint), compiled by nvcc and hipcc through
     # (dd); no device test.
     *ladder("mmd", "soj", 0, compile=range(5)),
+    # hsoeri3_, its HGP twin (#821): interpreted against host_so and soeri3_
+    # through (dd|d), and compiled by nvcc and hipcc there; no card.
+    *ladder("hgp", "soeri3", 0, compile=range(7)),
 ]
 
 # The paths whose change touches this family (sample.py's change weighting):
@@ -22,6 +25,7 @@ PATHS = (
     "src/felizjueves/gradient/host_so.py",
     "src/felizjueves/gradient/kernel_soeri3.py",
     "src/felizjueves/gradient/kernel_soj.py",
+    "src/felizjueves/gradient/kernel_hsoeri3.py",
 )
 
 TESTS = {
@@ -29,4 +33,6 @@ TESTS = {
         Classes("mmd", "soeri3"),
     "test/test_emit_soj.py::test_X_compiles_the_soj_unit":
         Classes("mmd", "soj", 0),
+    "test/test_emit_hsoeri3.py::test_X_compiles_the_hsoeri3_unit":
+        Classes("hgp", "soeri3"),
 }

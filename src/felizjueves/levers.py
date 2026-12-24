@@ -87,14 +87,16 @@ TARGET_SLOTS: tuple[str, ...] = ("j", "dq", "jab", "k", "s", "t", "v", "f",
 # and the Rys metric of `eri.density_fit.kernel_rmetric`, and the Rys
 # three-center of
 # `eri.density_fit.kernel_reri3`; and the octopole on HGP and Rys, last so
-# no earlier slot moves; a test pins this to `spec`).
+# no earlier slot moves; and the HGP three-center spin-orbit tensor of
+# `gradient.kernel_hsoeri3` (#821), after them; a test pins this to `spec`).
 ENGINE_SLOTS: tuple[str, ...] = ("j.hgp", "k.hgp", "s.hgp", "t.hgp", "v.hgp",
                                  "dipole.hgp", "quadrupole.hgp",
                                  "metric.hgp", "eri3.hgp",
                                  "f.rys", "j.rys", "k.rys", "s.rys", "t.rys",
                                  "v.rys", "dipole.rys", "quadrupole.rys",
                                  "metric.rys",
-                                 "eri3.rys", "octopole.hgp", "octopole.rys")
+                                 "eri3.rys", "octopole.hgp", "octopole.rys",
+                                 "soeri3.hgp")
 
 # Every slot a legality table covers: each target's native slot, then the
 # engine slots.
@@ -241,6 +243,12 @@ DEFAULT_REFUSALS: Mapping[str, str] = MappingProxyType({
         "the HGP three-center (mn|P) has no option surface: it is the VRR "
         "and bra HRR of (la lb|lP 0) with an exponent-0 partner, one batch, "
         "and an HGP three-center lever is a follow-up nobody has declared"
+    ),
+    "soeri3.hgp": (
+        "the HGP three-center spin-orbit tensor (gradient.kernel_hsoeri3, "
+        "#821) has no option surface: the four shifted classes of one VRR "
+        "and their bra HRRs, one batch, and a lever on it is a follow-up "
+        "nobody has declared"
     ),
     "metric.rys": (
         "the Rys metric (P|Q) (eri.density_fit.kernel_rmetric) has no "

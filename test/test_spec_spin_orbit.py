@@ -40,6 +40,7 @@ def test_the_three_targets_one_per_shape() -> None:
 BUILT = {
     (Target.SOERI3, Engine.MMD): 818,
     (Target.SOJ, Engine.MMD): 819,
+    (Target.SOERI3, Engine.HGP): 821,
 }
 
 

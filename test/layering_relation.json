@@ -174,6 +174,7 @@
    "gradient.kernel_hgquad",
    "gradient.kernel_hgs",
    "gradient.kernel_hgt",
+   "gradient.kernel_hsoeri3",
    "gradient.kernel_ipmetric",
    "gradient.kernel_rgeri3",
    "gradient.kernel_rgmetric",
@@ -2005,6 +2006,7 @@
    "gradient.kernel_hgquad",
    "gradient.kernel_hgs",
    "gradient.kernel_hgt",
+   "gradient.kernel_hsoeri3",
    "gradient.kernel_ipmetric",
    "gradient.kernel_rgeri3",
    "gradient.kernel_rgmetric",
@@ -2300,6 +2302,19 @@
    "hgp.vrr",
    "ir",
    "one_electron.kernel_hgp",
+   "spec"
+  ],
+  "gradient.kernel_hsoeri3": [
+   "eri.density_fit.kernel_hgp",
+   "gradient.kernel_hgeri3",
+   "hgp",
+   "hgp.cost",
+   "hgp.etr",
+   "hgp.hrr",
+   "hgp.orbits",
+   "hgp.recurrence",
+   "hgp.vrr",
+   "ir",
    "spec"
   ],
   "gradient.kernel_ipmetric": [
@@ -3439,6 +3454,7 @@
    "gradient.kernel_hgquad",
    "gradient.kernel_hgs",
    "gradient.kernel_hgt",
+   "gradient.kernel_hsoeri3",
    "gradient.kernel_ipmetric",
    "gradient.kernel_rgeri3",
    "gradient.kernel_rgmetric",
