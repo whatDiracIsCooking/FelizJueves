@@ -366,6 +366,15 @@ for CUDA, `.hip` for HIP):
   ladder's prefix (`eri3_`, `geri3_`, `heri3_`, `hgeri3_`, `reri3_`,
   `d2eri3_`) is, so none collides.
 
+- the spin-orbit three-center ladder, `--so-eri3-l [LMAX]` (#818):
+  `soeri3_{la}{lb}{lP}` (`gradient.kernel_soeri3`: `X[k, m, n, P] =
+  ((nabla m x nabla n)_k|P)`, libcint's `int3c2e_pvxp1`, over one aux
+  block) for every `la <= lb <= LMAX`, `lP <= LMAX` (1 bare: 6 units;
+  0..`SO_ERI3_L_MAX` = 2, interpreted against `gradient.host_so` through
+  (dd|d)); above it is a 2. It ADDS units as `--grad-dfx-l` does, and is
+  NEVER in the no-flag default nor in KERNEL_GEN_CMD. Every name starts
+  `soeri3_`, which no other ladder's prefix is.
+
 - the Coulomb-Hessian ladder, `--hess-l [LMAX]` (`felizjueves.hessian`):
   for every pair class `(la, lb)`, `la <= lb <= LMAX` (1 when the flag is
   given bare), `hdq_{la}{lb}` (`kernel_hdq`: the ket pre-contraction
@@ -944,6 +953,7 @@ from felizjueves.gradient.kernel_rgmetric import (
 )
 from felizjueves.gradient.kernel_rys_grad import TARGETS as RYS_GRAD_TARGETS
 from felizjueves.gradient.kernel_rys_grad import build_rys_grad_kernel
+from felizjueves.gradient.kernel_soeri3 import build_soeri3_kernel
 from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel
 from felizjueves.hessian.kernel_d2dq import build_d2dq_kernel
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel
@@ -1840,6 +1850,29 @@ def generate_grad_dfx(backend: str, arch: Arch, out: Path, lmax: int,
     kernels = [*(build_xeri3_kernel(c) for c in classes),
                *(build_xeri3_kernel(c, spherical=True)
                  for c in (classes if spherical else ()))]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+DEFAULT_SO_ERI3_L = 1  # `--so-eri3-l` given bare: every l <= 1
+SO_ERI3_L_MAX = 2  # validated (interpreted against host_so) through d (#818)
+
+
+def so_eri3_classes(lmax: int) -> list[tuple[int, int, int]]:
+    """The spin-orbit three-center classes `(la, lb, lP)`, `la <= lb <=
+    lmax`, `lP <= lmax`, over `0..SO_ERI3_L_MAX` (#818)."""
+    if type(lmax) is not int or not 0 <= lmax <= SO_ERI3_L_MAX:
+        raise ValueError(f"--so-eri3-l {lmax!r} is outside "
+                         f"0..{SO_ERI3_L_MAX}")
+    r = range(lmax + 1)
+    return [(a, b, p) for a in r for b in r for p in r if a <= b]
+
+
+def generate_so_eri3(backend: str, arch: Arch, out: Path,
+                     lmax: int) -> list[Path]:
+    """Emit `soeri3_` per spin-orbit three-center class through `lmax`
+    into `out`; return the paths."""
+    kernels = [build_soeri3_kernel(c) for c in so_eri3_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -2901,6 +2934,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--grad-dfx-aux-l", dest="grad_dfx_aux_l", type=int,
                     nargs="?", const=DEFAULT_GRAD_DF_AUX_L, default=None,
                     metavar="AUXMAX")
+    ap.add_argument("--so-eri3-l", dest="so_eri3_l", type=int, nargs="?",
+                    const=DEFAULT_SO_ERI3_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-k-l", dest="grad_k_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_K_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-k-sph-l", dest="grad_k_sph_l", type=int,
@@ -3359,6 +3394,12 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"0..{GRAD_DF_L_MAX}: the uncontracted (mn|P) derivative "
               "kernels are validated through orbital f only", file=sys.stderr)
         return 2
+    if (args.so_eri3_l is not None
+            and not 0 <= args.so_eri3_l <= SO_ERI3_L_MAX):
+        print(f"emit: --so-eri3-l {args.so_eri3_l} is outside "
+              f"0..{SO_ERI3_L_MAX}: the spin-orbit three-center kernels are "
+              "validated through d only", file=sys.stderr)
+        return 2
     if args.grad_dfx_aux_l is not None and args.grad_dfx_l is None:
         print("emit: --grad-dfx-aux-l needs --grad-dfx-l (the orbital "
               "limit)", file=sys.stderr)
@@ -3651,6 +3692,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.backend, arch, args.out, args.grad_dfx_l,
             DEFAULT_GRAD_DF_AUX_L if args.grad_dfx_aux_l is None
             else args.grad_dfx_aux_l, spherical=args.eri3_deriv_spherical)
+    if args.so_eri3_l is not None:  # beside the J chain, never by default
+        written += generate_so_eri3(args.backend, arch, args.out,
+                                    args.so_eri3_l)
     if args.hess_l is not None:  # beside the J chain, never by default
         written += generate_hess(args.backend, arch, args.out, args.hess_l)
     if args.jx_l is not None:  # beside the J chain, never by default

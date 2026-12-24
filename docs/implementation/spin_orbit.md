@@ -1,11 +1,13 @@
 # The two-electron spin-orbit integrals (milestone 22)
 
 **Status: host reference, libcint witness and the three targets declared
-(#817); no kernel. `Target.SOJ`, `SOK` and `SOERI3` exist and are refused on
-every engine, each refusal naming the issue that builds its kernel
-(#818..#826). Nothing generated, compiled, run on a card, measured or
-scored. No FreeBreakfast step consumes these yet: the emitters are built
-ahead of one.**
+(#817). `Target.SOJ`, `SOK` and `SOERI3` exist; each (target, engine) is
+refused until its kernel issue (#818..#826) lands. Landed: `soeri3_` on MMD
+(#818), generated, interpreted against the host and libcint's witness,
+nvcc- and hipcc-compiled through (dd|d), on no card, not measured
+("`soeri3_`" below). Everything else: nothing generated, compiled, run on a
+card, measured or scored. No FreeBreakfast step consumes these yet: the
+emitters are built ahead of one.**
 
 ## The integral
 
@@ -93,4 +95,40 @@ b|.)`) to 1e-12: the sign above is libcint's.
   -W_k(ba|P)` on independent evaluations, `K' = -K^T` and `J_k = -J_k^T`
   for a symmetric density, to 1e-13 of the larger side, s through d.
 - `oracle`: the witness is what PySCF 2.14.0 / libcint 6.1.3 computes today.
-- Each of the nine `(target, engine)` pairs is refused naming its issue.
+- Each `(target, engine)` pair still in `SPIN_ORBIT_ISSUES` is refused
+  naming its issue.
+
+## `soeri3_`: `W_k(mn|P)` on MMD (#818, `gradient/kernel_soeri3.py`)
+
+`X[k, m, n, P - aux0] = W_k(mn|P)` over one aux block, in
+`kernel_xeri3`'s layout, block, row window, `AtomicAdd` scatter (sub-cells
+legal) and staging, less `eb_ket`. Keyed
+`coulomb/d0/(la,lb|lP)/b1/soeri3/literal`; emitted by `--so-eri3-l [LMAX]`
+(`la <= lb <= LMAX`, `lP <= LMAX`, 0..2, 6 units bare).
+
+THE ROUTE, one centre derivative and one raise: `(d_i m)(d_j n) =
+d_j[(d_i m) n] - (d_j d_i m) n`, the second term symmetric in `i, j` and
+removed by the cross product, and `d_j Lambda_t = -Lambda_{t+1_j}`, so
+
+    W_k(ab|q) = (-1)^lP s_ab s_aux eps_kij SUM_t (dA_i E^{ab})_t U[t + 1_j]
+
+with `dA_i E = 2 alpha E^{a+1_i,b} - a_i E^{a-1_i,b}` (`xeri3_`'s rule on
+the `a` side) and `U[t] = SUM_tau [t + tau]^(0) E^q_tau` read one index up
+(`rolled_e_sum(up=j)`). The bra tables are `axis_tables_fragment(la + 1,
+lb)`, `U` runs to `|t| <= la + lb + 2`, the tower is the plan's for
+`(la+1, lb+1|lP, 0)`. The `(n, m)` slot takes `-W` of the `(m, n)` one
+(exact antisymmetry; no second route), a diagonal shell pair the `(m, n)`
+slots alone.
+
+Checked (`test/test_kernel_soeri3.py`, `test/test_emit_soeri3.py`,
+2026-12-23, a device-less cloud container): interpreted, every class `la
+<= lb <= 2`, `lP <= 2` on test_kernel_geri3.py's bases against
+`host_so.so_eri3_block` (both orders evaluated by the host) within 16 eps
+of the class's max (measured at most 13.95 eps, at (dd|s)); every class of
+the witness's system (through (dd|f)) against libcint's
+`int3c2e_pvxp1_cart` at `F64_REL` (measured 1.5e-14 of max|W|); the aux
+block over a strict subset of cells, the row window (bitwise the whole
+tensor's rows) and sub-cells (within 16 eps). All 18 classes through
+(dd|d) compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`)
+with no warning in generated text. On no card; not measured. One form: no
+compact, block-shared or spherical variant.

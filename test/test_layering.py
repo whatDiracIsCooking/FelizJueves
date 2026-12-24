@@ -6154,6 +6154,36 @@ EDGES |= {k: frozenset(v) for k, v in {
         "gradient.host_gather"),
 }.items()}
 
+# ---------------------------------------------------------------------------
+# #818: the three-center spin-orbit tensor on MMD (`gradient.kernel_soeri3`),
+# `kernel_xeri3`'s route one raise up: `kernel_geri3`'s tables and names,
+# `kernel_gmetric`'s tower, its own plan of the quartet one order up on each
+# bra side. Its witness is `gradient.host_so`, which it never reaches.
+# ---------------------------------------------------------------------------
+
+RULES["soeri3_builder"] = _rule(
+    "kernel_soeri3.py: the three-center spin-orbit tensor W_k(mn|P) -- key "
+    "-> IR, `kernel_geri3`'s low-stack tables and `kernel_gmetric`'s tower, "
+    "one centre derivative and one Hermite raise",
+    ("spec", "=ir", "mmd.e_fragment", "mmd.recurrence", "plan",
+     "gradient.kernel_geri3", "gradient.kernel_gmetric",
+     "eri.density_fit.kernel_metric"),
+    ao=_GRAD_WITNESS, **{"gradient.host_so": _GRAD_WITNESS,
+                         "gradient.host_df": _GRAD_WITNESS},
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_soeri3"] = "soeri3_builder"
+EDGES["gradient.kernel_soeri3"] = frozenset(
+    ("eri.density_fit.kernel_metric", "gradient.kernel_geri3",
+     "gradient.kernel_gmetric", "ir", "mmd.e_fragment", "mmd.recurrence",
+     "plan.dag", "plan.pipeline", "plan.schedule", "plan.targets", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the spin-orbit "
+                       "three-center ladder through `kernel_soeri3`",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_soeri3",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_soeri3",))
+
 if __name__ == "__main__":
     import sys
 
