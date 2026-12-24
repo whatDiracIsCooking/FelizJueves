@@ -1953,6 +1953,23 @@ into a window of the **whole** `n_pp x n_pp` square, no triangle rule.
 - **The four-centre form is unchanged**: FreeBreakfast's emitted
   `xsxeri_` units regenerate byte for byte.
 
+## The J, K and F gradients on Rys (`gradient/kernel_grys.py`)
+
+`ghj_`, `ghk_` and `gf_` each expose their primitive quartet as a seam
+(`values_of=` on `build_ghj_kernel` / `build_gf_kernel`, `nest_of=` on
+`build_ghk_kernel`; left alone, every HGP unit's IR is unchanged), and
+`gradient/kernel_grys.py` fills it with the Rys rule and 2D VRR:
+`grj_`, `grk_`, `grf_`, keyed `.../j.rys/...`, `.../k.rys/...`,
+`.../f.rys/...` at d1 (`spec.GRADIENT_OFF_NATIVE`), drop-ins for the HGP
+units of the same class through `(dd|dd)`. `gradient.interpreted`'s J, K
+and F runners take `engine="rys"`, and `interpreted_runners` takes
+`coulomb="rys"` and `exchange="hgp" | "rys"` (the HGP K runner,
+`ghk_gradient`, is new with it). The status, the design and the checks are
+`rys_fock.md`'s, "The nuclear gradients on Rys": interpreted against the
+HGP twins, the host and PySCF, emitted (`--grad-rys-l`), compiled by nvcc
+and hipcc through `(dd|dd)` (nvcc short of `grf_2222`, killed for memory
+on a 15 GB box), not on a card.
+
 ## What is not done
 
 - The dipole and quadrupole gradients (`gmu_`, `gquad_`, above), and the

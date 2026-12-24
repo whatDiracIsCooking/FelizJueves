@@ -94,6 +94,40 @@ through L = 8 and compiled by nvcc and hipcc, NOT run on a card**
 family's entry): the HGP gradient twins' seams with `rys.recurrence`'s
 rule and root loop, which now prunes the 2D entries no boundary value
 reads (every other Rys golden byte-identical).
+**The nuclear gradients of `E_J`, `E_K` and the fused `E_2e` on Rys,
+interpreted through (dd|dd), compiled by nvcc and hipcc, NOT run on a
+card** (`rys_fock.md`, "The nuclear gradients on Rys"; 2026-12-23):
+`Target.J`, `K` and `F` at d1 on `Engine.RYS` (`spec.GRADIENT_OFF_NATIVE`,
+slots `j.rys` / `k.rys` / `f.rys` at d1, no lever, d2 refused),
+`gradient/kernel_grys.py`'s `grj_{la}{lb}{lc}{ld}` (every ordered class),
+`grk_{la}{lc}_{lb}{ld}` (K's Hermite pairing), `grf_{la}{lb}{lc}{ld}` (AO
+order): the HGP gradient kernels `ghj_` / `ghk_` / `gf_` with the primitive
+quartet's VRR replaced by the Rys rule and 2D VRR, through seams those
+builders now expose (`values_of=` on `build_ghj_kernel` /
+`build_gf_kernel`, `nest_of=` on `build_ghk_kernel`, its Rys part
+`kernel_rj.rys_nest`); every HGP unit's IR unchanged (198 classes hashed
+before and after, every `ghk_` / `gf_` golden and digest). The rule is
+`n_roots(L + 1)` (`quartet_rule`'s new `n_roots=`), reach `(dd|dd)`;
+`rys.recurrence`'s own pruning (#827's) and `quartet_rule(...,
+need=loop_reads(loop))` keep `grf_`'s unread corner out of the unit. Interpreted (`test_kernel_grys.py`, `L + 1 > 4` `slow`), every
+class through `(dd|dd)`: the IR outside the innermost primitive loop `==`
+the HGP twin's; `grj_` per group against `host.coulomb_gradient` 3.6e-15
+of the per-shell scale (gate 1e-12), `grk_` against
+`host.exchange_gradient` 4.4 eps of the absolute twin (gate 16 eps),
+`grf_` against `eri.eri`'s derivative integrals 1.0e-15 (gate 1e-13); each
+against its HGP twin within 1.4e-14 of `max|G|` (gate 1e-13); whole
+synthetic `grf_` bases 2.1e-15; H₂O/STO-3G (and plus a d, `slow`) against
+PySCF's `grad:j`, `grad:k` and their sum, worst 2.0e-14 absolute (gate
+1e-10). `gradient.interpreted`'s J / K / F runners take `engine="rys"`,
+`interpreted_runners` `coulomb="rys"`, `exchange="hgp" | "rys"`. Ladder
+`python -m felizjueves.emit --grad-rys-l [LMAX]` (1 bare: 38 units, 0..2),
+never in the bare default nor in `KERNEL_GEN_CMD`; 3 goldens per backend
+plus 180 digests (`test_emit_grad_rys.py`, `grys_digests.json`). Compiled by nvcc 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`), #92's
+warning filter: hipcc all 183 units through (dd|dd), nvcc 182 --
+`grf_2222` (a 10 MB unit) killed for memory after about nine minutes
+on a 15 GB cloud container, a host limit, not a diagnostic; the tracked
+compile cases are the bare ladder's 38 per backend. Registry `rys`/`j|k|f`/d1, L 0..8 interpreted, compile
+at L 0..4 (cost modelled). Nothing measured.
 **The F12 rules: Yukawa and Slater, interpreted and compiled, no card**
 (#814; `rys_fock.md`, "The F12 twins"; the kernels' entry is in
 `schwarz-overlap-df.md`): `rys.roots.roots_weights_f12(op, n, T, U)` and

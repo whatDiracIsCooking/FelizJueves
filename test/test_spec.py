@@ -394,9 +394,15 @@ def test_k_takes_order_one_in_its_hermite_pairing() -> None:
                                    (Target.METRIC, Engine.RYS),
                                    (Target.S, Engine.RYS),
                                    (Target.T, Engine.RYS),
-                                   (Target.V, Engine.RYS)}
-    with pytest.raises(ValueError, match="derivative order 1 on target k.rys"):
-        Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.K, engine=Engine.RYS)
+                                   (Target.V, Engine.RYS),
+                                   (Target.J, Engine.RYS),
+                                   (Target.K, Engine.RYS),
+                                   (Target.F, Engine.RYS)}
+    # ... and J, K and F on Rys (gradient.kernel_grys), at d1 only
+    rys = Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.K, engine=Engine.RYS)
+    assert rys.key() == "coulomb/d1/(1,0|0,0)/b1/k.rys/literal"
+    with pytest.raises(ValueError, match="derivative order 2 on target k.rys"):
+        Spec(Operator.COULOMB, 2, (1, 0, 0, 0), Target.K, engine=Engine.RYS)
 
 
 def test_order_one_is_refused_on_a_non_native_engine() -> None:

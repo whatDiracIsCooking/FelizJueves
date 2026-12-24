@@ -4867,10 +4867,51 @@ EDGES["emit.__main__"] = (EDGES["emit.__main__"]
                           | frozenset(("eri.hjk.kernel_rk",)))
 
 
+# The J, K and fused F nuclear gradients on Rys (`gradient/kernel_grys.py`):
+# the HGP gradient builders (`kernel_ghj`, `kernel_ghk`, `kernel_gf`) through
+# their seams with the Rys rule and 2D VRR (`rys`, `kernel_rj`'s nest), under
+# the HGP gradient builders' prohibitions: checked against `gradient.host`
+# and PySCF in the interpreter (`gradient.interpreted`, which runs it).
+RULES |= {
+    "grys_builder": _rule(
+        "kernel_grys.py: the J, K and F gradients on Rys, `Target.J` / `K` / "
+        "`F` on `Engine.RYS` at d1 -- `kernel_ghj` / `kernel_ghk` / "
+        "`kernel_gf` through their seams with the Rys rule and 2D VRR",
+        ("spec", "=ir", "hgp", "rys", "eri.hjk.kernel_hj", "eri.hjk.kernel_rj",
+         "gradient.kernel_ghj", "gradient.kernel_ghk", "gradient.kernel_gf"),
+        ao=_GRAD_WITNESS, **{"gradient.host": _GRAD_WITNESS},
+        plan="the plan layer keys on a [JEngine] row a Rys class does not have",
+        mmd="McMurchie-Davidson is another engine (#292)",
+        reference=_GROUND_TRUTH, **_NO_MACHINE),
+}
+RULE_OF["gradient.kernel_grys"] = "grys_builder"
+EDGES["gradient.kernel_grys"] = frozenset(
+    ("eri.hjk.kernel_hj", "eri.hjk.kernel_rj", "gradient.kernel_gf",
+     "gradient.kernel_ghj", "gradient.kernel_ghk", "hgp.recurrence",
+     "hgp.vrr", "ir", "rys.recurrence", "rys.roots", "spec"))
+RULES["grad_interpreted"] = Rule(
+    RULES["grad_interpreted"].why + "; the HGP K gradient and the Rys twins "
+    "(`gradient.kernel_grys`), the Rys rule injected from `rys.roots` (the "
+    "rule the device's `fj_rys<N>` is bitwise)",
+    RULES["grad_interpreted"].may | frozenset(("rys.roots",)),
+    RULES["grad_interpreted"].must_not)
+EDGES["gradient.interpreted"] = EDGES["gradient.interpreted"] | frozenset(
+    ("gradient.kernel_ghk", "gradient.kernel_grys", "rys.roots"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys J, K and F "
+                       "gradient ladder through `kernel_grys` "
+                       "(`--grad-rys-l`)",
+                       RULES["driver"].may
+                       | frozenset(("gradient.kernel_grys",)),
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | frozenset(
+    ("gradient.kernel_grys",))
+
+
 def test_the_rys_engine_reaches_neither_its_witness_nor_a_machine() -> None:
     graph = _graph()
     for root in ("eri.fock.kernel_frys", "eri.hjk.kernel_rj",
-                 "eri.hjk.kernel_rk", "rys.roots", "rys.recurrence"):
+                 "eri.hjk.kernel_rk", "rys.roots", "rys.recurrence",
+                 "gradient.kernel_grys"):
         seen: set[str] = set()
         todo = [root]
         while todo:

@@ -293,8 +293,16 @@ def _ao(base: str, i: int) -> Expr:
 # --- the kernel --------------------------------------------------------------
 
 
-def build_ghk_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
-    """The HGP exchange-gradient kernel of one K class (module docstring)."""
+def build_ghk_kernel(cls: Spec | Am, *, name: str | None = None,
+                     nest_of: HJ.NestOf = HJ.hgp_nest,
+                     opening: str | None = None) -> Kernel:
+    """The HGP exchange-gradient kernel of one K class (module docstring).
+
+    THE SEAM (`gradient/kernel_grys.py`'s Rys twin): `nest_of` is the
+    primitive nest's engine part, `kernel_hj`'s contract (`HJ.Nest`: every
+    boundary value of `vrr_class(am)` added into `acc_name(e, f)`), the HGP
+    VRR by default; `opening` replaces the kernel's opening `Note`. With
+    both left alone the kernel is the HGP one, statement for statement."""
     am = _class(cls)
     la, lc, lb, ld = am
     vam = vrr_class(am)
@@ -308,7 +316,7 @@ def build_ghk_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
         raise ValueError(f"{am}: the VRR {vam} does not reach every HRR "
                          "boundary")
     sets = {tag: tuple(ef for ef in bnd if ef in s) for tag, s in need.items()}
-    nest = HJ.hgp_nest(vam, bnd)
+    nest = nest_of(vam, bnd)
     vneed = nest.need
     hbodies = {r: tuple(hrr_body(
         hdags[r], lambda e, f, t=roles[r][0]: Var(_set_name(t, e, f)),
@@ -430,7 +438,8 @@ def build_ghk_kernel(cls: Spec | Am, *, name: str | None = None) -> Kernel:
           for p, s in ((0, "gA"), (1, "gC")) for x in range(3)),
     )
     body = (
-        Note(f"dE_K/dR by the HGP recurrence, K class ({la}{lc}|{lb}{ld}): "
+        Note(opening if opening is not None else
+             f"dE_K/dR by the HGP recurrence, K class ({la}{lc}|{lb}{ld}): "
              f"one VRR {vam} inside the K_AB x K_CD nest, the raised and "
              "lowered HRRs after it, the bra derivative contracted with "
              "D_ab D_cd (gradient/kernel_ghk.py)"),

@@ -95,14 +95,11 @@ def test_the_key_is_the_d0_hgp_j_key_at_d1() -> None:
     assert GH.ghj_name((0, 11, 0, 0)) == "ghj_0_11_0_0"
 
 
-def test_mmd_j_and_rys_j_k_stay_refused_at_d1() -> None:
-    # HGP K at d1 is legal since gradient.kernel_ghk (test_kernel_ghk.py)
+def test_mmd_j_stays_refused_at_d1() -> None:
+    # HGP K at d1 is legal since gradient.kernel_ghk (test_kernel_ghk.py),
+    # Rys J and K since gradient.kernel_grys (test_kernel_grys.py)
     with pytest.raises(ValueError, match="derivative order 1"):
         Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.J)
-    with pytest.raises(ValueError, match="derivative order 1"):
-        Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.K, engine=Engine.RYS)
-    with pytest.raises(ValueError, match="derivative order 1"):
-        Spec(Operator.COULOMB, 1, (1, 0, 0, 0), Target.J, engine=Engine.RYS)
     # HGP J at d2 is legal since hessian.kernel_hgp2 (test_kernel_hgp2.py);
     # MMD J at d2 is not (its Hessian is JAB's)
     with pytest.raises(ValueError, match="derivative order 2"):
@@ -248,4 +245,4 @@ def test_the_hgp_coulomb_term_is_pyscfs(name: str) -> None:
 
 def test_the_runners_refuse_an_unknown_coulomb_engine() -> None:
     with pytest.raises(ValueError, match="coulomb"):
-        interpreted_runners(boys=boys, coulomb="rys")
+        interpreted_runners(boys=boys, coulomb="os")

@@ -335,6 +335,16 @@ for CUDA, `.hip` for HIP):
   name starts `gf_`, so none collides with another ladder's (the d0 F
   units are `f_...`, on the separate `--fock-l` path).
 
+- the Rys gradient ladder, `--grad-rys-l [LMAX]` (`gradient.kernel_grys`):
+  the J, K and fused F nuclear gradients on Rys quadrature, the HGP
+  gradient kernels with the primitive quartet's VRR replaced by the Rys
+  rule and 2D VRR -- `grj_{la}{lb}{lc}{ld}` for every ORDERED J class,
+  `grk_{la}{lc}_{lb}{ld}` for every K class, `grf_{la}{lb}{lc}{ld}` for
+  every F class of milestone 12's ladder, each `l <= LMAX` (1 bare: 16 +
+  16 + 6 = 38 units). Accepted 0..`GRAD_RYS_L_MAX` = 2 (the rule's five
+  nodes reach `L + 1 = 9`); above it is a 2. It ADDS units beside the J
+  ladders and is NEVER in the no-flag default nor in KERNEL_GEN_CMD.
+
 - the DF gradient ladder, `--grad-df-l [LMAX] [--grad-df-aux-l AUXMAX]`
   (`felizjueves.gradient`), split as FreeBreakfast's `df_kernels.py` is
   (#613): LMAX the orbital `l` per shell, AUXMAX the aux `l`.
@@ -934,6 +944,7 @@ from felizjueves.eri.j_coulomb.kernel_dq import build_dq_kernel
 from felizjueves.eri.j_coulomb.kernel_jab import build_jab_kernel
 from felizjueves.eri.k_exchange.kernel_k import build_k_kernels
 from felizjueves.eri.kernel_schwarz import build_schwarz_kernel
+from felizjueves.gradient import kernel_grys as GRYS
 from felizjueves.gradient.kernel_g1e import GRADIENT_1E, build_g1e_kernel
 from felizjueves.gradient.kernel_geri3 import build_geri3_kernel
 from felizjueves.gradient.kernel_gf import build_gf_kernel
@@ -1060,6 +1071,8 @@ DEFAULT_GRAD_HK_L = 1  # `--grad-hk-l` given bare: every s / p K class, 16 units
 GRAD_HK_L_MAX = 2  # kernel_ghk is validated through (dd|dd), interpreted
 DEFAULT_GRAD_F_L = 1  # `--grad-f-l` given bare: the F classes through (pp|pp), 6 units
 GRAD_F_L_MAX = 2  # kernel_gf is validated through (dd|dd) interpreted
+DEFAULT_GRAD_RYS_L = 1  # `--grad-rys-l` bare: grj_ / grk_ / grf_ through p, 38 units
+GRAD_RYS_L_MAX = 2  # the Rys rule's five nodes: L + 1 <= 9, (dd|dd)
 DEFAULT_GRAD_DF_L = 1  # `--grad-df-l` given bare: orbital l <= 1
 DEFAULT_GRAD_DF_AUX_L = 2  # `--grad-df-aux-l` bare or omitted: aux l <= 2
 GRAD_DF_L_MAX = 3  # orbital l: the DF gradients are validated through f
@@ -1819,6 +1832,33 @@ def generate_grad_f(backend: str, arch: Arch, out: Path,
     """Emit `gf_{la}{lb}{lc}{ld}` for every F class through `lmax` into
     `out`; return the paths."""
     kernels = [build_gf_kernel(c) for c in grad_f_classes(lmax)]
+    out.mkdir(parents=True, exist_ok=True)
+    return [_write(backend, arch, out, k) for k in kernels]
+
+
+def grad_rys_classes(lmax: int) -> dict[str, list[tuple[int, int, int, int]]]:
+    """The Rys gradient ladder's classes, each `l <= lmax`, over
+    `0..GRAD_RYS_L_MAX`: `grj_` every ORDERED J class (`ghj_`'s one class
+    mode), `grk_` every K class (`grad_hk_classes`), `grf_` every F class
+    of milestone 12's ladder (`grad_f_classes`)."""
+    if type(lmax) is not int or not 0 <= lmax <= GRAD_RYS_L_MAX:
+        raise ValueError(f"--grad-rys-l {lmax!r} is outside "
+                         f"0..{GRAD_RYS_L_MAX}")
+    r = range(lmax + 1)
+    return {"j": [(a, b, c, d) for a in r for b in r for c in r for d in r],
+            "k": grad_hk_classes(min(lmax, GRAD_HK_L_MAX)),
+            "f": grad_f_classes(min(lmax, GRAD_F_L_MAX))}
+
+
+def generate_grad_rys(backend: str, arch: Arch, out: Path,
+                      lmax: int) -> list[Path]:
+    """Emit `grj_`, `grk_` and `grf_` (`gradient.kernel_grys`) for every
+    class of `grad_rys_classes(lmax)` into `out`, J then K then F; return
+    the paths."""
+    cls = grad_rys_classes(lmax)
+    kernels = [*(GRYS.build_grj_kernel(c) for c in cls["j"]),
+               *(GRYS.build_grk_kernel(c) for c in cls["k"]),
+               *(GRYS.build_grf_kernel(c) for c in cls["f"])]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -2784,6 +2824,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
             or args.grad_f_l is not None
+            or args.grad_rys_l is not None
             or args.grad_df_l is not None
             or args.grad_dfx_l is not None
             or args.hess_l is not None or args.hess_k_l is not None
@@ -2823,6 +2864,7 @@ def _main_hgp(args: argparse.Namespace, other_path: bool) -> int:
               "--grad-j-b-l / --pq-split / "
               "--grad-hk-l / "
               "--grad-f-l / "
+              "--grad-rys-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
@@ -2981,6 +3023,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     const=DEFAULT_GRAD_HK_L, default=None, metavar="LMAX")
     ap.add_argument("--grad-f-l", dest="grad_f_l", type=int, nargs="?",
                     const=DEFAULT_GRAD_F_L, default=None, metavar="LMAX")
+    ap.add_argument("--grad-rys-l", dest="grad_rys_l", type=int, nargs="?",
+                    const=DEFAULT_GRAD_RYS_L, default=None, metavar="LMAX")
     ap.add_argument("--hess-l", dest="hess_l", type=int, nargs="?",
                     const=DEFAULT_HESS_L, default=None, metavar="LMAX")
     ap.add_argument("--jx-l", dest="jx_l", type=int, nargs="?",
@@ -3119,6 +3163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
             or args.grad_f_l is not None
+            or args.grad_rys_l is not None
             or args.grad_df_l is not None
             or args.grad_dfx_l is not None
             or args.hess_l is not None or args.hess_k_l is not None
@@ -3158,6 +3203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-j-b-l / --pq-split / "
               "--grad-hk-l / "
               "--grad-f-l / "
+              "--grad-rys-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
@@ -3201,6 +3247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.grad_mu_l is not None
             or args.grad_hk_l is not None
             or args.grad_f_l is not None
+            or args.grad_rys_l is not None
             or args.grad_df_l is not None
             or args.grad_dfx_l is not None
             or args.hess_l is not None or args.hess_k_l is not None
@@ -3237,6 +3284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "--grad-j-b-l / --pq-split / "
               "--grad-hk-l / "
               "--grad-f-l / "
+              "--grad-rys-l / "
               "--grad-df-l / --grad-dfx-l / --hess-l / --jx-l / "
               "--hess-k-l / --hess-k-sph-l / --hess-kx-l / "
               "--hess-one-e-l / --ip-one-e-l / --hess-metric-l / --hess-hgp-l / "
@@ -3392,6 +3440,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"emit: --grad-f-l {args.grad_f_l} is outside "
               f"0..{GRAD_F_L_MAX}: the fused Fock gradient kernel is "
               "validated through (dd|dd) only", file=sys.stderr)
+        return 2
+    if (args.grad_rys_l is not None
+            and not 0 <= args.grad_rys_l <= GRAD_RYS_L_MAX):
+        print(f"emit: --grad-rys-l {args.grad_rys_l} is outside "
+              f"0..{GRAD_RYS_L_MAX}: the Rys rule stops at five nodes, "
+              "L + 1 <= 9, (dd|dd)", file=sys.stderr)
         return 2
     if (args.grad_df_l is not None
             and not 0 <= args.grad_df_l <= GRAD_DF_L_MAX):
@@ -3705,6 +3759,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.grad_f_l is not None:  # beside the J chain, never by default
         written += generate_grad_f(args.backend, arch, args.out,
                                    args.grad_f_l)
+    if args.grad_rys_l is not None:  # beside the J chain, never by default
+        written += generate_grad_rys(args.backend, arch, args.out,
+                                     args.grad_rys_l)
     if args.grad_df_l is not None:  # beside the J chain, never by default
         written += generate_grad_df(
             args.backend, arch, args.out, args.grad_df_l,
