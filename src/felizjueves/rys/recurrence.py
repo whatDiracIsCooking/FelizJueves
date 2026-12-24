@@ -67,6 +67,7 @@ from felizjueves.ir import (
     Lit,
     Note,
     Rys,
+    RysF12,
     Scalar,
     Space,
     Stmt,
@@ -74,12 +75,14 @@ from felizjueves.ir import (
 )
 from felizjueves.rys.roots import n_roots as _n_roots
 
-__all__ = ["NODES", "ROOT", "WEIGHTS", "WEIGHT_SCALE", "loop_reads",
-           "quartet_rule", "root_loop", "scalar_needs"]
+__all__ = ["F12_G", "F12_U", "NODES", "ROOT", "WEIGHTS", "WEIGHT_SCALE",
+           "loop_reads", "quartet_rule", "root_loop", "scalar_needs"]
 
 NODES, WEIGHTS = "rys_x", "rys_w"  # the rule's two local arrays
 ROOT = "r"  # the root loop's variable
 WEIGHT_SCALE = "S"  # the HGP fundamental's scale, U_P U_Q (2/sqrt(pi)) theta
+F12_G = "g"  # the F12 kernels' runtime exponent, a scalar parameter (#814)
+F12_U = "U"  # g^2 / (4 rho), per primitive quartet
 _AXES = "xyz"
 
 
@@ -267,7 +270,8 @@ def _pruned(body: list[Stmt]) -> list[Stmt]:
     return kept[::-1]
 
 
-def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl], *,
+def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl],
+                 op: str = "coulomb", *,
                  bra: tuple[str, str, str] = ("p", "Pb", "Ub"),
                  ket: tuple[str, str, str] = ("q", "Qk", "Uq"),
                  n_roots: int | None = None,
@@ -290,7 +294,15 @@ def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl], *,
     `sum(cls)` (the gradient's raised classes: `kernel_rgeri3`). `need`
     overrides `scalar_needs(cls)` with what the caller's root loop really
     reads (`loop_reads`): a boundary that does not fill the rectangle may
-    never step both sides at once, and an unread `inv2pq` is a warning."""
+    never step both sides at once, and an unread `inv2pq` is a warning.
+
+    `op` "yukawa" or "slater" (#814): the rule is the F12 one
+    (`ir.RysF12`, `rys.roots.roots_weights_f12`) at `U = g^2 / (4 rho)`,
+    `g` the kernel's scalar parameter `F12_G`, and the Slater prefactor
+    `g / (2 rho)` multiplies `S`; "coulomb" is the statements above,
+    unchanged."""
+    if op not in ("coulomb", "yukawa", "slater"):
+        raise ValueError(f"op {op!r} is not coulomb, yukawa or slater")
     need = scalar_needs(cls) if need is None else need
     n = _n_roots(sum(cls)) if n_roots is None else n_roots
     pq = [Var(v) for v in PQ_PARAMS]
@@ -320,18 +332,35 @@ def quartet_rule(cls: AmClass, scalar: Callable[[str, Expr], Decl], *,
     for name, x in (("inv2p", p), ("inv2q", q), ("inv2pq", Var("ppq"))):
         if name in need:
             out.append(scalar(name, _c(Fn.DIV, Lit(0.5), x)))
-    out += [
-        scalar(PAIR, _c(Fn.MUL, Var(bra[2]), Var(ket[2]))),
-        Note(f"the Rys rule: N = {n} nodes and weights of (1/2) x^(-1/2) "
-             "exp(-T x) dx on [0, 1] at T = rho |PQ|^2 (rys/roots.py); "
-             "S = U_P U_Q (2/sqrt(pi)) theta, the HGP fundamental's scale"),
-        Decl("T", Scalar.F64, init=_c(Fn.MUL, _c(Fn.MUL, theta, theta), _c(
-            Fn.ADD, _c(Fn.ADD, _c(Fn.MUL, pq[0], pq[0]),
-                       _c(Fn.MUL, pq[1], pq[1])), _c(Fn.MUL, pq[2], pq[2])))),
-        Decl(WEIGHT_SCALE, Scalar.F64, init=_c(Fn.MUL, Var(PAIR), _c(
-            Fn.MUL, Lit(_TWO_OVER_SQRT_PI), theta))),
-        Decl(NODES, Scalar.F64, (Lit(n),), Space.LOCAL),
-        Decl(WEIGHTS, Scalar.F64, (Lit(n),), Space.LOCAL),
-        Rys(NODES, WEIGHTS, n, Var("T")),
-    ]
-    return tuple(out)
+    T = Decl("T", Scalar.F64, init=_c(Fn.MUL, _c(Fn.MUL, theta, theta), _c(
+        Fn.ADD, _c(Fn.ADD, _c(Fn.MUL, pq[0], pq[0]),
+                   _c(Fn.MUL, pq[1], pq[1])), _c(Fn.MUL, pq[2], pq[2]))))
+    scale = _c(Fn.MUL, Var(PAIR), _c(Fn.MUL, Lit(_TWO_OVER_SQRT_PI), theta))
+    arrays = (Decl(NODES, Scalar.F64, (Lit(n),), Space.LOCAL),
+              Decl(WEIGHTS, Scalar.F64, (Lit(n),), Space.LOCAL))
+    out.append(scalar(PAIR, _c(Fn.MUL, Var(bra[2]), Var(ket[2]))))
+    if op == "coulomb":
+        return (*out,
+                Note(f"the Rys rule: N = {n} nodes and weights of (1/2) "
+                     "x^(-1/2) exp(-T x) dx on [0, 1] at T = rho |PQ|^2 "
+                     "(rys/roots.py); S = U_P U_Q (2/sqrt(pi)) theta, the "
+                     "HGP fundamental's scale"),
+                T, Decl(WEIGHT_SCALE, Scalar.F64, init=scale), *arrays,
+                Rys(NODES, WEIGHTS, n, Var("T")))
+    g = Var(F12_G)
+    if op == "slater":
+        scale = _c(Fn.MUL, scale, _c(Fn.DIV, _c(Fn.MUL, Lit(0.5), g),
+                                     Var("rho")))
+    measure = ("exp(-T x - U (1 - x) / x)" if op == "yukawa" else
+               "exp(-T x - U (1 - x) / x) (1 - x) / x")
+    return (*out,
+            Note(f"the {op} Rys rule: N = {n} nodes and weights of (1/2) "
+                 f"x^(-1/2) {measure} dx on [0, 1] at T = rho |PQ|^2, U = "
+                 "g^2 / (4 rho) (rys/roots.py, #814); S = U_P U_Q "
+                 "(2/sqrt(pi)) theta" + (" (g / (2 rho))" if op == "slater"
+                                         else "")),
+            T,
+            Decl(F12_U, Scalar.F64, init=_c(Fn.DIV, _c(Fn.MUL, _c(
+                Fn.MUL, Lit(0.25), g), g), Var("rho"))),
+            Decl(WEIGHT_SCALE, Scalar.F64, init=scale), *arrays,
+            RysF12(NODES, WEIGHTS, n, Var("T"), Var(F12_U), op))

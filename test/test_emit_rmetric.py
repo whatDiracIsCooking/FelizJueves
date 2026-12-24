@@ -140,10 +140,12 @@ def test_the_store_is_plain_and_the_signature_is_the_mmd_kernels() -> None:
 
 @pytest.mark.parametrize("backend", sorted(BACKEND))
 def test_the_bare_flag_writes_the_nine_golden_units(backend, tmp_path) -> None:
+    # and each one's Yukawa and Slater twins (#814, test_emit_rys_f12.py)
     _, _, ext = BACKEND[backend]
     assert _run(tmp_path, backend, "--pair-l", "0", "--rys-metric-l") == 0
     assert _names(tmp_path) == {f"dq_0_0.{ext}", f"jab_00.{ext}"} | {
-        f"{_name(c)}.{ext}" for c in CLASSES}
+        f"{pre}{_name(c)[1:]}.{ext}" for c in CLASSES
+        for pre in ("r", "ry", "rs")}
     for c in CLASSES:
         p = f"{_name(c)}.{ext}"
         assert (tmp_path / p).read_text() == (GOLDEN / backend / p).read_text()
@@ -153,7 +155,9 @@ def test_it_adds_its_units_beside_the_other_metric_ladders(tmp_path) -> None:
     assert _run(tmp_path, "cuda", "--L", "0", "--rys-metric-l", "1",
                 "--hgp-metric-l", "0", "--metric-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.cu", "rmetric_00.cu",
-                                "rmetric_01.cu", "hmetric_00.cu",
+                                "rmetric_01.cu", "rymetric_00.cu",
+                                "rymetric_01.cu", "rsmetric_00.cu",
+                                "rsmetric_01.cu", "hmetric_00.cu",
                                 "hymetric_00.cu", "hsmetric_00.cu",
                                 "metric_00.cu"}
 

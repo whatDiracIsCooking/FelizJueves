@@ -128,6 +128,15 @@ warning filter: hipcc all 183 units through (dd|dd), nvcc 182 --
 on a 15 GB cloud container, a host limit, not a diagnostic; the tracked
 compile cases are the bare ladder's 38 per backend. Registry `rys`/`j|k|f`/d1, L 0..8 interpreted, compile
 at L 0..4 (cost modelled). Nothing measured.
+**The F12 rules: Yukawa and Slater, interpreted and compiled, no card**
+(#814; `rys_fock.md`, "The F12 twins"; the kernels' entry is in
+`schwarz-overlap-df.md`): `rys.roots.roots_weights_f12(op, n, T, U)` and
+its device text `fj_rys_yukawa<N>` / `fj_rys_slater<N>` (bitwise the host
+under g++), held to `rys.exact.roots_weights_exact_f12` (40 digits) every
+`N` in 1..5 over `T` in `[0, 1e6]`, `U` in `[1e-6, 300]`: nodes 3.4e-15,
+weights `1.1e-14 kappa`. Yukawa at `U = 0` is `fj_rys<N>`; Slater there is
+NaN. Spelled by a new statement `ir.RysF12`, so `ir.Rys` and every Coulomb
+golden are unchanged.
 **The device Boys is one template, `fj_boys<M>`** (#301; `emit/_c.py`'s
 `BOYS_DEVICE`, every unit with a fundamental): every order `F_0..F_M` of one
 `T` from one `exp(−T)`, the Kummer series at `M` and the downward recurrence

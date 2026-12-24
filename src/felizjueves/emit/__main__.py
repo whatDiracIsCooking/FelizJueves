@@ -160,9 +160,15 @@ for CUDA, `.hip` for HIP):
   (`fj_rys<N>`, carried in the unit) and its 2D VRR instead of the MMD
   tower, the same parameters, launch and output as `metric_*` /
   `hmetric_*`. LMAX is the class's TOTAL L, as `--metric-l`'s, accepted
-  0..`RYS_METRIC_L_MAX` = 9 ONLY (the rule's N <= 5; bare: 4, 9 units). It
+  0..`RYS_METRIC_L_MAX` = 9 ONLY (the rule's N <= 5; bare: 4, 9 classes). It
   ADDS units beside the J ladders and is NEVER in the no-flag default nor
-  in KERNEL_GEN_CMD. Every name starts `rmetric_`.
+  in KERNEL_GEN_CMD. Each class is written for all three operators, as the
+  HGP DF ladder's are (#816): the Coulomb `rmetric_*` and its Yukawa and
+  Slater twins `rymetric_*` / `rsmetric_*` (#814; the F12 rule
+  `fj_rys_yukawa<N>` / `fj_rys_slater<N>` carried beside `fj_rys<N>`, one
+  more parameter, `g`, where the HGP twins carry it), so bare it writes 27
+  units and 90 at the top.
+  `--rys-eri3-l` the same (`reri3_*`, `ryeri3_*`, `rseri3_*`).
 - the three-center ladder on the Rys engine, `--rys-eri3-l [LMAX]`: for
   every class `(la, lb, lP)`, `la <= lb`, `la + lb + lP <= LMAX` (4 when
   the flag is given bare: the 22 classes of `--eri3-l 4`),
@@ -173,9 +179,11 @@ for CUDA, `.hip` for HIP):
   bounds the class's TOTAL L, as `--eri3-l`'s does, and is accepted
   0..`RYS_ERI3_L_MAX` = 9 ONLY (the rule stops at N = 5; above is a 2). It
   ADDS units beside the J ladders and is NEVER in the no-flag default nor
-  in KERNEL_GEN_CMD. Every name starts `reri3_`, so none collides with
-  another ladder's. The `cuda` and `hip` backends carry `fj_rys`; there is
-  no CLI `gpu` backend.
+  in KERNEL_GEN_CMD. Each class is written for all three operators
+  (`reri3_*`, `ryeri3_*`, `rseri3_*`, #814; `--rys-metric-l`'s rule), so
+  every name starts `r[ys]eri3_` and none collides with another ladder's.
+  The `cuda` and `hip` backends carry `fj_rys`; there is no CLI `gpu`
+  backend.
 - the DF gradients on Rys quadrature, `--rys-grad-metric-l [LMAX]` and
   `--rys-grad-eri3-l [LMAX]`: `kernel_rgmetric.build_rgmetric_kernel`
   (`rgmetric_{lP}{lQ}`, `SUM_PQ W_PQ d(P|Q)/dR`) for every `lP <= lQ`,
@@ -901,10 +909,12 @@ from felizjueves.eri.density_fit.kernel_metric import (
 from felizjueves.eri.density_fit.kernel_reri3 import (
     RYS_ERI3_L_MAX,
     build_reri3_kernel,
+    reri3_spec,
 )
 from felizjueves.eri.density_fit.kernel_rmetric import (
     RYS_METRIC_L_MAX,
     build_rmetric_kernel,
+    rmetric_spec,
 )
 from felizjueves.eri.fock.kernel_f import build_f_kernel, f_class_spec
 from felizjueves.eri.fock.kernel_frys import build_frys_kernel
@@ -1466,8 +1476,11 @@ def rys_metric_classes(lmax: int) -> list[tuple[int, int]]:
 def generate_rys_metric(backend: str, arch: Arch, out: Path,
                         lmax: int) -> list[Path]:
     """Emit the Rys metric unit of every aux class through total `lmax`
-    into `out`; return the paths."""
-    kernels = [build_rmetric_kernel(c) for c in rys_metric_classes(lmax)]
+    into `out`, for every operator (the Coulomb unit, then its F12 twins,
+    #814); return the paths."""
+    ops = (Operator.COULOMB, *F12_OPERATORS)
+    kernels = [build_rmetric_kernel(rmetric_spec(*c, op))
+               for op in ops for c in rys_metric_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 
@@ -1484,8 +1497,11 @@ def rys_eri3_classes(lmax: int) -> list[tuple[int, int, int]]:
 def generate_rys_eri3(backend: str, arch: Arch, out: Path,
                       lmax: int) -> list[Path]:
     """Emit the Rys three-center unit of every class through total `lmax`
-    into `out`; return the paths."""
-    kernels = [build_reri3_kernel(c) for c in rys_eri3_classes(lmax)]
+    into `out`, for every operator (`generate_rys_metric`'s); return the
+    paths."""
+    ops = (Operator.COULOMB, *F12_OPERATORS)
+    kernels = [build_reri3_kernel(reri3_spec(*c, op))
+               for op in ops for c in rys_eri3_classes(lmax)]
     out.mkdir(parents=True, exist_ok=True)
     return [_write(backend, arch, out, k) for k in kernels]
 

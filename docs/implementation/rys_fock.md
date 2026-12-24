@@ -28,7 +28,10 @@ single-centre ket), "The three-center `(mn|P)` on Rys", is compiled by
 nvcc and hipcc too, and not run on a card. **The two DF gradients**
 (`rgmetric_`, `rgeri3_`: the HGP gradient twins' seams with the same rule
 and VRR), "The DF gradients on Rys", are interpreted through `L = 8`,
-compiled by nvcc and hipcc, and not run on a card. **The J, K and fused F
+compiled by nvcc and hipcc, and not run on a card. The metric and `(mn|P)`
+also have **F12 twins** (#814: the Yukawa and Slater operators,
+`rymetric_` / `rsmetric_` / `ryeri3_` / `rseri3_`), "The F12 twins":
+interpreted and compiled, no card. **The J, K and fused F
 gradients** (`grj_`, `grk_`, `grf_`: the HGP gradient kernels `ghj_`,
 `ghk_`, `gf_` with the same rule and VRR), "The nuclear gradients on Rys",
 are interpreted through `(dd|dd)`, compiled by nvcc and hipcc (nvcc short
@@ -686,6 +689,96 @@ byte-identical:
   staging serves the MMD kernels, and an `engine=` on it is the next step.
 - **Nothing measured**; no low-stack, shared or spherical form; one
   density; no Rys twin of the d2 kernels (`hgd2metric_` / `hgd2eri3_`).
+## The F12 twins: the Yukawa and Slater `(P|Q)` and `(mn|P)` on Rys (#814)
+
+**Status: implemented, interpreted against the host for both operators,
+emitted for both vendors and compiled by nvcc 13.0 (`sm_86`) and hipcc
+(ROCm 7.2.4, `gfx1200`) with #92's warning filter; NOT run on either
+card.** Derivative order 0 only; Cartesian; the Rys reach (`L <= 9`).
+**Nothing is measured or scored.** There is no libcint oracle for F12.
+
+### The operators
+
+#816 landed the operators on HGP (`hgp_df.md`): `Spec`'s `Operator.YUKAWA`
+(`exp(-g r12) / r12`) and `Operator.SLATER` (`exp(-g r12)`) on
+`Target.METRIC` and `Target.ERI3` at `d = 0`, the host and its decimal
+`G_m`. This adds `Engine.RYS` to `spec.F12_ENGINES`, which with MMD's
+twins (#815) is now every engine. Both are Gaussian transforms with a positive weight, so the
+Coulomb derivation goes through with one more factor (Ten-no, references
+61 to 63): with `T = rho |PQ|^2`, `U = g^2 / (4 rho)` and the Coulomb
+prefactor `S`,
+
+    Yukawa  [0]^(m) = S G_m(T, U)
+    Slater  [0]^(m) = S (g / 2 rho) (G_(m-1) - G_m)
+    G_m(T, U) = INT_0^1 t^(2m) exp(-T t^2 - U (1 - t^2) / t^2) dt
+
+`U = 0` is the Boys function, `Slater = -d/dg Yukawa`, and `dG_m/dT =
+-G_(m+1)`, so everything past the fundamental -- the Hermite recurrence on
+the host, the Rys 2D VRR in the kernel -- is unchanged: the Rys rule for
+weight `exp(-U (1 - t^2)/t^2)` (Yukawa) or `(1/x - 1)` times it (Slater),
+`x = t^2`, carries the whole operator.
+
+### The pieces
+
+| Piece | Where |
+|---|---|
+| the ground truth | `rys/exact.py`: `g_exact(mmin, mmax, T, U)`, tanh-sinh in `decimal` on panels between the peak of `psi(x) = -T x - U / x` and where it falls by each of `_LEVELS` -- a second 40-digit route beside #816's `rys/yukawa_exact.py` (closed forms and recurrence), which it meets to 35 digits; `roots_weights_exact_f12(op, n, T, U)` (Chebyshev, Newton, on `g_exact`'s moments at `digits + 40`) |
+| the host | #816's: `reference.pq.operator_pq(op, g)`, the MMD route with the fundamental swapped, injected into `eri.density_fit.metric` / `eri3` |
+| the fp64 rule | `rys/roots.py`: `roots_weights_f12(op, n, T, U)`, `device_text_f12()` (`fj_rys_yukawa<N>`, `fj_rys_slater<N>`) |
+| the IR statement | `ir.RysF12(nodes, weights, n, t, u, op)`, a sibling of `ir.Rys` (so every Coulomb IR is unchanged); injected into the interpreter as `rys_f12=`; spelled `fj_rys_{op}<n>(T, U, x, w);` by `emit/cuda.py` and `emit/hip.py`; `emit/gpu.py` refuses it |
+| the kernels | `kernel_rmetric` (`rymetric_` / `rsmetric_`) and `kernel_reri3` (`ryeri3_` / `rseri3_`) on an F12 key: `rys.recurrence.quartet_rule(..., op=)` forms `U = 0.25 g g / rho` (and the Slater `0.5 g / rho` in `S`) and the `RysF12` rule; the HGP twins' parameters (the Coulomb ones plus `double g` after the counts) |
+| the drivers | `metric_drive` / `eri3_drive`: #816's `operator=` and `g=`, plus `rys_f12=` for the Rys rule |
+| the generator | `--rys-metric-l` / `--rys-eri3-l` write every class for all three operators, as #816's HGP ladders do (310 F12 units at the ladders' tops) |
+
+The MMD twins landed separately (#815), so `metric_drive` / `eri3_drive`
+build the F12 key on all three engines.
+
+### The fp64 rule
+
+The support of the weight is `[x_lo, x_hi]` where `psi >= psi_max - 80`,
+taken in `t = tau softplus(v)`, `tau = 1/sqrt(T)` (1 when `T <= 1`), on 12
+panels of 16-point Gauss-Legendre in `v` (192 points), the exponent formed
+without cancellation (`-((sqrt(T) x - sqrt(U)) / t)^2` for an interior
+peak, `(1 - x)(T - U / x)` for a peak at `x = 1`); Stieltjes on the
+interval mapped to `[0, 1]`, Sturm bisection for the nodes, Christoffel
+numbers, the weights scaled by `exp(U - psi_max)` last. Measured against
+`roots_weights_exact_f12` (`test_rys_f12.py`, `T` in `[0, 1e6]` crossed with
+`U` in `[1e-6, 300]`, every `N` in 1..5, both operators): nodes within
+3.4e-15 relative, weights within `1.1e-14 kappa`, `kappa = 1 + U +
+psi_max`, the integral's own fp64 condition number; `SUM w x^m` reproduces
+the moments for `m <= 2N - 1` to the same. It degrades below `U = 1e-6`
+(1e-12 at `U = 1e-10`). At `U = 0` Yukawa calls the Coulomb rule (bitwise)
+and Slater is NaN (its domain is `g > 0`). The device text, compiled as host
+C++ with `-ffp-contract=off`, is the Python rule bitwise.
+
+### How it is checked
+
+- **The ground truth and the host** (`test_rys_f12.py`,
+  `test_kernel_rys_f12.py`): `g_exact` is `boys_exact` at `U = 0`, the
+  `erfc` closed forms of `G_0` and `G_(-1)`, converged in its own step,
+  `-dG/dU = G_(m-1) - G_m` at 50 digits, and #816's `yukawa_exact` to 35
+  digits (`m` to 16, `U >= 1e-8`); for #816's host, Yukawa at `g = 0` is the Coulomb host and libcint's `int2c2e_cart` on the
+  jkfit s/p set (1e-12); Slater is a central difference in `g` of Yukawa
+  (7e-9, the difference's `h^2`); the s-shell metric is the `erfc` closed
+  form.
+- **The kernels, interpreted** (`test_kernel_rys_f12.py`): every metric
+  class `lP + lQ <= 4` and every `(mn|P)` class `la + lb + lP <= 4`, both
+  operators, `g = 1.1` and `2.2`, against the host within `16 x 4` eps of a
+  tower-twin scale over the operator's fundamental (worst 19.50, Yukawa
+  (s|f) at `g = 2.2`); Yukawa at `g = 0` is the Coulomb Rys kernel
+  bitwise. The Coulomb Rys DF and fused-F IR and CUDA/HIP text, 74 kernels,
+  are pinned by sha256, measured identical on `main` before this change
+  (678f43d) and still so on #816's.
+- **Emitted and compiled** (`test_emit_rys_f12.py`): 8 goldens per backend;
+  all 310 units of both ladders at their tops compiled alone by nvcc and
+  hipcc, no warning in generated text (the compile sample keeps one of
+  each kind; the rest are `slow`).
+
+### What is not done
+
+- **The card runs**, and a device test with a runner.
+- **`d > 0`**, the four-centre targets, STG-nG,
+  timing.
 
 ## The nuclear gradients on Rys: `J`, `K` and `F` at `derivative_order = 1`
 

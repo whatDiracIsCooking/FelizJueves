@@ -1049,20 +1049,20 @@ def test_jx_is_a_pair_at_order_one_only() -> None:
         Spec(Operator.COULOMB, 1, (2, 1), Target.JX, n_batches=3)
 
 
-def test_the_f12_operators_are_keyed_on_the_hgp_df_targets_at_d0_only() -> None:
-    # #816: METRIC and ERI3 on HGP at d0 (and on MMD since #815, below);
-    # every other target, order and engine refused with its stated reason
+def test_the_f12_operators_are_keyed_on_the_df_targets_at_d0_only() -> None:
+    # METRIC and ERI3 at d0 on HGP (#816), MMD (#815) and Rys (#814); every
+    # other target and order refused with its stated reason
     assert F12_TARGETS == {Target.METRIC, Target.ERI3}
-    assert F12_ENGINES == {Engine.HGP, Engine.MMD}
+    assert F12_ENGINES == {Engine.HGP, Engine.MMD, Engine.RYS}
     for op in F12_OPERATORS:
-        assert Spec(op, 0, (1, 2), Target.METRIC, engine=Engine.HGP).key() == (
-            f"{op}/d0/(1,2)/b1/metric.hgp/literal")
-        assert Spec(op, 0, (0, 1, 2), Target.ERI3,
-                    engine=Engine.HGP).operator is op
-        with pytest.raises(ValueError, match="derivative order 0 only"):
-            Spec(op, 1, (1, 2), Target.METRIC, engine=Engine.HGP)
-        with pytest.raises(ValueError, match="the Rys twins are #814"):
-            Spec(op, 0, (1, 2), Target.METRIC, engine=Engine.RYS)
+        for eng in ("hgp", "rys"):
+            assert Spec(op, 0, (1, 2), Target.METRIC,
+                        engine=Engine(eng)).key() == (
+                f"{op}/d0/(1,2)/b1/metric.{eng}/literal")
+            assert Spec(op, 0, (0, 1, 2), Target.ERI3,
+                        engine=Engine(eng)).operator is op
+            with pytest.raises(ValueError, match="derivative order 0 only"):
+                Spec(op, 1, (1, 2), Target.METRIC, engine=Engine(eng))
         # #815: MMD, the native engine, so its keys spell none
         assert Spec(op, 0, (1, 2), Target.METRIC).key() == (
             f"{op}/d0/(1,2)/b1/metric/literal")

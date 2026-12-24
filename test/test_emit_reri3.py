@@ -133,9 +133,11 @@ def test_the_unit_carries_the_rule_and_the_mmd_signature() -> None:
 @pytest.mark.parametrize("backend", sorted(BACKEND))
 def test_rys_eri3_l_bare_writes_the_22_golden_units(backend, tmp_path) -> None:
     _, _, ext = BACKEND[backend]
+    # and each one's Yukawa and Slater twins (#814, test_emit_rys_f12.py)
     assert _run(tmp_path, backend, "--pair-l", "0", "--rys-eri3-l") == 0
     assert _names(tmp_path) == {f"dq_0_0.{ext}", f"jab_00.{ext}"} | {
-        f"{_name(c)}.{ext}" for c in CLASSES}
+        f"{pre}{_name(c)[1:]}.{ext}" for c in CLASSES
+        for pre in ("r", "ry", "rs")}
     for c in CLASSES:
         p = f"{_name(c)}.{ext}"
         assert (tmp_path / p).read_text() == (GOLDEN / backend / p).read_text()
@@ -146,8 +148,9 @@ def test_rys_eri3_l_adds_its_units_beside_the_df_ladders(tmp_path) -> None:
                 "--eri3-l", "0", "--hgp-eri3-l", "0") == 0
     assert _names(tmp_path) == {"pq_L0_p0_q0.cu", "eri3_000.cu",
                                 "heri3_000.cu", "hyeri3_000.cu",
-                                "hseri3_000.cu", "reri3_000.cu",
-                                "reri3_001.cu", "reri3_010.cu"}
+                                "hseri3_000.cu"} | {
+        f"{pre}eri3_{c}.cu" for pre in ("r", "ry", "rs")
+        for c in ("000", "001", "010")}
 
 
 @pytest.mark.parametrize("argv", [

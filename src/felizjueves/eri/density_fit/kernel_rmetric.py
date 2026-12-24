@@ -2,7 +2,7 @@
 `Engine.RYS`.
 
     build_rmetric_kernel(spec | (lP, lQ))  -> Kernel   `rmetric_{lP}{lQ}`
-    rmetric_spec(lP, lQ)                   -> Spec     `.../metric.rys/...`
+    rmetric_spec(lP, lQ, op=COULOMB)       -> Spec     `.../metric.rys/...`
     rmetric_name(spec | (lP, lQ))          -> str
     RYS_METRIC_L_MAX                       -> 9: `N = L // 2 + 1 <= 5`
 
@@ -41,6 +41,17 @@ THE REACH: `N <= rys.roots.N_MAX = 5`, so `lP + lQ <= 9` ((g|h); the
 `cc-pvtz-jkfit` set's whole reach is (g|g)); a class past it is refused. Unbatched
 (the metric's decision) and no lever.
 
+THE F12 TWINS (#814). A key of `Operator.YUKAWA` or `Operator.SLATER`
+builds `rymetric_{lP}{lQ}` / `rsmetric_{lP}{lQ}`: the same kernel with the
+rule `ir.RysF12` at `U = g^2 / (4 rho)` per record pair
+(`rys.recurrence.quartet_rule(..., op)`; the Slater prefactor `g / (2 rho)`
+in `S`), and ONE more parameter, the scalar `g` (fp64), placed where the
+HGP twins carry it (`kernel_hgp.metric_params`: after the counts), so the
+staging and launch are the Coulomb unit's. `g` is the plain operator's exponent:
+the `-1/g` of `f12 = -exp(-g r12) / g` is the caller's, and an `f12^2`
+term is the Slater kernel at `2g`. Slater at `g = 0` is outside its domain
+(NaN, `rys.roots`); Yukawa at `g = 0` is the Coulomb kernel.
+
 A builder: vendor-neutral IR. It imports neither `ao/` (its witnesses), nor
 the interpreter, nor `reference/`, nor `plan/`, nor a backend
 (test/test_layering.py, rule `rys_metric_builder`).
@@ -56,10 +67,20 @@ from felizjueves.eri.density_fit.kernel_hgp import (
     metric_kernel,
 )
 from felizjueves.hgp.vrr import cartesians
-from felizjueves.ir import Decl, Expr, Index, Kernel, Lit, Note, Scalar, Stmt, Var
+from felizjueves.ir import (
+    Decl,
+    Expr,
+    Index,
+    Kernel,
+    Lit,
+    Note,
+    Scalar,
+    Stmt,
+    Var,
+)
 from felizjueves.rys import recurrence as rr
 from felizjueves.rys.roots import N_MAX, n_roots
-from felizjueves.spec import Engine, Operator, Spec, Target
+from felizjueves.spec import F12_OPERATORS, Engine, Operator, Spec, Target
 
 __all__ = ["RYS_METRIC_L_MAX", "build_rmetric_kernel", "rmetric_name",
            "rmetric_spec"]
@@ -67,10 +88,10 @@ __all__ = ["RYS_METRIC_L_MAX", "build_rmetric_kernel", "rmetric_name",
 RYS_METRIC_L_MAX = 2 * N_MAX - 1  # lP + lQ: the rule's N = L // 2 + 1 <= 5
 
 
-def rmetric_spec(lP: int, lQ: int) -> Spec:
-    """The aux class `(lP, lQ)` on the Rys engine: `.../metric.rys/...`."""
-    return Spec(Operator.COULOMB, 0, (lP, lQ), Target.METRIC,
-                engine=Engine.RYS)
+def rmetric_spec(lP: int, lQ: int, op: Operator = Operator.COULOMB) -> Spec:
+    """The aux class `(lP, lQ)` on the Rys engine: `.../metric.rys/...`;
+    `op` Yukawa or Slater for the F12 twins (module docstring)."""
+    return Spec(op, 0, (lP, lQ), Target.METRIC, engine=Engine.RYS)
 
 
 def _spec(cls: Spec | tuple[int, int]) -> Spec:
@@ -80,6 +101,8 @@ def _spec(cls: Spec | tuple[int, int]) -> Spec:
     if spec.levers:
         raise ValueError(f"{spec.key()}: the Rys metric kernel takes no "
                          "levers")
+    if spec.operator not in (Operator.COULOMB, *F12_OPERATORS):
+        raise ValueError(f"{spec.key()}: no Rys metric of this operator")
     L = sum(spec.am)
     if n_roots(L) > N_MAX:
         raise ValueError(f"{spec.key()}: L = {L} needs {n_roots(L)} Rys "
@@ -87,10 +110,16 @@ def _spec(cls: Spec | tuple[int, int]) -> Spec:
     return spec
 
 
+_PREFIX = {Operator.COULOMB: "rmetric_", Operator.YUKAWA: "rymetric_",
+           Operator.SLATER: "rsmetric_"}
+
+
 def rmetric_name(cls: Spec | tuple[int, int]) -> str:
-    """`rmetric_` and the two `l`s, `_`-separated once any is two digits."""
+    """`rmetric_` (`rymetric_` / `rsmetric_` for Yukawa / Slater) and the
+    two `l`s, `_`-separated once any is two digits."""
     am = cls.am if isinstance(cls, Spec) else tuple(cls)
-    return "rmetric_" + ("_" if max(am) > 9 else "").join(map(str, am))
+    op = cls.operator if isinstance(cls, Spec) else Operator.COULOMB
+    return _PREFIX[op] + ("_" if max(am) > 9 else "").join(map(str, am))
 
 
 def build_rmetric_kernel(cls: Spec | tuple[int, int], *,
@@ -120,14 +149,18 @@ def build_rmetric_kernel(cls: Spec | tuple[int, int], *,
         *(Decl(f"Qk{d}", Scalar.F64, init=Index("A", (iq, Lit(d))))
           for d in range(3)),
         Decl("Uq", Scalar.F64, init=Index(S_AUX, (iq,))),
-        *rr.quartet_rule(am, scalar),
+        *rr.quartet_rule(am, scalar, str(spec.operator)),
         Note("single-centre sides: P - A = Q - C = 0, so C00 = x (W - P) "
              "and D00 = x (W - Q)"),
         *rr.root_loop(am, bnd, metric_acc, n_roots=n, single_centre=True),
     )
-    return metric_kernel(
+    what = ("Coulomb" if spec.operator is Operator.COULOMB else
+            f"{spec.operator} (exponent g, #814)")
+    k = metric_kernel(
         lP, lQ, bra, ket, name=name or rmetric_name(spec),
-        title=(f"DF Coulomb metric on Rys quadrature, class (lP, lQ) = "
+        title=(f"DF {what} metric on Rys quadrature, class (lP, lQ) = "
                f"({lP}, {lQ}): (P|Q) = ({lP}0|{lQ}0) with exponent-0 "
                f"partners, N = {n} nodes per record pair and the 2D VRR per "
-               "node (eri/density_fit/kernel_rmetric.py)"))
+               "node (eri/density_fit/kernel_rmetric.py)"),
+        operator=spec.operator)
+    return k
