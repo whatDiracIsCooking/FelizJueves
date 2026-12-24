@@ -242,11 +242,12 @@ def test_another_key_is_refused() -> None:
         build_soj_kernel(Spec(Operator.COULOMB, 0, (1, 0), Target.JAB))
 
 
-def test_the_other_engines_are_still_refused() -> None:
-    # HGP is built since #822 (test_kernel_hsoj.py)
-    for e in (Engine.RYS,):
-        with pytest.raises(ValueError, match="declared, not built"):
-            Spec(Operator.COULOMB, 0, (1, 0), Target.SOJ, engine=e)
+def test_the_other_engines_are_built() -> None:
+    # HGP since #822 (test_kernel_hsoj.py), Rys since #825
+    # (test_kernel_rsoj.py): the key exists on every engine
+    for e in (Engine.HGP, Engine.RYS):
+        assert Spec(Operator.COULOMB, 0, (1, 0), Target.SOJ,
+                    engine=e).engine is e
 
 
 def test_the_parameters_and_the_one_output() -> None:

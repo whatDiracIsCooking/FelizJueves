@@ -169,7 +169,8 @@ byte-identical. Lifted so far: `SOERI3` on MMD (#818,
 `gradient.kernel_soeri3`); `SOERI3` on HGP (#821,
 `gradient.kernel_hsoeri3`); `SOERI3` on Rys (#824,
 `gradient.kernel_rsoeri3`); `SOK` on Rys (#826,
-`gradient.kernel_rsok`). The host reference all nine are
+`gradient.kernel_rsok`); `SOJ` on Rys (#825,
+`gradient.kernel_rsoj`). The host reference all nine are
 held to is `gradient.host_so`, itself held to libcint
 (`oracle.manifest.so_witness`).
 
@@ -763,7 +764,8 @@ _RYS_TARGETS = (Target.F, Target.J, Target.K, Target.S, Target.T, Target.V,
                 Target.DIPOLE, Target.QUADRUPOLE, Target.OCTOPOLE,
                 Target.METRIC, Target.ERI3,
                 Target.SOERI3,  # rsoeri3_ (#824, gradient.kernel_rsoeri3)
-                Target.SOK)  # rsok_ (#826, gradient.kernel_rsok)
+                Target.SOK,  # rsok_ (#826, gradient.kernel_rsok)
+                Target.SOJ)  # rsoj_ (#825, gradient.kernel_rsoj)
 
 
 _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
@@ -809,7 +811,6 @@ _ENGINE_REFUSAL: dict[tuple[Target, Engine], str] = {
 SPIN_ORBIT_TARGETS = frozenset((Target.SOJ, Target.SOK, Target.SOERI3))
 SPIN_ORBIT_ISSUES: dict[tuple[Target, Engine], tuple[int, str]] = {
     (Target.SOK, Engine.HGP): (823, "hsok_"),
-    (Target.SOJ, Engine.RYS): (825, "rsoj_"),
 }
 _SO_WHAT = {
     Target.SOJ: "spin-orbit Coulomb matrix J_k",

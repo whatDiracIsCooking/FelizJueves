@@ -51,6 +51,9 @@ generated kernels
                        spin-orbit Coulomb matrix J_k (host_so its host)
     kernel_hsoj.py     Target.SOJ on Engine.HGP at d0 (#822):
                        hsoj_{la}{lb}{lc}{ld}, J_k on kernel_hj's nest
+    kernel_rsoj.py     Target.SOJ on Engine.RYS at d0 (#825):
+                       rsoj_{la}{lb}{lc}{ld}, J_k on kernel_hj's nest, the
+                       gradients on the Rys 2D integrals
     kernel_hgmetric.py Target.METRIC at d1 on the HGP engine:
                      hgmetric_{lP}{lQ}, the Cartesian rule on the HGP VRR
     kernel_rgmetric.py Target.METRIC at d1 on the Rys engine:

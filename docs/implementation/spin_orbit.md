@@ -11,8 +11,9 @@ through (dd|dd) ("The exchange kernel `sok_`" below), `soeri3_`'s HGP twin `hsoe
 (#821), the same as `soeri3_` ("`hsoeri3_`" below), its Rys twin
 `rsoeri3_` (#824), the same ("`rsoeri3_`" below), and `soj_`'s HGP twin
 `hsoj_` (#822), the same through (dd|dd) ("`hsoj_`" below), and `sok_`'s
-Rys twin `rsok_` (#826), the same through (dd|dd) ("`rsok_`" below).
-Everything else:
+Rys twin `rsok_` (#826), the same through (dd|dd) ("`rsok_`" below),
+and `rsoj_` on Rys (#825), the same ("The Rys Coulomb kernel
+`rsoj_`" below). Everything else:
 nothing generated, compiled, run on a
 card, measured or scored. No FreeBreakfast step consumes these yet: the
 emitters are built ahead of one.**
@@ -405,3 +406,61 @@ a reassociation. All 81 classes through (dd|dd) compiled alone by nvcc
 13.0 (`sm_86`) and hipcc 7.2.4 (`gfx1200`) with no warning in generated
 text; the largest unit, (dd|dd), is ~0.46 MB. Goldens at `sok_`'s six
 classes, digests of the other 75. On no card; not measured.
+
+## The Rys Coulomb kernel `rsoj_` (#825): `gradient/kernel_rsoj.py`
+
+    build_rsoj_kernel((la, lb, lc, ld) | spec, ket=) -> Kernel  rsoj_{la}{lb}{lc}{ld}
+    rsoj_spec(la, lb)  -> Spec   coulomb/d0/(la,lb)/b1/soj.rys/literal
+    n_roots_of(class)  -> n_roots(L + 1)
+
+`soj_`'s matrix on the split Rys `J`'s nest: `kernel_hj`'s mapping (one
+block per bra shell pair, one thread per contracted quartet, bra primitives
+staged in shared memory, bra outer, ket inner) and records, with
+`kernel_ghj`'s exponent staging `bra_exp[n_bra, k_ab, 2]`; the parameters
+are the HGP twin `hsoj_`'s (#822). `Target.SOJ`'s class is the bra pair,
+so the key `(la, lb)` has one unit per ket class `(lc, ld)`, the ket a
+builder argument; every ordered class is its own unit (no orbits, no
+mirror), and there is no screen (`kernel_ghj`'s position).
+
+THE ROUTE: per primitive quartet the rule (`rys.recurrence.quartet_rule`)
+and, per node, the 2D VRR `I(i, 0, k, 0)` moved onto `B` and `D` by the
+transfers `I(i, j+1, k, l) = I(i+1, j, k, l) + AB I(i, j, k, l)` (and `CD`
+on the ket); the gradients act on one axis's factor each,
+`Da_d = a I(a-1) - 2 alpha I(a+1)`, `Db_d = b I(b-1) - 2 beta I(b+1)`, and
+per `(k, a, b)`
+
+    j_k(a, b) += SUM_cd D[c][d] I_o (Da_i Db_j - Da_j Db_i),   (k, i, j) cyclic
+
+the density contracted inside the root loop (`3 na nb` accumulators per
+thread), then `J[k, oa + a, ob + b] += j_k(a, b)` by `AtomicAdd`, `J`
+zeroed by the caller.
+
+THE RULE IS `n_roots(L + 1)`, NOT `L + 2`. Each `Da_i Db_j I_o` reaches
+`L + 2`, but its top part is `4 alpha beta (r - A)_i (r - B)_j` times the
+class's polynomial and the antisymmetry in `i, j` cancels `r_i r_j`:
+`(r - A) x (r - B) = r x (A - B) + A x B`. The Rys transform is linear in
+electron 1's polynomial at every node, so the combined integrand is of
+degree `L + 1` in the node and `(L + 1) // 2 + 1` points are exact. With
+`rys.roots.N_MAX = 5` that reaches (dd|dd) (`RSOJ_L_MAX = 8`), which an
+`L + 2` rule would not (N = 6). `--rsoj-l [LMAX]` (0..2, 16 units bare)
+writes every ordered class, never in the default nor KERNEL_GEN_CMD.
+
+What was checked (test/test_kernel_rsoj.py, test/test_emit_rsoj.py),
+2026-12-24, a device-less cloud container, at the host suite's bar
+(`F64_REL` of max|want|) and the cross-engine bar (1e-12) against `soj_`:
+
+- one interpreted launch group per ordered class, all 81 through (dd|dd),
+  on a three-centre s/p/d basis (`SPD3`, two primitives on some shells),
+  a random symmetric density, against `host_so.so_quartet` contracted over
+  the same ordered quartets: at most 5.2e-15 relative ((dd|ds));
+- the `L + 1` rule against the `L + 2` one (`nodes=`) at (ss|ss), (pp|ss),
+  (pp|pp), (dd|pp): at most 8.8e-16;
+- the s, p pair whole against `so_j` (8.7e-16) and the interpreted `soj_`
+  (7.2e-16), `J_k = -J_k^T` to 1e-13; `SPD3` whole against `soj_`
+  (9.7e-16); the witness against libcint's `J_k` (1.5e-15); the last two
+  `slow`;
+- goldens (ss|ss) and the four one-p classes on both vendors; all 81 classes
+  through (dd|dd) compiled alone by nvcc 13.0 (`sm_86`) and hipcc 7.2.4
+  (`gfx1200`) (162 cases, 9m12s at `-n 2`),
+  no warning in the generated text. No card, no device test, nothing
+  measured.

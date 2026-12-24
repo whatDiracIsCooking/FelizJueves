@@ -6366,6 +6366,37 @@ def test_the_rys_spin_orbit_exchange_builder_reaches_neither_plan_nor_mmd(
     _rys_df_gradient_reach("gradient.kernel_rsok")
 
 
+# ---------------------------------------------------------------------------
+# The spin-orbit Coulomb matrix on Rys (#825): `gradient.kernel_rsoj` (SOJ on
+# Rys at d0) on `kernel_hj`'s nest and `kernel_ghj`'s exponent staging, the
+# Rys rule and 2D integrals of `rys.recurrence` with the two gradients per
+# node, checked against `gradient.host_so` and `kernel_soj` in the
+# interpreter. The generator CLI writes the ladder (`--rsoj-l`).
+# ---------------------------------------------------------------------------
+
+RULES["rsoj_builder"] = _rule(
+    "kernel_rsoj.py: the spin-orbit Coulomb matrix J_k on Rys quadrature -- "
+    "key -> IR, `kernel_hj`'s nest, staging and records, `kernel_ghj`'s "
+    "exponent staging, `rys.recurrence`'s rule and 2D VRR with the two "
+    "gradients on the 2D integrals",
+    ("spec", "=ir", "hgp", "rys", "eri.fock.kernel_f", "eri.hjk.kernel_hj",
+     "gradient.kernel_ghj"),
+    plan=RULES["hgp"].must_not["plan"],
+    ao=_SOJ_WITNESS, **{"gradient.host_so": _SOJ_WITNESS,
+                        "gradient.host": _SOJ_WITNESS},
+    mmd="the other engine: the MMD twin `kernel_soj` is this builder's "
+        "cross-engine witness, not its ancestor",
+    reference=_GROUND_TRUTH, **_NO_MACHINE)
+RULE_OF["gradient.kernel_rsoj"] = "rsoj_builder"
+EDGES["gradient.kernel_rsoj"] = frozenset(
+    ("eri.fock.kernel_f", "eri.hjk.kernel_hj", "gradient.kernel_ghj",
+     "hgp.vrr", "ir", "rys.recurrence", "rys.roots", "spec"))
+RULES["driver"] = Rule(RULES["driver"].why + ", and the Rys spin-orbit "
+                       "Coulomb matrix ladder through `kernel_rsoj`",
+                       RULES["driver"].may | {"gradient.kernel_rsoj"},
+                       RULES["driver"].must_not)
+EDGES["emit.__main__"] = EDGES["emit.__main__"] | {"gradient.kernel_rsoj"}
+
 if __name__ == "__main__":
     import sys
 
