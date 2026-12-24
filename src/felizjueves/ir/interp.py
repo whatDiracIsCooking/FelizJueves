@@ -104,7 +104,8 @@ compare against (test/test_layering.py).
 `Rys` is the Rys engine's rule, injected the same way: `rys=(n, T) ->
 (nodes, weights)` (the pins pass `felizjueves.rys.roots.roots_weights`, the
 device routine's own operation order), and a kernel that runs a `Rys`
-without one raises.
+without one raises. `RysF12` (#814) likewise: `rys_f12=(op, n, T, U) ->
+(nodes, weights)` (`felizjueves.rys.roots.roots_weights_f12`).
 
 `Yukawa` likewise (#816): `yukawa=(top, T, U, slater) -> (sqrt(U) G_-1,
 G_0, .., G_top)`, or the Slater differences when `slater` (the pins pass
@@ -155,6 +156,7 @@ from felizjueves.ir import (
     Note,
     Raw,
     Rys,
+    RysF12,
     Scalar,
     Space,
     Stmt,
@@ -720,6 +722,8 @@ class _Thread:
             self.rys(s)
         elif isinstance(s, Yukawa):
             self.yukawa(s)
+        elif isinstance(s, RysF12):
+            self.rys_f12(s)
         elif isinstance(s, Inline):
             yield from self.inline(s)
         elif isinstance(s, Raw):
@@ -743,6 +747,28 @@ class _Thread:
         for m in range(s.top + 1):
             self.store(Index(s.dst, (Lit(m),)),
                        float(self.interp.boys(m, float(T))))
+
+    def rys_f12(self, s: RysF12) -> None:
+        """`nodes[i], weights[i]` of the `n`-point F12 rule `s.op` at `(T,
+        U)`, from the injected `rys_f12=(op, n, T, U)` (#814)."""
+        rule = getattr(self.interp, "rys_f12", None)
+        if rule is None:
+            raise InterpError("RysF12 run but no rys_f12= evaluator injected")
+        T, U = self.eval(s.t), self.eval(s.u)
+        if type(T) is F32 or type(U) is F32:
+            raise InterpError("RysF12 of an F32: there is no fp32 rule")
+        for a in (s.nodes, s.weights):
+            arr = self.array(a)
+            if arr.type is not Scalar.F64 or arr.data.shape != (s.n,):
+                raise InterpError(f"RysF12 into {a!r}: not an F64 array of "
+                                  f"{s.n}")
+        x, w = rule(s.op, s.n, float(T), float(U))
+        if len(x) != s.n or len(w) != s.n:
+            raise InterpError(f"rys_f12= returned {len(x)}, {len(w)} values "
+                              f"for n = {s.n}")
+        for i in range(s.n):
+            self.store(Index(s.nodes, (Lit(i),)), float(x[i]))
+            self.store(Index(s.weights, (Lit(i),)), float(w[i]))
 
     def rys(self, s: Rys) -> None:
         """`nodes[i], weights[i]` of the `n`-point Rys rule at `T`, from the
@@ -885,6 +911,8 @@ def _butterfly(values: list[float | int]) -> int | float:
 RysRule = Callable[[int, float], tuple[Any, Any]]
 # The injected G_m: `(top, T, U, slater) -> the statement's values`.
 YukawaRule = Callable[[int, float, float, bool], Any]
+# The injected F12 rule (#814): `(op, n, T, U) -> (nodes, weights)`.
+RysF12Rule = Callable[[str, int, float, float], tuple[Any, Any]]
 
 
 class Interpreter:
@@ -893,7 +921,8 @@ class Interpreter:
     def __init__(self, kernel: Kernel, *, launch: Launch | None = None,
                  boys: Callable[[int, float], float] | None = None,
                  rys: RysRule | None = None,
-                 yukawa: YukawaRule | None = None) -> None:
+                 yukawa: YukawaRule | None = None,
+                 rys_f12: RysF12Rule | None = None) -> None:
         if not isinstance(kernel, Kernel):
             raise TypeError("interpret takes a Kernel")
         self.kernel = kernel
@@ -901,6 +930,7 @@ class Interpreter:
         self.boys = boys
         self.rys = rys
         self.yukawa = yukawa
+        self.rys_f12 = rys_f12
         self.iterations: Counter[str] = Counter()
         # Array params whose declared extents could not be evaluated, and why.
         self.unchecked: dict[str, str] = {}
@@ -1053,6 +1083,7 @@ def interpret(kernel: Kernel, *, launch: Launch | None = None,
               boys: Callable[[int, float], float] | None = None,
               rys: RysRule | None = None,
               yukawa: YukawaRule | None = None,
+              rys_f12: RysF12Rule | None = None,
               **inputs: Any) -> dict[str, np.ndarray]:
     """Execute every Stmt: Decl, Assign, For, If, Break, WarpReduce, AtomicAdd.
 
@@ -1060,7 +1091,7 @@ def interpret(kernel: Kernel, *, launch: Launch | None = None,
     emulated on the host (see the module docstring for the machine).
     """
     return Interpreter(kernel, launch=launch, boys=boys, rys=rys,
-                       yukawa=yukawa).run(**inputs)
+                       yukawa=yukawa, rys_f12=rys_f12).run(**inputs)
 
 
 class _Alone:

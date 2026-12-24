@@ -109,6 +109,7 @@ from felizjueves.ir import (
     Kernel,
     Lit,
     Rys,
+    RysF12,
     Scalar,
     Space,
     Stmt,
@@ -193,6 +194,8 @@ def _refs(s: Stmt) -> tuple[list[str], list[str]]:
         return list(_reads(s.t)), []  # it writes an array, never a value
     if isinstance(s, Rys):
         return list(_reads(s.t)), []  # it writes two arrays, never a value
+    if isinstance(s, RysF12):
+        return list(_reads(s.t)) + list(_reads(s.u)), []
     return [], []
 
 
@@ -411,6 +414,9 @@ def recycle(kernel: Kernel, *, array: str = "slot") -> Kernel:
                 out.append(Boys(s.dst, s.top, ex(s.t)))
             elif isinstance(s, Rys):
                 out.append(Rys(s.nodes, s.weights, s.n, ex(s.t)))
+            elif isinstance(s, RysF12):
+                out.append(RysF12(s.nodes, s.weights, s.n, ex(s.t), ex(s.u),
+                                  s.op))
             else:
                 out.append(s)  # Break, Note, Raw: nothing to rewrite
         return tuple(out)

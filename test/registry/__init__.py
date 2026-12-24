@@ -225,6 +225,9 @@ UNITS: dict[str, tuple[str, str, int]] = {
     "rmetric": ("rys", "metric", 0),
     "reri3": ("rys", "eri3", 0),
     "rgmetric": ("rys", "metric", 1), "rgeri3": ("rys", "eri3", 1),
+    # the F12 twins (#814): a variant of the case, as an operator is
+    "rymetric": ("rys", "metric", 0), "rsmetric": ("rys", "metric", 0),
+    "ryeri3": ("rys", "eri3", 0), "rseri3": ("rys", "eri3", 0),
 }
 _UNIT = re.compile(r"^([a-z][a-z0-9]*?)_(?:o_)?(\d[\d_]*)$")
 

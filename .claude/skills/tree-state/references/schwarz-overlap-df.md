@@ -297,7 +297,7 @@ operators"): `Operator.YUKAWA` (`exp(-g r)/r`, `hymetric_` / `hyeri3_`) and
 `Operator.SLATER` (`exp(-g r)`, `hsmetric_` / `hseri3_`), keyed on
 `metric.hgp` / `eri3.hgp` at d0 only, `g` a runtime `double` after the
 integer counts; `spec.py` refuses them on every other target, order and
-engine, each with its reason (the MMD twins landed with #815, below; Rys's is #814). Only
+engine, each with its reason (the MMD twins landed with #815 and the Rys twins with #814, below). Only
 the fundamental changes (`hgp.recurrence.f12_prelude`): `G_m(T, U)` from
 `rys/yukawa.py`'s fp64 route (`ir.Yukawa`, `fj_yukawa<M>` /
 `fj_yukawa_slater<M>` in the unit), held to a 40-digit decimal truth
@@ -360,3 +360,27 @@ by nvcc 13.0 (`sm_86`) and hipcc (ROCm 7.2.4, `gfx1200`), all 22 units and
 the device test's three runner programs, under #92's filter, on a
 device-less box. **Not run on either card** (`test_reri3_device.py`
 skipped). Nothing measured.
+**Both Rys DF twins have F12 twins (#814), interpreted and compiled, no
+card** (`docs/implementation/rys_fock.md`, "The F12 twins", is the one
+place with the detail): #816's `Operator.YUKAWA` and `Operator.SLATER`
+on `Target.METRIC` / `Target.ERI3` at `d = 0`, now on `Engine.RYS` too
+(`spec.F12_ENGINES`), `rymetric_` / `rsmetric_` (`kernel_rmetric`) and
+`ryeri3_` / `rseri3_` (`kernel_reri3`), the HGP twins' parameters. The
+fundamental is Ten-no's `G_m(T, U)`; the Rys rule for its weight is a new
+fp64 routine (`rys.roots.roots_weights_f12`, `fj_rys_yukawa<N>` /
+`fj_rys_slater<N>`; nodes 3.4e-15, weights `1.1e-14 kappa` against a
+40-digit route, `U >= 1e-6`) and a new IR statement, `ir.RysF12`, so every
+Coulomb IR and text is byte-identical (a sha256 pin over 74 Rys kernels).
+The host is #816's `reference.pq.operator_pq(op, g)`; besides #816's checks
+it is held here by Yukawa at `g = 0` to the Coulomb host and libcint, Slater
+to a central difference in `g` of Yukawa, and the s-shell `erfc` closed
+form. The rule's 40-digit route, `rys.exact.g_exact` (quadrature), meets
+#816's `rys.yukawa_exact` (closed forms) to 35 digits.
+Interpreted (`test_kernel_rys_f12.py`): every class through L = 4 of both,
+both operators, at `g = 1.1` and `2.2`, within 19.50 eps of the tower twin
+(bound 64); Yukawa at `g = 0` is the Coulomb kernel bitwise. Ladders
+`--rys-metric-l` / `--rys-eri3-l`, every class for all three operators; 8
+goldens per backend (`test_emit_rys_f12.py`); **all 310 units compiled**
+by nvcc 13.0 (`sm_86`) and hipcc (ROCm 7.2.4, `gfx1200`) under #92's
+filter on a device-less box. **No card**, nothing measured. The MMD F12
+builders landed beside them (#815), so every engine takes the F12 key.

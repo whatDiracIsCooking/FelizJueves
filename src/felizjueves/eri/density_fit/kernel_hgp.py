@@ -150,6 +150,7 @@ from felizjueves.ir import (
     Note,
     Param,
     Rys,
+    RysF12,
     Scalar,
     Stmt,
     Var,
@@ -302,7 +303,7 @@ def _expr_reads(e: object) -> set[str]:
 
 
 def _reads(body: tuple[Stmt, ...]) -> set[str]:
-    """Every name the `Decl`, `Assign`, `Boys`, `Rys` and `Yukawa`
+    """Every name the `Decl`, `Assign`, `Boys`, `Rys`, `Yukawa` and `RysF12`
     statements of `body` read, and a `For`'s bounds, nested statements
     included."""
     out: set[str] = set()
@@ -313,7 +314,7 @@ def _reads(body: tuple[Stmt, ...]) -> set[str]:
             out |= _expr_reads(st.value)
         elif isinstance(st, (Boys, Rys)):
             out |= _expr_reads(st.t)
-        elif isinstance(st, Yukawa):
+        elif isinstance(st, (Yukawa, RysF12)):
             out |= _expr_reads(st.t) | _expr_reads(st.u)
         elif isinstance(st, For):
             out |= set().union(*(_expr_reads(e)

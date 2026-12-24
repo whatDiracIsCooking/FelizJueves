@@ -687,10 +687,11 @@ OPERATOR_OF: dict[Target, Operator] = {
 F12_OPERATORS = (Operator.YUKAWA, Operator.SLATER)
 F12_TARGETS = frozenset((Target.METRIC, Target.ERI3))
 # The engines whose METRIC / ERI3 builders take an F12 operator. HGP's twins
-# landed with #816 and MMD's with #815 (every d0 mode of `(mn|P)`); Rys's
-# are #814, and until they land its builders spell the Coulomb fundamental
-# only, so a key that reached them would build the wrong operator.
-F12_ENGINES = frozenset((Engine.HGP, Engine.MMD))
+# landed with #816 (the fundamental `G_m(T, U)`), MMD's with #815 (every d0
+# mode of `(mn|P)`) and Rys's with #814 (a Rys rule for `G_m`'s weight): every
+# engine; the refusal below stays for an engine added later, whose builders
+# would spell the Coulomb fundamental only.
+F12_ENGINES = frozenset((Engine.HGP, Engine.MMD, Engine.RYS))
 _F12_TARGET_REFUSAL = (
     "the F12 operators are density-fitted only (#816): the two- and "
     "three-center METRIC and ERI3; the four-center, one-electron and "
@@ -699,8 +700,8 @@ _F12_ORDER_REFUSAL = (
     "an F12 integral is built at derivative order 0 only (#816); its "
     "gradient is a later issue")
 _F12_ENGINE_REFUSAL = (
-    "only the HGP (#816) and MMD (#815) engines build the F12 fundamental "
-    "G_m(T, U) so far; the Rys twins are #814")
+    "only the HGP (#816), MMD (#815) and Rys (#814) engines build the F12 "
+    "operators")
 
 
 # Each target's NATIVE engine (#401): the one its key does not spell. `F` is
