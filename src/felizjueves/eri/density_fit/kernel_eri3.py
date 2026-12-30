@@ -287,6 +287,7 @@ from __future__ import annotations
 import itertools
 import math
 import struct
+from functools import cache
 
 from felizjueves.eri.j_coulomb.levers import mixed as jmixed
 from felizjueves.ir import (
@@ -483,35 +484,40 @@ def _plus(p: tuple[int, ...], q: tuple[int, ...]) -> tuple[int, int, int]:
     return (p[0] + q[0], p[1] + q[1], p[2] + q[2])
 
 
+@cache
 def _bra_cols(a: tuple[int, int, int], b: tuple[int, int, int], L: int
-              ) -> list[tuple[int, tuple[int, int, int]]]:
+              ) -> tuple[tuple[int, tuple[int, int, int]], ...]:
     """`(column, t)` of bra row `(a, b)`'s structurally nonzero entries, in
-    `hermite_targets(L)` order -- the columns `block_fragment` writes."""
-    return [(i, t) for i, t in enumerate(hermite_targets(L))
-            if all(t[d] <= a[d] + b[d] for d in range(3))]
+    `hermite_targets(L)` order -- the columns `block_fragment` writes. A
+    function of its arguments alone, cached (#844)."""
+    return tuple((i, t) for i, t in enumerate(hermite_targets(L))
+                 if all(t[d] <= a[d] + b[d] for d in range(3)))
 
 
+@cache
 def _aux_cols(q: tuple[int, int, int], l: int  # noqa: E741
-              ) -> list[tuple[int, tuple[int, int, int]]]:
+              ) -> tuple[tuple[int, tuple[int, int, int]], ...]:
     """`(column, tau)` of aux row `q`'s structurally nonzero entries, in
-    `hermite_targets(l)` order -- the columns `center_fragment` writes."""
-    return [(j, t) for j, t in enumerate(hermite_targets(l))
-            if not ef.center_absent(q, t)]
+    `hermite_targets(l)` order -- the columns `center_fragment` writes. A
+    function of its arguments alone, cached: the builders ask for a row's
+    columns once per bra column (#844)."""
+    return tuple((j, t) for j, t in enumerate(hermite_targets(l))
+                 if not ef.center_absent(q, t))
 
 
 def live_targets(la: int, lb: int, lP: int
                  ) -> frozenset[tuple[int, int, int]]:
     """Every `[r]^(0)` the contraction reads: `r = t + tau` over the live
     entries of the bra block and the single-center block (module
-    docstring)."""
+    docstring). The distinct `t` and `tau` are collected once each, in
+    first-seen order, so the sums are formed once per pair and not once
+    per bra row and aux row that reaches them (#844)."""
     L = la + lb
-    out: set[tuple[int, int, int]] = set()
-    for a, b in ef.block_rows(la, lb):
-        for _, t in _bra_cols(a, b, L):
-            for q in ef.cartesians(lP):
-                for _, tau in _aux_cols(q, lP):
-                    out.add(_plus(t, tau))
-    return frozenset(out)
+    ts = dict.fromkeys(t for a, b in ef.block_rows(la, lb)
+                       for _, t in _bra_cols(a, b, L))
+    taus = dict.fromkeys(tau for q in ef.cartesians(lP)
+                         for _, tau in _aux_cols(q, lP))
+    return frozenset(_plus(t, tau) for t in ts for tau in taus)
 
 
 def _reads(e: object) -> set[str]:
