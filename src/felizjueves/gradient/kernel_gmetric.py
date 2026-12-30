@@ -88,6 +88,8 @@ A builder: vendor-neutral IR. It imports neither `ao/` nor `gradient.host_df`
 
 from __future__ import annotations
 
+from functools import cache
+
 from felizjueves.eri.density_fit.kernel_metric import S_AUX
 from felizjueves.gradient.kernel_g1e import ATOMIC_REASON, ZEROED_G, weights
 from felizjueves.ir import (
@@ -237,13 +239,16 @@ def unit(k: int) -> tuple[int, int, int]:
     return tuple(int(d == k) for d in range(3))  # type: ignore[return-value]
 
 
+@cache
 def center_cols(a: tuple[int, int, int], l: int  # noqa: E741
-                ) -> list[tuple[int, tuple[int, int, int]]]:
+                ) -> tuple[tuple[int, tuple[int, int, int]], ...]:
     """`(column, t)` of single-center row `a`'s structurally nonzero
     entries, in `hermite_targets(l)` order -- the columns
-    `center_fragment` writes."""
-    return [(j, t) for j, t in enumerate(hermite_targets(l))
-            if not ef.center_absent(a, t)]
+    `center_fragment` writes. A function of its arguments alone, cached:
+    the gradient, Hessian and higher builders ask for a row's columns
+    once per Hermite index or per sum (#844)."""
+    return tuple((j, t) for j, t in enumerate(hermite_targets(l))
+                 if not ef.center_absent(a, t))
 
 
 def reads(e: object) -> set[str]:

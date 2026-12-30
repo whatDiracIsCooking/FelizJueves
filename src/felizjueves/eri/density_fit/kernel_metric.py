@@ -129,6 +129,8 @@ interpreter nor `reference/`.
 
 from __future__ import annotations
 
+from functools import cache
+
 from felizjueves.ir import (
     Assign,
     Boys,
@@ -287,12 +289,14 @@ def _plus(p: tuple[int, ...], q: tuple[int, ...]) -> tuple[int, int, int]:
     return (p[0] + q[0], p[1] + q[1], p[2] + q[2])
 
 
+@cache
 def _live_cols(a: tuple[int, int, int], l: int  # noqa: E741
-               ) -> list[tuple[int, tuple[int, int, int]]]:
+               ) -> tuple[tuple[int, tuple[int, int, int]], ...]:
     """`(column, t)` of row `a`'s structurally nonzero entries, in
-    `hermite_targets(l)` order -- the columns the fragment writes."""
-    return [(j, t) for j, t in enumerate(hermite_targets(l))
-            if not ef.center_absent(a, t)]
+    `hermite_targets(l)` order -- the columns the fragment writes. A
+    function of its arguments alone, cached (#844)."""
+    return tuple((j, t) for j, t in enumerate(hermite_targets(l))
+                 if not ef.center_absent(a, t))
 
 
 def _reads(e: object) -> set[str]:
